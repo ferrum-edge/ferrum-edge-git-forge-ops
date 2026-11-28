@@ -627,6 +627,43 @@ fn restore_failure_without_commit_proof_is_ambiguous_and_run_stopping() {
 }
 
 #[test]
+fn edge_1_0_restore_503_rollback_values_are_classified() {
+    // Edge 1.0 documents three more `rollback` values on a `503`. Two leave
+    // the namespace possibly cleared and keep Edge's admission guard held:
+    // manual recovery, never a retry. The third proves nothing was deleted.
+    for rollback in ["skipped_after_intervening_write", "unknown_clear_outcome"] {
+        let raw = format!(r#"{{"error":"restore failed","rollback":"{rollback}"}}"#);
+        assert_eq!(
+            classify_retry(503, &body(&raw), RequestKind::Restore),
+            RetryDecision::NoRetry,
+            "rollback={rollback}"
+        );
+        let error = gitforgeops::http_client::map_api_error(503, &raw, RequestKind::Restore);
+        assert!(
+            matches!(
+                error,
+                gitforgeops::error::Error::RestoreNeedsManualRecovery(_)
+            ),
+            "rollback={rollback}: {error:?}"
+        );
+    }
+    let untouched =
+        r#"{"error":"restore aborted","rollback":"not_needed_after_intervening_write"}"#;
+    assert_eq!(
+        classify_retry(503, &body(untouched), RequestKind::Restore),
+        RetryDecision::NoRetry
+    );
+    let error = gitforgeops::http_client::map_api_error(503, untouched, RequestKind::Restore);
+    assert!(
+        matches!(
+            error,
+            gitforgeops::error::Error::ApiError { status: 503, .. }
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn restore_503_connectivity_is_retryable() {
     let b = body(r#"{"error":"datastore unavailable","failure_class":"connectivity"}"#);
     assert_eq!(
@@ -1281,6 +1318,11 @@ fn backup_extras() -> BackupExtras {
             "items": [{"id": "spec-a"}, {"id": "spec-b"}],
         })),
         gateway_trust_bundles: Some(serde_json::json!([{ "revision": 7 }])),
+        namespace_registry: Some(serde_json::json!({
+            "section_version": "1",
+            "name": "team-alpha",
+            "description": "Production APIs",
+        })),
         unsupported_sections: Vec::new(),
         unmodeled_nested_fields: Vec::new(),
         ..BackupExtras::default()
@@ -1302,6 +1344,10 @@ fn restore_body_carries_the_api_spec_section_and_never_replays_trust_bundles() {
     assert!(
         body.get("gateway_trust_bundles").is_none(),
         "an absent trust section preserves the live roots without a lost-update window"
+    );
+    assert!(
+        body.get("namespace_registry").is_none(),
+        "an absent namespace_registry section preserves the live namespace metadata"
     );
 }
 
@@ -1382,7 +1428,8 @@ fn backup_snapshot_parses_the_full_envelope() {
             },
             "proxies": [], "consumers": [], "plugin_configs": [], "upstreams": [],
             "api_specs": {"section_version": "2", "items": [{"id": "spec-a"}]},
-            "gateway_trust_bundles": []
+            "gateway_trust_bundles": [],
+            "namespace_registry": {"section_version": "1", "name": "default", "description": "Default"}
         }"#,
     )
     .unwrap();
@@ -1394,6 +1441,12 @@ fn backup_snapshot_parses_the_full_envelope() {
     assert_eq!(
         snapshot.extras.gateway_trust_bundles,
         Some(serde_json::json!([]))
+    );
+    assert_eq!(
+        snapshot.extras.namespace_registry,
+        Some(
+            serde_json::json!({"section_version": "1", "name": "default", "description": "Default"})
+        )
     );
     assert!(snapshot.config.proxies.is_empty());
     assert!(snapshot.counts.is_some());
@@ -1427,6 +1480,23 @@ fn backup_snapshot_rejects_malformed_inventory_sections() {
             serde_json::json!({"section_version": "2", "items": {}}),
         ),
         ("gateway_trust_bundles", serde_json::json!({})),
+        ("namespace_registry", serde_json::json!([])),
+        (
+            "namespace_registry",
+            serde_json::json!({"section_version": "2", "name": "default"}),
+        ),
+        (
+            "namespace_registry",
+            serde_json::json!({"section_version": "1", "name": ""}),
+        ),
+        (
+            "namespace_registry",
+            serde_json::json!({"section_version": "1", "name": "default", "unknown": true}),
+        ),
+        (
+            "namespace_registry",
+            serde_json::json!({"section_version": "1", "name": "default", "description": "é".repeat(1025)}),
+        ),
     ] {
         let mut backup = serde_json::json!({
             "version": "1",
