@@ -2606,6 +2606,10 @@ pub struct BackupExtras {
     /// Array; namespace singleton. Three-valued on restore: absent = no-op,
     /// present-empty = revoke, present non-empty = authoritative.
     pub gateway_trust_bundles: Option<serde_json::Value>,
+    /// Optional `{section_version, name, description?}` registry metadata row
+    /// exported on full database-backed backups. Never replayed on `/restore`:
+    /// omitting it preserves the target namespace's registry row.
+    pub namespace_registry: Option<serde_json::Value>,
     /// Top-level sections returned by a newer gateway that this build does not
     /// understand. Incremental reconciliation can leave them alone; a
     /// full-replace must fail closed rather than omit them from `/restore`.
@@ -2668,11 +2672,11 @@ pub enum SealStrictness {
 ///
 /// Pinned to ferrum-edge's `BackupPayload` (`src/admin/backup.rs`), which is
 /// constructed in exactly one place (`src/admin/mod.rs`, the `GET /backup`
-/// handler) and serializes these eleven fields — `gateway_trust_bundles` and
-/// `api_specs` being `Option`, so they are absent on filtered and
-/// cached-fallback exports. `conditional` (the twelfth gateway field, on
-/// `?conditional=true` only) is lifted out first by
-/// [`conditional::conditional_backup`], whose own list is
+/// handler) and serializes these twelve fields — `gateway_trust_bundles`,
+/// `api_specs`, and `namespace_registry` being `Option`, so they are absent on
+/// filtered, cached-fallback, or unregistered-namespace exports. `conditional`
+/// (the thirteenth gateway field, on `?conditional=true` only) is lifted out
+/// first by [`conditional::conditional_backup`], whose own list is
 /// [`conditional::CONDITIONAL_BACKUP_FIELDS`].
 ///
 /// `resource_counts` is *not* a gateway field: it is gitforgeops' own
@@ -2694,6 +2698,7 @@ pub const BACKUP_TOP_LEVEL_FIELDS: &[&str] = &[
     "upstreams",
     "api_specs",
     "gateway_trust_bundles",
+    "namespace_registry",
     "ferrum_version",
     "exported_at",
     "source",
@@ -2876,6 +2881,7 @@ impl BackupSnapshot {
 
             extras.api_specs = take_api_specs(map)?;
             extras.gateway_trust_bundles = take_trust_bundles(map)?;
+            extras.namespace_registry = take_namespace_registry(map)?;
             ferrum_version = take_optional_string(map, "ferrum_version")?;
             exported_at = take_optional_string(map, "exported_at")?;
             source = take_optional_string(map, "source")?;
@@ -3214,6 +3220,41 @@ fn take_trust_bundles(
             "invalid backup payload: top-level 'gateway_trust_bundles' must be an array, got {}",
             json_type_name(&value)
         )));
+    }
+    Ok(Some(value))
+}
+
+fn take_namespace_registry(
+    map: &mut serde_json::Map<String, serde_json::Value>,
+) -> crate::error::Result<Option<serde_json::Value>> {
+    let Some(value) = map.remove("namespace_registry") else {
+        return Ok(None);
+    };
+    let Some(section) = value.as_object() else {
+        return Err(crate::error::Error::Config(format!(
+            "invalid backup payload: top-level 'namespace_registry' must be an object, got {}",
+            json_type_name(&value)
+        )));
+    };
+    let valid_keys = section
+        .keys()
+        .all(|key| matches!(key.as_str(), "section_version" | "name" | "description"));
+    let valid_version = section
+        .get("section_version")
+        .and_then(serde_json::Value::as_str)
+        == Some("1");
+    let valid_name = section
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|name| !name.is_empty());
+    let valid_description = section
+        .get("description")
+        .is_none_or(|desc| desc.is_null() || desc.is_string());
+    if !valid_keys || !valid_version || !valid_name || !valid_description {
+        return Err(crate::error::Error::Config(
+            "invalid backup payload: top-level 'namespace_registry' has an unsupported shape"
+                .to_string(),
+        ));
     }
     Ok(Some(value))
 }

@@ -1318,6 +1318,11 @@ fn backup_extras() -> BackupExtras {
             "items": [{"id": "spec-a"}, {"id": "spec-b"}],
         })),
         gateway_trust_bundles: Some(serde_json::json!([{ "revision": 7 }])),
+        namespace_registry: Some(serde_json::json!({
+            "section_version": "1",
+            "name": "team-alpha",
+            "description": "Production APIs",
+        })),
         unsupported_sections: Vec::new(),
         unmodeled_nested_fields: Vec::new(),
         ..BackupExtras::default()
@@ -1339,6 +1344,10 @@ fn restore_body_carries_the_api_spec_section_and_never_replays_trust_bundles() {
     assert!(
         body.get("gateway_trust_bundles").is_none(),
         "an absent trust section preserves the live roots without a lost-update window"
+    );
+    assert!(
+        body.get("namespace_registry").is_none(),
+        "an absent namespace_registry section preserves the live namespace metadata"
     );
 }
 
@@ -1419,7 +1428,8 @@ fn backup_snapshot_parses_the_full_envelope() {
             },
             "proxies": [], "consumers": [], "plugin_configs": [], "upstreams": [],
             "api_specs": {"section_version": "2", "items": [{"id": "spec-a"}]},
-            "gateway_trust_bundles": []
+            "gateway_trust_bundles": [],
+            "namespace_registry": {"section_version": "1", "name": "default", "description": "Default"}
         }"#,
     )
     .unwrap();
@@ -1431,6 +1441,12 @@ fn backup_snapshot_parses_the_full_envelope() {
     assert_eq!(
         snapshot.extras.gateway_trust_bundles,
         Some(serde_json::json!([]))
+    );
+    assert_eq!(
+        snapshot.extras.namespace_registry,
+        Some(
+            serde_json::json!({"section_version": "1", "name": "default", "description": "Default"})
+        )
     );
     assert!(snapshot.config.proxies.is_empty());
     assert!(snapshot.counts.is_some());
@@ -1464,6 +1480,19 @@ fn backup_snapshot_rejects_malformed_inventory_sections() {
             serde_json::json!({"section_version": "2", "items": {}}),
         ),
         ("gateway_trust_bundles", serde_json::json!({})),
+        ("namespace_registry", serde_json::json!([])),
+        (
+            "namespace_registry",
+            serde_json::json!({"section_version": "2", "name": "default"}),
+        ),
+        (
+            "namespace_registry",
+            serde_json::json!({"section_version": "1", "name": ""}),
+        ),
+        (
+            "namespace_registry",
+            serde_json::json!({"section_version": "1", "name": "default", "unknown": true}),
+        ),
     ] {
         let mut backup = serde_json::json!({
             "version": "1",

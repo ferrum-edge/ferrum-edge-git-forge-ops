@@ -391,6 +391,7 @@ pub const CONDITIONAL_BACKUP_FIELDS: &[&str] = &[
     "plugin_configs",
     "api_specs",
     "gateway_trust_bundles",
+    "namespace_registry",
     "conditional",
 ];
 
@@ -505,6 +506,22 @@ pub fn conditional_backup(
             if !ids.insert(id) {
                 return Err(invalid());
             }
+        }
+    }
+    if let Some(registry) = root.get("namespace_registry") {
+        let registry = registry.as_object().ok_or_else(invalid)?;
+        let valid_keys = registry
+            .keys()
+            .all(|key| matches!(key.as_str(), "section_version" | "name" | "description"));
+        let valid_description = registry
+            .get("description")
+            .is_none_or(|desc| desc.is_null() || desc.is_string());
+        if !valid_keys
+            || registry.get("section_version").and_then(Value::as_str) != Some("1")
+            || registry.get("name").and_then(Value::as_str) != Some(namespace)
+            || !valid_description
+        {
+            return Err(invalid());
         }
     }
     let mut snapshot = BackupSnapshot::from_value_with_strictness(value, SealStrictness::Strict)

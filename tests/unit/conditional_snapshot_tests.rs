@@ -976,9 +976,61 @@ async fn ambiguous_consumer_create_and_batch_preserve_complete_rows_and_refuse_b
                 seen.iter()
                     .filter(|request| request.starts_with("POST /batch"))
                     .count(),
-                1
+                usize::from(profile != "basic"),
+                "plaintext basicauth creates must bypass POST /batch for an authoritative receipt"
+            );
+            assert_eq!(
+                seen.iter()
+                    .filter(|request| request.starts_with("POST /consumers "))
+                    .count(),
+                usize::from(!batch || profile == "basic")
             );
         }
+    }
+}
+
+#[test]
+fn conditional_backup_validates_optional_namespace_registry_section() {
+    let mut body = envelope(&GatewayConfig::default(), &BackupExtras::default(), NS_TAG);
+    body["namespace_registry"] = json!({
+        "section_version": "1",
+        "name": NS,
+        "description": "Team alpha namespace",
+    });
+    let snapshot = conditional_backup(
+        &body.to_string(),
+        NS,
+        Some(NS_TAG),
+        Some("database"),
+        Some("no-store"),
+    )
+    .unwrap();
+    assert_eq!(
+        snapshot.extras.namespace_registry,
+        Some(json!({
+            "section_version": "1",
+            "name": NS,
+            "description": "Team alpha namespace",
+        }))
+    );
+
+    // A mismatched namespace or unknown field in namespace_registry is refused.
+    for invalid in [
+        json!({"section_version": "1", "name": "other-ns"}),
+        json!({"section_version": "2", "name": NS}),
+        json!({"section_version": "1", "name": NS, "extra": true}),
+        json!({"section_version": "1", "name": NS, "description": 123}),
+    ] {
+        let mut bad = body.clone();
+        bad["namespace_registry"] = invalid;
+        assert!(conditional_backup(
+            &bad.to_string(),
+            NS,
+            Some(NS_TAG),
+            Some("database"),
+            Some("no-store"),
+        )
+        .is_err());
     }
 }
 

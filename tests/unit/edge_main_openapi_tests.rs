@@ -342,6 +342,7 @@ const RESTORE_RESPONSE_FIELDS: &[(&str, &[&str])] = &[
         &[
             "api_specs_not_restored",
             "api_specs_note",
+            "configuration_restored",
             "error",
             "failure_class",
             "restore_errors",
@@ -412,15 +413,17 @@ const RESTORE_FAILURE_CLASSES: &[&str] = &["connectivity", "data_integrity"];
 
 /// `POST /restore` body fields GitForgeOps deliberately never sends:
 /// `gateway_trust_bundles` (an absent section preserves live trust, which has
-/// its own revisioned API) and the backup metadata Edge accepts and ignores.
-/// Everything else in `RestoreRequest` must be something `build_restore_body`
-/// sends: the serialized `GatewayConfig` plus `api_specs`.
+/// its own revisioned API), `namespace_registry` (an absent section preserves
+/// the target namespace's registry row), and the backup metadata Edge accepts
+/// and ignores. Everything else in `RestoreRequest` must be something
+/// `build_restore_body` sends: the serialized `GatewayConfig` plus `api_specs`.
 const RESTORE_FIELDS_NEVER_SENT: &[&str] = &[
     "conditional",
     "counts",
     "exported_at",
     "ferrum_version",
     "gateway_trust_bundles",
+    "namespace_registry",
     "source",
 ];
 
