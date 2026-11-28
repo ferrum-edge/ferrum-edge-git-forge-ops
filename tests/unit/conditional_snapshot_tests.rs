@@ -1014,12 +1014,14 @@ fn conditional_backup_validates_optional_namespace_registry_section() {
         }))
     );
 
-    // A mismatched namespace or unknown field in namespace_registry is refused.
+    // A mismatched namespace, over-length description, or unknown field in namespace_registry is refused.
+    let overlong_description = "é".repeat(1025);
     for invalid in [
         json!({"section_version": "1", "name": "other-ns"}),
         json!({"section_version": "2", "name": NS}),
         json!({"section_version": "1", "name": NS, "extra": true}),
         json!({"section_version": "1", "name": NS, "description": 123}),
+        json!({"section_version": "1", "name": NS, "description": overlong_description}),
     ] {
         let mut bad = body.clone();
         bad["namespace_registry"] = invalid;

@@ -2641,6 +2641,11 @@ impl BackupExtras {
             None => 0,
         }
     }
+
+    /// Number of namespace-registry records carried (`0` or `1`), for reporting.
+    pub fn namespace_registry_count(&self) -> usize {
+        usize::from(self.namespace_registry.is_some())
+    }
 }
 
 /// How a count seal that disagrees with the decoded document is treated.
@@ -3247,9 +3252,12 @@ fn take_namespace_registry(
         .get("name")
         .and_then(serde_json::Value::as_str)
         .is_some_and(|name| !name.is_empty());
-    let valid_description = section
-        .get("description")
-        .is_none_or(|desc| desc.is_null() || desc.is_string());
+    let valid_description = section.get("description").is_none_or(|desc| {
+        desc.is_null()
+            || desc
+                .as_str()
+                .is_some_and(|text| text.chars().count() <= 1024)
+    });
     if !valid_keys || !valid_version || !valid_name || !valid_description {
         return Err(crate::error::Error::Config(
             "invalid backup payload: top-level 'namespace_registry' has an unsupported shape"

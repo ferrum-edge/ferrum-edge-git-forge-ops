@@ -1937,6 +1937,10 @@ fn file_import_parses_and_reports_the_full_backup_envelope() {
         serde_json::json!([{"revision": 1}]),
     );
     object.insert(
+        "namespace_registry".to_string(),
+        serde_json::json!({"section_version": "1", "name": "ferrum", "description": "Primary"}),
+    );
+    object.insert(
         "future_backup_section".to_string(),
         serde_json::json!({"opaque": true}),
     );
@@ -1971,6 +1975,7 @@ fn file_import_parses_and_reports_the_full_backup_envelope() {
 
     assert_eq!(result.skipped_api_specs, 1);
     assert_eq!(result.skipped_trust_bundles, 1);
+    assert_eq!(result.skipped_namespace_registry, 1);
     assert_eq!(
         result.unsupported_sections,
         vec!["future_backup_section".to_string()]
@@ -1991,6 +1996,10 @@ fn file_import_parses_and_reports_the_full_backup_envelope() {
     );
     assert!(source_notice.contains("source=database"), "{source_notice}");
     let notice = result.unmanaged_sections_notice().unwrap();
+    assert!(
+        notice.contains("1 namespace registry record(s)"),
+        "{notice}"
+    );
     assert!(notice.contains("future_backup_section"), "{notice}");
 
     let manifest_path = output
@@ -2001,6 +2010,7 @@ fn file_import_parses_and_reports_the_full_backup_envelope() {
     assert_eq!(manifest["format_version"], 1);
     assert_eq!(manifest["import"]["skipped_api_specs"], 1);
     assert_eq!(manifest["import"]["skipped_trust_bundles"], 1);
+    assert_eq!(manifest["import"]["skipped_namespace_registry"], 1);
     assert_eq!(manifest["import"]["sources"][0]["namespaces"][0], "ferrum");
     assert_eq!(
         manifest["import"]["sources"][0]["declared_counts"]["api_specs"],

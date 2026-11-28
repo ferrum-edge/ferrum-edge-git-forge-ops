@@ -117,6 +117,7 @@ pub fn import_from_file_selected(
         ImportInventory {
             skipped_api_specs: snapshot.extras.api_spec_count(),
             skipped_trust_bundles: snapshot.extras.trust_bundle_count(),
+            skipped_namespace_registry: snapshot.extras.namespace_registry_count(),
             unsupported_sections: snapshot.unsupported_sections.clone(),
             sources: vec![source],
             unmodeled_nested_fields: snapshot.unmodeled_nested_fields.clone(),

@@ -513,9 +513,12 @@ pub fn conditional_backup(
         let valid_keys = registry
             .keys()
             .all(|key| matches!(key.as_str(), "section_version" | "name" | "description"));
-        let valid_description = registry
-            .get("description")
-            .is_none_or(|desc| desc.is_null() || desc.is_string());
+        let valid_description = registry.get("description").is_none_or(|desc| {
+            desc.is_null()
+                || desc
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() <= 1024)
+        });
         if !valid_keys
             || registry.get("section_version").and_then(Value::as_str) != Some("1")
             || registry.get("name").and_then(Value::as_str) != Some(namespace)

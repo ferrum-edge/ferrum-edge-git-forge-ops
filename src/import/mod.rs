@@ -98,6 +98,7 @@ impl ImportSourceMetadata {
 pub(crate) struct ImportInventory {
     pub skipped_api_specs: usize,
     pub skipped_trust_bundles: usize,
+    pub skipped_namespace_registry: usize,
     pub unsupported_sections: Vec<String>,
     pub sources: Vec<ImportSourceMetadata>,
     /// Nested fields the typed decode discarded; see
@@ -128,6 +129,10 @@ pub struct ImportResult {
     /// Gateway trust-bundle records present in the source backup but not
     /// written, for the same reason.
     pub skipped_trust_bundles: usize,
+    /// Namespace registry metadata rows present in the source backup but not
+    /// written; namespaces are managed through `/namespaces` and left untouched
+    /// by `gitforgeops apply`.
+    pub skipped_namespace_registry: usize,
     /// Proxies / upstreams / plugin configs that carry an `api_spec_id` and
     /// were therefore **not** written as repo files.
     ///
@@ -201,6 +206,7 @@ impl ImportResult {
     pub fn unmanaged_sections_notice(&self) -> Option<String> {
         if self.skipped_api_specs == 0
             && self.skipped_trust_bundles == 0
+            && self.skipped_namespace_registry == 0
             && self.skipped_spec_owned == 0
             && self.redacted_credential_values == 0
             && self.redacted_plugin_config_values == 0
@@ -212,12 +218,16 @@ impl ImportResult {
             return None;
         }
         let mut notice = String::new();
-        if self.skipped_api_specs > 0 || self.skipped_trust_bundles > 0 {
+        if self.skipped_api_specs > 0
+            || self.skipped_trust_bundles > 0
+            || self.skipped_namespace_registry > 0
+        {
             notice.push_str(&format!(
-                "Not imported: {} API spec(s) and {} gateway trust-bundle record(s). These are \
-                 managed through the admin API (`/api-specs`, `/gateway-trust-bundles`), not \
-                 through this repo, and are left untouched by `gitforgeops apply`.",
-                self.skipped_api_specs, self.skipped_trust_bundles
+                "Not imported: {} API spec(s), {} gateway trust-bundle record(s), and {} \
+                 namespace registry record(s). These are managed through the admin API \
+                 (`/api-specs`, `/gateway-trust-bundles`, `/namespaces`), not through this repo, \
+                 and are left untouched by `gitforgeops apply`.",
+                self.skipped_api_specs, self.skipped_trust_bundles, self.skipped_namespace_registry
             ));
         }
         if self.skipped_spec_owned > 0 {
@@ -638,6 +648,7 @@ pub(crate) fn split_config_with_inventory(
     let mut result = ImportResult {
         skipped_api_specs: inventory.skipped_api_specs,
         skipped_trust_bundles: inventory.skipped_trust_bundles,
+        skipped_namespace_registry: inventory.skipped_namespace_registry,
         unsupported_sections: inventory.unsupported_sections,
         sources: inventory.sources,
         redacted_credential_values: credential_count,

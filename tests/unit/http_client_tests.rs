@@ -1493,6 +1493,10 @@ fn backup_snapshot_rejects_malformed_inventory_sections() {
             "namespace_registry",
             serde_json::json!({"section_version": "1", "name": "default", "unknown": true}),
         ),
+        (
+            "namespace_registry",
+            serde_json::json!({"section_version": "1", "name": "default", "description": "é".repeat(1025)}),
+        ),
     ] {
         let mut backup = serde_json::json!({
             "version": "1",

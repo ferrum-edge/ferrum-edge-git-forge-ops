@@ -732,6 +732,65 @@ fn check_api_specs_section_schema(
     }
 }
 
+fn check_namespace_registry_section_schema(
+    schemas: &Map<String, Value>,
+    parent: &ObjectShape,
+    parent_label: &str,
+    problems: &mut Vec<String>,
+) {
+    match parent.properties.get("namespace_registry") {
+        Some(registry) => {
+            let registry_shape = shape(schemas, registry, 0);
+            compare_sets(
+                problems,
+                &format!("{parent_label}.namespace_registry"),
+                &registry_shape.properties.keys().cloned().collect(),
+                &strings(&["description", "name", "section_version"]),
+            );
+            match registry_shape.properties.get("section_version") {
+                Some(version) => {
+                    let version_schema = resolve(schemas, version);
+                    let values = string_enum_values(
+                        schemas,
+                        version_schema,
+                        &format!("{parent_label}.namespace_registry.section_version"),
+                        problems,
+                    );
+                    for value in values {
+                        if value != "1" {
+                            problems.push(format!(
+                                "{parent_label}.namespace_registry.section_version: Edge allows \
+                                 {value:?}; GitForgeOps expects only \"1\""
+                            ));
+                        }
+                    }
+                }
+                None => problems.push(format!(
+                    "{parent_label}.namespace_registry: Edge no longer documents `section_version`"
+                )),
+            }
+            match registry_shape.properties.get("description") {
+                Some(description) => {
+                    let description_schema = resolve(schemas, description);
+                    if description_schema.get("maxLength").and_then(Value::as_u64) != Some(1024) {
+                        problems.push(format!(
+                            "{parent_label}.namespace_registry.description: Edge documents \
+                             maxLength {:?}; GitForgeOps enforces 1024",
+                            description_schema.get("maxLength")
+                        ));
+                    }
+                }
+                None => problems.push(format!(
+                    "{parent_label}.namespace_registry: Edge no longer documents `description`"
+                )),
+            }
+        }
+        None => problems.push(format!(
+            "{parent_label}: Edge no longer documents `namespace_registry`"
+        )),
+    }
+}
+
 #[test]
 fn edge_main_openapi_matches_the_backup_restore_and_export_copies() {
     use gitforgeops::config::schema::{GatewayConfig, KNOWN_CREDENTIAL_TYPES};
@@ -770,6 +829,12 @@ fn edge_main_openapi_matches_the_backup_restore_and_export_copies() {
         &strings(CONDITIONAL_BACKUP_FIELDS),
     );
     check_api_specs_section_schema(schemas, &backup_shape, "GET /backup 200", &mut problems);
+    check_namespace_registry_section_schema(
+        schemas,
+        &backup_shape,
+        "GET /backup 200",
+        &mut problems,
+    );
     match backup_shape.properties.get("conditional") {
         Some(conditional) => compare_sets(
             &mut problems,

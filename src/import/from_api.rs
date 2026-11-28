@@ -34,6 +34,7 @@ pub async fn import_from_api(
     let mut backup_version: Option<String> = None;
     let mut skipped_api_specs = 0;
     let mut skipped_trust_bundles = 0;
+    let mut skipped_namespace_registry = 0;
     let mut unsupported_sections = std::collections::BTreeSet::new();
     let mut sources = Vec::new();
     let mut unmodeled_nested_fields = Vec::new();
@@ -87,6 +88,7 @@ pub async fn import_from_api(
         // written out as resource files that `apply` could never round-trip.
         skipped_api_specs += snapshot.extras.api_spec_count();
         skipped_trust_bundles += snapshot.extras.trust_bundle_count();
+        skipped_namespace_registry += snapshot.extras.namespace_registry_count();
         unsupported_sections.extend(snapshot.unsupported_sections);
         unmodeled_nested_fields.extend(snapshot.unmodeled_nested_fields);
     }
@@ -100,6 +102,7 @@ pub async fn import_from_api(
         ImportInventory {
             skipped_api_specs,
             skipped_trust_bundles,
+            skipped_namespace_registry,
             unsupported_sections: unsupported_sections.into_iter().collect(),
             sources,
             unmodeled_nested_fields,
