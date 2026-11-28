@@ -734,11 +734,11 @@ fn check_api_specs_section_schema(
 
 fn check_namespace_registry_section_schema(
     schemas: &Map<String, Value>,
-    parent: &ObjectShape,
+    parent_shape: &Shape<'_>,
     parent_label: &str,
     problems: &mut Vec<String>,
 ) {
-    match parent.properties.get("namespace_registry") {
+    match parent_shape.properties.get("namespace_registry") {
         Some(registry) => {
             let registry_shape = shape(schemas, registry, 0);
             compare_sets(
@@ -756,13 +756,11 @@ fn check_namespace_registry_section_schema(
                         &format!("{parent_label}.namespace_registry.section_version"),
                         problems,
                     );
-                    for value in values {
-                        if value != "1" {
-                            problems.push(format!(
-                                "{parent_label}.namespace_registry.section_version: Edge allows \
-                                 {value:?}; GitForgeOps expects only \"1\""
-                            ));
-                        }
+                    if values != strings(&["1"]) {
+                        problems.push(format!(
+                            "{parent_label}.namespace_registry.section_version: Edge allows \
+                             {values:?}; GitForgeOps expects only {{\"1\"}}"
+                        ));
                     }
                 }
                 None => problems.push(format!(
@@ -813,9 +811,23 @@ fn edge_main_openapi_matches_the_backup_restore_and_export_copies() {
     let backup_schema = operation_response_json_schema(&spec, "/backup", "get", "200");
     let backup_shape = shape(schemas, backup_schema, 0);
     let backup: BTreeSet<String> = backup_shape.properties.keys().cloned().collect();
+    // `POST /restore`: resolve request schema early so `namespace_registry`
+    // presence is checked consistently across both envelopes (Edge v0.9.21
+    // predates `ferrum-edge#7539` and omits it from both; Edge `main` includes
+    // it in both).
+    let restore_req_schema = operation_request_json_schema(&spec, "/restore", "post");
+    let restore_req_shape = shape(schemas, restore_req_schema, 0);
+    let restore: BTreeSet<String> = restore_req_shape.properties.keys().cloned().collect();
+    let supports_namespace_registry =
+        backup.contains("namespace_registry") || restore.contains("namespace_registry");
     let mut plain: BTreeSet<String> = strings(BACKUP_TOP_LEVEL_FIELDS);
     plain.remove("resource_counts");
     plain.insert("conditional".to_string());
+    let mut conditional_expected = strings(CONDITIONAL_BACKUP_FIELDS);
+    if !supports_namespace_registry {
+        plain.remove("namespace_registry");
+        conditional_expected.remove("namespace_registry");
+    }
     compare_sets(
         &mut problems,
         "GET /backup 200 (plain decode)",
@@ -826,15 +838,17 @@ fn edge_main_openapi_matches_the_backup_restore_and_export_copies() {
         &mut problems,
         "GET /backup 200 (conditional=true decode)",
         &backup,
-        &strings(CONDITIONAL_BACKUP_FIELDS),
+        &conditional_expected,
     );
     check_api_specs_section_schema(schemas, &backup_shape, "GET /backup 200", &mut problems);
-    check_namespace_registry_section_schema(
-        schemas,
-        &backup_shape,
-        "GET /backup 200",
-        &mut problems,
-    );
+    if supports_namespace_registry {
+        check_namespace_registry_section_schema(
+            schemas,
+            &backup_shape,
+            "GET /backup 200",
+            &mut problems,
+        );
+    }
     match backup_shape.properties.get("conditional") {
         Some(conditional) => compare_sets(
             &mut problems,
@@ -847,10 +861,7 @@ fn edge_main_openapi_matches_the_backup_restore_and_export_copies() {
         }
     }
 
-    // `POST /restore`: resolve request and 200 response directly from `paths`.
-    let restore_req_schema = operation_request_json_schema(&spec, "/restore", "post");
-    let restore_req_shape = shape(schemas, restore_req_schema, 0);
-    let restore: BTreeSet<String> = restore_req_shape.properties.keys().cloned().collect();
+    // `POST /restore`: compare request body fields and nested section schemas.
     let sent = serde_json::to_value(GatewayConfig::default()).expect("serialize GatewayConfig");
     let mut handled: BTreeSet<String> = sent
         .as_object()
@@ -860,6 +871,9 @@ fn edge_main_openapi_matches_the_backup_restore_and_export_copies() {
         .collect();
     handled.insert("api_specs".to_string());
     handled.extend(strings(RESTORE_FIELDS_NEVER_SENT));
+    if !supports_namespace_registry {
+        handled.remove("namespace_registry");
+    }
     compare_sets(
         &mut problems,
         "POST /restore requestBody",
@@ -872,6 +886,14 @@ fn edge_main_openapi_matches_the_backup_restore_and_export_copies() {
         "POST /restore requestBody",
         &mut problems,
     );
+    if supports_namespace_registry {
+        check_namespace_registry_section_schema(
+            schemas,
+            &restore_req_shape,
+            "POST /restore requestBody",
+            &mut problems,
+        );
+    }
 
     // The success response's count seal (`conditional::RESTORE_SEAL_SECTIONS`).
     let restore_resp_schema = operation_response_json_schema(&spec, "/restore", "post", "200");
