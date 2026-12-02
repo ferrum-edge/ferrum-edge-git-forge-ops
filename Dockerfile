@@ -141,10 +141,11 @@ RUN set -eu; \
 # The pinned base's installed package metadata (var/lib/dpkg/status, both
 # architectures) already carries libpcre2-8-0 10.46-1~deb13u3 and liblzma5
 # 5.8.1-1+deb13u2, the fixes for CVE-2026-103111 and DSA-6549-1 /
-# GHSA-5qpq-xqfv-j9pg, so those two are not pinned here. It still carries
-# zlib1g 1:1.3.dfsg+really1.3.1-1+b1; the reviewed
-# security fix is +deb13u1. It also carries libc6 and libc-bin 2.41-12+deb13u4;
-# the reviewed point-release fix is +deb13u5. It carries libzstd1
+# GHSA-5qpq-xqfv-j9pg, so those two are not pinned here. It also already
+# carries zlib1g 1:1.3.dfsg+really1.3.1-1+deb13u1 and libc6 and libc-bin
+# 2.41-12+deb13u5, the exact reviewed versions pinned below, so installing
+# those pins reinstalls identical versions until a follow-up retires them.
+# It still carries libzstd1
 # 1.5.7+dfsg-1; the reviewed security fix is +deb13u1. It carries login.defs
 # and passwd 1:4.17.4-2; the reviewed security fix is +deb13u1. Keep the
 # exact-version, SHA-256-verified package updates until the base's
