@@ -206,8 +206,8 @@ every locked crates.io version against exactly one record with a matching
 name, version and checksum and an explicit boolean `yanked` field. There is
 no local index cache or offline fallback. Each request has a 30-second socket
 timeout and a 16 MiB response limit; failed, redirected, truncated, malformed,
-missing or ambiguous records are operational failures (exit 2), even when the
-only advisory is the reviewed RSA exception. An outage may therefore block
+missing or ambiguous records are operational failures (exit 2), even when
+every advisory is covered by a reviewed exception. An outage may therefore block
 Security until crates.io is available again.
 
 Only a completed scan prints `yanked scan complete` with the number of checked
@@ -217,7 +217,7 @@ must be crates.io's canonical lockfile source; other registries are refused
 until a reviewed scanner supports them. Local and Git dependencies have no
 registry yanked status. Saved `--audit-json` reports still require the scan.
 The tests exercise the complete gate with both whole-index and per-package
-failures, including quiet JSON and an otherwise reviewed RSA report.
+failures, including quiet JSON and an otherwise reviewed report.
 
 ## Exceptions
 
@@ -244,17 +244,15 @@ must always resolve to a verifier (currently `rsa`). An exception for one of
 them that resolves to no verifier, or names a verifier the gate does not
 implement, is a policy error.
 
-## Current RSA exception
+## RSA and the retired RUSTSEC-2023-0071 exception
 
-`rsa 0.9.10` is affected by RUSTSEC-2023-0071. At the 2026-08-30 review,
-RustCrypto had not published a stable patched release. At the 2026-12-02
-re-review, `rsa 0.10.0` is published and patched, but only `age 0.13.0`
-depends on it (see [Why age stays on 0.11](#why-age-stays-on-011)), so the
-exception is extended briefly while that upgrade is done separately. The
-lockfile has one remaining dependency path:
+`age` 0.13.0 depends on `rsa` 0.10.0, which RUSTSEC-2023-0071 (Marvin attack)
+lists as patched, so the policy no longer carries an `rsa` exception. `rsa`
+stays in the lockfile because `age`'s `ssh` feature parses `ssh-rsa`
+recipients:
 
 ```text
-gitforgeops -> age 0.11.5 (ssh feature) -> rsa 0.9.10
+gitforgeops -> age 0.13.0 (ssh feature) -> rsa 0.10.0
 ```
 
 The `jsonwebtoken` dependency uses its `aws_lc_rs` provider with default
@@ -262,62 +260,36 @@ features disabled. Admin JWTs are HS256-only, so it does not pull in the
 RustCrypto RSA implementation. `aws-lc-rs` is also a direct dependency: it
 generates the throwaway RSA, ECDSA and Ed25519 keys that stand in for a
 brokered `private_key_jwt` key during validation. That is AWS-LC code, not
-the `rsa` crate, so it adds no path to this advisory.
+the `rsa` crate.
 
-The remaining path is in `src/secrets/delivery.rs`. GitHub supplies an SSH
-*public* key, `age::ssh::Recipient` parses it, and gitforgeops encrypts a
-credential locally for that recipient. The CLI never accepts an SSH private
-key and never calls RSA signing or decryption. The advisory is about timing of
-private-key operations, which this path cannot reach. The test suite covers
-encryption to both Ed25519 and RSA recipients. `age` rejects SSH-RSA recipient
-keys smaller than 2048 bits.
+The RSA use is still public-key only. In `src/secrets/delivery.rs`, GitHub
+supplies an SSH *public* key, `SshRecipient` parses it, and gitforgeops
+encrypts a credential locally for that recipient. The CLI never accepts an SSH
+private key and never calls RSA signing or decryption. `age` rejects SSH-RSA
+recipient keys smaller than 2048 bits.
 
-The `age-encryption-only` verifier checks that premise before accepting the
-exception. It requires:
-
-- an `age 0.11` requirement in `Cargo.toml` with exactly the `ssh` and `armor`
-  features (in any order);
-- a dependency graph containing only `gitforgeops -> age 0.11.x -> rsa 0.9.x`,
-  checked with `--all-features --target all` so optional and platform-specific
-  direct RSA paths cannot escape the exception guard;
-- no `age::` references under `src/` outside the reviewed delivery module, and
-  only the reviewed `age` APIs inside it.
-
-Adding a decrypt or private-key feature, or a second RSA dependency path,
-therefore fails the required audit check even though the advisory and deadline
-are unchanged. A hosted regression runs real Cargo against a tiny offline
-registry fixture: the default-feature graph accepts the age-only path, while
-enabling an optional direct RSA dependency makes the complete gate refuse the
-exception. The fixture requires no network or compilation.
-
-The API scan is syntactic. It strips comments and string literals, then matches
-literal `age::<path>` references in `src/**/*.rs`. It does not resolve
-re-exports or aliases and does not look at `tests/` or `build.rs`. Treat it as a
-tripwire on the reviewed module boundary, not a proof of unreachability; the
-reviewer signs off on the reachability argument above.
-
-Patch upgrades such as `age 0.11.6` or `rsa 0.9.11` pass the graph check
-unchanged, so a routine Dependabot bump needs no script edit. When the flagged
-`rsa` version changes, update the exception's `version`. When `rsa` leaves the
-graph entirely, the gate reports a stale exception.
-
-The exception owner must re-review or remove the entry by 2027-01-31. The
-preferred resolution is an `age` release whose stable RSA dependency contains
-the upstream constant-time work; `age 0.13.0` (on `rsa 0.10.0`) is that
-release. Dropping SSH-RSA recipient compatibility is a
-fallback only if a safe upstream route remains unavailable at review time.
+`rsa` remains in `VERIFIER_REQUIRED_PACKAGES`: any future `rsa` exception must
+resolve to a reachability verifier. The only one, `age-encryption-only`, still
+encodes the retired premise (an `age 0.11` requirement with exactly the `ssh`
+and `armor` features, a `gitforgeops -> age 0.11.x -> rsa 0.9.x` graph, and
+`age::` references only in the delivery module). It no longer matches this
+repository, so it refuses any `rsa` exception added against the current tree.
+A new `rsa` advisory needs a newly reviewed verifier, not a re-dated entry.
+Its hosted regressions still exercise the gate machinery the verifier runs
+through (candidate isolation, the offline-registry graph check and the source
+scan), so they stay.
 
 ## Current curve25519-dalek exception
 
 `curve25519-dalek 4.1.3` is affected by RUSTSEC-2026-0620 (incorrect scalar
 multiplication in the AVX-512 backend). The only patched release is 5.1.0.
-Three dependency paths remain on 4.1.3, and none has a stable release on
+Two dependency paths remain on 4.1.3, and neither has a stable release on
 `curve25519-dalek` >= 5.1.0 (`crypto_box` 0.10.0-pre.0 pins the affected
-5.0.0-pre.1):
+5.0.0-pre.1). `age` 0.13.0 is on the patched 5.1.0, so it no longer has a
+path to the finding:
 
 ```text
 gitforgeops -> crypto_box 0.9.1 (seal) -> curve25519-dalek 4.1.3
-gitforgeops -> age 0.11.5 (ssh feature) -> curve25519-dalek 4.1.3
 gitforgeops -> ssh-key 0.6.7 (ed25519) -> ed25519-dalek 2.2.0 -> curve25519-dalek 4.1.3
 ```
 
@@ -330,29 +302,38 @@ Two independent premises keep the flaw unreachable:
   Nothing sets `RUSTFLAGS`, `target-cpu` or a `curve25519_dalek_backend` cfg.
 - No path multiplies an attacker-chosen Edwards or Ristretto point.
   `crypto_box` seals GitHub secrets with `Scalar * MontgomeryPoint` (x-only)
-  and a fixed-base `MontgomeryPoint::mul_base`. `age`'s `ssh-ed25519`
-  recipient decompresses the key, converts it with `to_montgomery` and then
-  runs x25519 Diffie-Hellman. `ssh-key` is used only to parse GitHub public
+  and a fixed-base `MontgomeryPoint::mul_base`. `ssh-key` is used only to parse GitHub public
   keys and compute their SHA-256 fingerprint; nothing verifies an Ed25519
   signature. The advisory states that x-only multiplication is unaffected.
 
-The exception owner must re-review or remove the entry by 2027-03-01. Moving
-`age` to 0.13 removes its path; the finding disappears once `crypto_box` and
-`ssh-key` have stable releases on `curve25519-dalek` >= 5.1.0, or once those
-uses are replaced.
+The exception owner must re-review or remove the entry by 2027-03-01. The
+finding disappears once `crypto_box` and `ssh-key` have stable releases on
+`curve25519-dalek` >= 5.1.0, or once those uses are replaced.
 
-## Why age stays on 0.11
+## age 0.13 and SSH recipients
 
-`age` 0.12 adds native P-256 / hybrid post-quantum (`tag` / `tagpq`)
-recipients and depends unconditionally on `p256` 0.13 and `hpke` 0.12. That
-pulls in `elliptic-curve` 0.13 → `crypto-bigint` 0.5.5, which is affected by
-RUSTSEC-2026-0387 (timing variability in operations meant to be constant-time).
-The fix is only in `crypto-bigint` 0.7.6 and later, and there is no patched
-0.5.x. gitforgeops never uses those recipients: it encrypts only to
-`ssh-ed25519` / `ssh-rsa` recipients. So `Cargo.toml` pins `age 0.11.5`, the
-maintained 0.11 line, which has the July 2026 armor fixes and is patched for
-RUSTSEC-2024-0433. That keeps `p256`, `hpke` and `crypto-bigint` out of
-`Cargo.lock` entirely, with no exception.
+`age` 0.12 added native P-256 / hybrid post-quantum (`tag` / `tagpq`)
+recipients and depends unconditionally on `p256` and `hpke`. In 0.12 those
+were `p256` 0.13 / `elliptic-curve` 0.13 → `crypto-bigint` 0.5.5, affected by
+RUSTSEC-2026-0387 with no patched 0.5.x, so the repository stayed on 0.11.
+`age` 0.13.0 moves that stack to `p256` 0.14 / `elliptic-curve` 0.14 →
+`crypto-bigint` 0.7.x (>= 0.7.6, patched), and the same `crypto-bigint` 0.7
+line backs `rsa` 0.10. No `age` path needs an exception, and Dependabot no
+longer ignores `age`.
+
+`age` 0.13 deprecates `age::ssh::Recipient` for new encryption (SSH keys are
+not post-quantum) and recommends `age::pq` keys. GitHub publishes only SSH
+keys for a user, and recipients decrypt with `age -d -i ~/.ssh/id_ed25519`, so
+delivery keeps SSH recipients. `SshRecipient` in `src/secrets/delivery.rs` is
+the one place that names the deprecated type, under a scoped
+`#[allow(deprecated)]`; nothing else in `src/` or `tests/` does. The output is
+the same age v1 `ssh-ed25519` / `ssh-rsa` stanza format as 0.11: tests decrypt
+Ed25519 and RSA deliveries and a payload written by `age` 0.11.5.
+
+`Cargo.toml` declares `age` with `default-features = false` and exactly the
+`legacy`, `ssh` and `armor` features. `legacy` gates encryption to SSH
+recipients; it is a default in 0.13 but upstream expects to turn it off, so it
+is named explicitly instead of relying on defaults.
 
 `ssh-key` is declared with `default-features = false` and only `alloc` +
 `ed25519`. Production code only parses GitHub public keys and computes their
@@ -360,12 +341,6 @@ SHA-256 fingerprint; RSA and Ed25519 public-key parsing need only `alloc`.
 The tests build an Ed25519 key pair. The default `ecdsa` / `std` features kept
 optional `p256` / `p384` / `p521` edges in the lockfile even though they were
 never compiled, and cargo-audit reads the lockfile.
-
-`.github/dependabot.yml` ignores `age` >= 0.12 so the pin is not bumped back
-automatically. Move to a newer `age` once its P-256 dependencies are on
-`elliptic-curve` 0.14 (`crypto-bigint` >= 0.7.6), and retarget the
-`age-encryption-only` verifier (`AGE_VERSION_REQUIREMENT`,
-`EXPECTED_RSA_TREE`) in the same change.
 
 ## Maintenance
 
@@ -381,7 +356,7 @@ Then run the same checks locally. None of these change `Cargo.lock`:
 ```bash
 python3 -m unittest discover -s .github/scripts/tests -v
 python3 .github/scripts/check_cargo_audit.py
-cargo tree --locked --all-features --target all -i rsa@0.9.10
+cargo tree --locked --all-features --target all -i rsa
 cargo test --test unit_tests
 ```
 

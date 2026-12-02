@@ -55,6 +55,13 @@ IMPLICIT_REACHABILITY: dict[tuple[str, str, str], str] = {
 # exception the gate cannot machine-check is a policy error, never a pass.
 VERIFIER_REQUIRED_PACKAGES = frozenset({"rsa"})
 
+# The RUSTSEC-2023-0071 exception these constants describe was retired when
+# age 0.13 moved to the patched rsa 0.10 (docs/dependency-security.md, "RSA and
+# the retired RUSTSEC-2023-0071 exception"). The verifier is kept on purpose:
+# it still encodes the age 0.11 / rsa 0.9 premise, so it refuses any rsa
+# exception added against the current tree, and a new rsa advisory needs a
+# newly reviewed verifier rather than a re-dated entry.
+
 EXPECTED_RSA_TREE = re.compile(
     r"^rsa v0\.9\.\d+\n"
     r"└── age v0\.11\.\d+\n"

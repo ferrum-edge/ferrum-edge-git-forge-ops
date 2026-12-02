@@ -36,7 +36,7 @@ jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_r
 # generate the throwaway `private_key_jwt` key a secretless validation run
 # hands `ferrum-edge validate` in place of a brokered `private_key_pem`
 # (src/validate/client_key_standin.rs). Key generation is AWS-LC's, not the
-# RustCrypto `rsa` crate's, so it adds no RUSTSEC-2023-0071 path.
+# RustCrypto `rsa` crate's, so it adds no path to that crate.
 aws-lc-rs = "1"
 reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
 # Already in the tree as a `reqwest` dependency. Taken directly so
@@ -48,7 +48,10 @@ base64 = "0.23"
 uuid = { version = "1", features = ["v4"] }
 crypto_box = { version = "0.9", features = ["seal"] }
 rand = "0.10"
-age = { version = "0.11.5", features = ["ssh", "armor"] }
+# Credential delivery encrypts to GitHub-published SSH keys. `legacy` gates
+# SSH-recipient encryption in age 0.13 (a default today, expected to stop being
+# one), so it is named explicitly; see docs/dependency-security.md.
+age = { version = "0.13.0", default-features = false, features = ["legacy", "ssh", "armor"] }
 ssh-key = { version = "0.6", default-features = false, features = ["alloc", "ed25519"] }
 # Production dependency: the assembled spec handed to `ferrum-edge validate`
 # can contain resolved credentials and must be written 0600 under an

@@ -444,6 +444,17 @@ class CargoAuditPolicyTests(unittest.TestCase):
             tree = write_reviewed_tree(root, rsa_version="0.9.11")
             verify_candidate_reachability(indexed(bumped), root, tree)
 
+    def test_retired_rsa_exception_is_refused_against_the_repository_manifest(self):
+        """The retired verifier must not accept an rsa entry re-added on age 0.13."""
+        repository_manifest = (SCRIPT.parents[2] / "Cargo.toml").read_text(encoding="utf-8")
+        readded = exception(version="0.10.0")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tree = write_reviewed_tree(root, manifest=repository_manifest)
+            with self.assertRaises(check_cargo_audit.PolicyError) as raised:
+                verify_candidate_reachability(indexed(readded), root, tree)
+            self.assertIn("age 0.11 requirement", str(raised.exception))
+
     def test_rsa_exception_without_a_verifier_is_a_policy_error(self):
         orphan = exception(advisory="RUSTSEC-2099-0009")
         with tempfile.TemporaryDirectory() as directory:

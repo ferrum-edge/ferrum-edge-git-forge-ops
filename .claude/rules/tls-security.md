@@ -23,9 +23,10 @@ paths:
 - Credential bundles are GitHub Environment Secrets. Parse every shard strictly, reject duplicate
   slots, stay below GitHub's size limit, and keep shard assignment deterministic. Provisioning
   tokens must never enter normal gateway requests or output.
-- Delivery encrypts to a verified GitHub user's SSH public key with age. The reviewed RSA exception
-  (`.github/cargo-audit-policy.json`) permits public-key encryption only; do not add
-  identity/private-key/decryption APIs or expand age features without a new security review.
+- Delivery encrypts to a verified GitHub user's SSH public key with age, through
+  `SshRecipient` (`src/secrets/delivery.rs`), the one place that names age 0.13's deprecated
+  `age::ssh::Recipient`. Public-key encryption only; do not add identity/private-key/decryption
+  APIs or expand age features without a new security review.
 - Gateway CA, client certificate, and client key inputs are base64-encoded PEM. mTLS requires both
   client cert and key; reject partial configuration. `FERRUM_TLS_NO_VERIFY` and
   `FERRUM_ALLOW_INSECURE_HTTP` are development-only, explicit, and refused under `GITHUB_ACTIONS`
