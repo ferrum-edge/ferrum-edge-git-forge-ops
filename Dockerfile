@@ -141,16 +141,17 @@ RUN set -eu; \
 # The pinned base's installed package metadata (var/lib/dpkg/status, both
 # architectures) already carries libpcre2-8-0 10.46-1~deb13u3 and liblzma5
 # 5.8.1-1+deb13u2, the fixes for CVE-2026-103111 and DSA-6549-1 /
-# GHSA-5qpq-xqfv-j9pg, so those two are not pinned here. It still carries
-# zlib1g 1:1.3.dfsg+really1.3.1-1+b1; the reviewed
-# security fix is +deb13u1. It also carries libc6 and libc-bin 2.41-12+deb13u4;
-# the reviewed point-release fix is +deb13u5. It carries libzstd1
+# GHSA-5qpq-xqfv-j9pg, so those two are not pinned here. It also already
+# carries zlib1g 1:1.3.dfsg+really1.3.1-1+deb13u1 and libc6 and libc-bin
+# 2.41-12+deb13u5, the exact reviewed versions pinned below, so installing
+# those pins reinstalls identical versions until a follow-up retires them.
+# It still carries libzstd1
 # 1.5.7+dfsg-1; the reviewed security fix is +deb13u1. It carries login.defs
 # and passwd 1:4.17.4-2; the reviewed security fix is +deb13u1. Keep the
 # exact-version, SHA-256-verified package updates until the base's
 # installed package metadata confirms it
 # already carries the fixes. Never `apt-get`.
-FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 # Install only bytes the builder already verified against the reviewed digests.
 COPY --from=builder /opt/runtime-security-updates /tmp/runtime-security-updates
 RUN dpkg --install /tmp/runtime-security-updates/*.deb \
