@@ -971,6 +971,21 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- Upgrade `age` to 0.13.0 (from 0.11.5) and remove the `rsa`
+  RUSTSEC-2023-0071 (Marvin attack) `cargo-audit` exception. `age` 0.13 is on
+  the patched `rsa` 0.10.0, which stays in the tree for `ssh-rsa` recipients,
+  and on `curve25519-dalek` 5.1.0, so its path leaves the curve25519-dalek
+  4.1.3 exception (still needed for `crypto_box` and `ssh-key`). Its P-256
+  stack is now on `elliptic-curve` 0.14 / `crypto-bigint` 0.7, so
+  RUSTSEC-2026-0387 does not return and Dependabot no longer ignores `age`.
+  `age` 0.13 deprecates SSH recipients for new encryption; GitHub publishes
+  only SSH keys, so delivery keeps them behind one `SshRecipient` type and
+  declares the `legacy` feature that gates them. Deliveries are the same age
+  v1 `ssh-ed25519` / `ssh-rsa` format: new tests decrypt Ed25519 and RSA
+  deliveries and a payload written by `age` 0.11.5.
+- Move `pin-project-lite` from 0.2.17 to 0.2.19: 0.2.17 (and 0.2.18) were
+  yanked, which failed the `security-cargo-audit` yanked scan on every pull
+  request.
 - Record a reviewed `cargo-audit` exception for `curve25519-dalek` 4.1.3
   (RUSTSEC-2026-0620, AVX-512 backend), review by 2027-03-01. 4.x selects
   that backend only on nightly, the supply-chain policy pins the stable

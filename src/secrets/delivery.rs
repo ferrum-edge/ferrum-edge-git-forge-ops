@@ -1,6 +1,5 @@
 use std::io::Write;
 
-use age::ssh::Recipient;
 use reqwest::Client;
 use serde::Deserialize;
 
@@ -16,6 +15,37 @@ struct SshKey {
     key: String,
 }
 
+/// An age recipient for a published `ssh-ed25519` or `ssh-rsa` public key.
+///
+/// age 0.13 deprecates `age::ssh::Recipient` for new encryption because SSH
+/// keys are not post-quantum, and points to `age::pq` keys instead. Delivery
+/// still needs it: GitHub publishes only SSH keys for a user, and the recipient
+/// decrypts with `age -d -i ~/.ssh/id_ed25519` (or `id_rsa`). This type is the
+/// one place that names the deprecated API; the `ssh-ed25519` and `ssh-rsa`
+/// stanzas it produces are the same age v1 format earlier releases wrote.
+///
+/// It holds only public key material. gitforgeops never accepts an SSH private
+/// key and never performs RSA signing or decryption.
+#[derive(Debug, Clone)]
+pub struct SshRecipient(
+    #[allow(deprecated)] // SSH keys are the only recipients GitHub publishes.
+    age::ssh::Recipient,
+);
+
+impl SshRecipient {
+    /// Parse one OpenSSH public key line. `None` for an unsupported or
+    /// malformed key (for example ECDSA, or SSH-RSA below 2048 bits).
+    #[allow(deprecated)] // See the type documentation.
+    pub fn parse(openssh: &str) -> Option<Self> {
+        openssh.parse::<age::ssh::Recipient>().ok().map(Self)
+    }
+
+    /// Age-encrypt `value` to this recipient as ASCII-armored text.
+    pub fn encrypt(&self, value: &[u8]) -> crate::error::Result<String> {
+        encrypt_for_ssh_recipient(self, value)
+    }
+}
+
 /// Age-encrypt bytes for a parsed SSH recipient.
 ///
 /// Kept separate from GitHub key discovery so the supported Ed25519 and RSA
@@ -23,10 +53,10 @@ struct SshKey {
 /// operation uses only public key material; gitforgeops never accepts an SSH
 /// private key and never performs RSA signing or decryption.
 pub fn encrypt_for_ssh_recipient(
-    recipient: &Recipient,
+    recipient: &SshRecipient,
     value: &[u8],
 ) -> crate::error::Result<String> {
-    let recipients: [&dyn age::Recipient; 1] = [recipient];
+    let recipients: [&dyn age::Recipient; 1] = [&recipient.0];
     let encryptor = age::Encryptor::with_recipients(recipients.into_iter())
         .map_err(|e| crate::error::Error::Config(format!("age encryptor init: {e}")))?;
 
@@ -61,7 +91,7 @@ pub fn encrypt_for_ssh_recipient(
 pub struct DeliveryRecipient {
     login: String,
     key_fingerprint: String,
-    recipient: Recipient,
+    recipient: SshRecipient,
 }
 
 impl DeliveryRecipient {
@@ -80,7 +110,7 @@ impl DeliveryRecipient {
         Ok(DeliveryResult {
             login: self.login.clone(),
             key_fingerprint: self.key_fingerprint.clone(),
-            encrypted_b64: encrypt_for_ssh_recipient(&self.recipient, value)?,
+            encrypted_b64: self.recipient.encrypt(value)?,
         })
     }
 }
@@ -179,7 +209,7 @@ pub const MAX_SSH_KEY_PAGES: usize = 20;
 pub async fn fetch_ssh_recipient(
     client: &Client,
     keys_url: &str,
-) -> crate::error::Result<Option<(Recipient, String)>> {
+) -> crate::error::Result<Option<(SshRecipient, String)>> {
     let mut first_url = reqwest::Url::parse(keys_url)
         .map_err(|e| crate::error::Error::Config(format!("SSH keys endpoint: {e}")))?;
     first_url.query_pairs_mut().append_pair("per_page", "100");
@@ -210,9 +240,8 @@ pub async fn fetch_ssh_recipient(
             .map_err(|e| crate::error::Error::HttpClient(e.to_string()))?;
         for ssh_key in keys {
             let trimmed = ssh_key.key.trim();
-            let recipient = match trimmed.parse::<Recipient>() {
-                Ok(recipient) => recipient,
-                Err(_) => continue,
+            let Some(recipient) = SshRecipient::parse(trimmed) else {
+                continue;
             };
             let fingerprint = fingerprint_for(trimmed).unwrap_or_else(|| "unknown".to_string());
             return Ok(Some((recipient, fingerprint)));

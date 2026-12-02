@@ -1462,13 +1462,11 @@ const TEST_RSA_PUBLIC_KEY: &str = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCeBwh5u
 
 #[test]
 fn credential_delivery_encrypts_for_supported_ssh_recipient_types() {
-    use age::ssh::Recipient;
-    use gitforgeops::secrets::delivery::encrypt_for_ssh_recipient;
+    use gitforgeops::secrets::delivery::{encrypt_for_ssh_recipient, SshRecipient};
 
     for public_key in [TEST_ED25519_PUBLIC_KEY, TEST_RSA_PUBLIC_KEY] {
-        let recipient = public_key
-            .parse::<Recipient>()
-            .expect("fixture should be a supported SSH recipient");
+        let recipient =
+            SshRecipient::parse(public_key).expect("fixture should be a supported SSH recipient");
         let armored = encrypt_for_ssh_recipient(&recipient, b"credential-value")
             .expect("public-recipient encryption should succeed");
 

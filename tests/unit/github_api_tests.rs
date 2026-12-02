@@ -1147,6 +1147,174 @@ fn decrypt_delivery(armored: &str, identity: &age::ssh::Identity) -> String {
     plaintext
 }
 
+/// Armored age payload written by `age` 0.11.5 to the deterministic
+/// `Ed25519Keypair::from_seed(&[7; 32])` recipient (see
+/// [`recipient_keypair`]). It pins that deliveries made before the move
+/// to `age` 0.13 use the same `ssh-ed25519` stanza format and still decrypt.
+const AGE_0_11_ED25519_DELIVERY: &str = "-----BEGIN AGE ENCRYPTED FILE-----\n\
+YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IHNzaC1lZDI1NTE5IHovZlN2dyBFR0FL\n\
+dEFRamJxL2FITnJrd3JNc2pIRFZucVRsOGJwdVlSd3Z0YllMVzJNCjdVQlIxa3l1\n\
+RlZGazFJejM5NXgxWmVYMHRHMDV6ZjJmeE5uV3N3d243UFUKLT4gaC1ncmVhc2Ug\n\
+QGomLnpxdGQgKyROfSB2eid5IEEkKjEKWW1GeGtZV0ozNU9UalVFWVdFdEp0UFNU\n\
+cVhpTExSVWVkczF4TjBUZk9qZWI5OHcvZTE5cTgwcFRxcGNQaXVnSwpZSG41VEM1\n\
+RWh0aWxBN2VTZGlIQzNoZ0lzWUZ3di9XQS9vbwotLS0gN2FHb3ZjWWNPSTBnQ0hj\n\
+Z0hPV0x6aVNwQ2tuYjZlem1IRUszbkFzNExvRQqoMK+cyr/XkpN/2LoknCH4adV0\n\
+KPuCqmi6Vx2WwbfnttMoyqzp54WQu9hRq/1DSQP3YCtYTnUG2iOaqQa0HrTr\n\
+-----END AGE ENCRYPTED FILE-----\n\
+";
+
+/// One DER TLV at the front of `input`: (tag, contents, rest).
+fn der_tlv(input: &[u8]) -> (u8, &[u8], &[u8]) {
+    let tag = input[0];
+    let (length, header) = match input[1] {
+        short if short < 0x80 => (usize::from(short), 2),
+        long => {
+            let octets = usize::from(long & 0x7f);
+            let length = input[2..2 + octets]
+                .iter()
+                .fold(0usize, |acc, byte| (acc << 8) | usize::from(*byte));
+            (length, 2 + octets)
+        }
+    };
+    (
+        tag,
+        &input[header..header + length],
+        &input[header + length..],
+    )
+}
+
+/// An SSH wire-format `mpint` for a positive big-endian integer.
+fn ssh_mpint(out: &mut Vec<u8>, big_endian: &[u8]) {
+    let pad = big_endian.first().is_some_and(|byte| byte & 0x80 != 0);
+    let length = big_endian.len() + usize::from(pad);
+    out.extend_from_slice(&u32::try_from(length).unwrap().to_be_bytes());
+    if pad {
+        out.push(0);
+    }
+    out.extend_from_slice(big_endian);
+}
+
+/// A fresh 2048-bit RSA key from AWS-LC (no key material is committed): its
+/// `ssh-rsa` public line and the age identity for its PKCS#1 PEM encoding.
+fn generated_rsa_identity() -> (String, age::ssh::Identity) {
+    use aws_lc_rs::encoding::AsDer;
+    use aws_lc_rs::rsa::{KeyPair, KeySize};
+    use aws_lc_rs::signature::KeyPair as _;
+    use base64::Engine as _;
+
+    let keypair = KeyPair::generate(KeySize::Rsa2048).expect("generate RSA key");
+
+    // PKCS#8 PrivateKeyInfo ::= SEQUENCE { version, algorithm, OCTET STRING
+    // RSAPrivateKey }. The OCTET STRING is the PKCS#1 key age reads.
+    let pkcs8 = keypair.as_der().expect("PKCS#8 DER");
+    let (tag, info, _) = der_tlv(pkcs8.as_ref());
+    assert_eq!(tag, 0x30);
+    let (_, _, rest) = der_tlv(info); // version
+    let (_, _, rest) = der_tlv(rest); // AlgorithmIdentifier
+    let (tag, pkcs1, _) = der_tlv(rest);
+    assert_eq!(tag, 0x04);
+    let body = base64::engine::general_purpose::STANDARD.encode(pkcs1);
+    let mut pem = String::from("-----BEGIN RSA PRIVATE KEY-----\n");
+    for line in body.as_bytes().chunks(64) {
+        pem.push_str(std::str::from_utf8(line).unwrap());
+        pem.push('\n');
+    }
+    pem.push_str("-----END RSA PRIVATE KEY-----\n");
+    let identity = age::ssh::Identity::from_buffer(pem.as_bytes(), None).expect("parse identity");
+
+    let public = keypair.public_key();
+    let mut wire = Vec::new();
+    wire.extend_from_slice(&7u32.to_be_bytes());
+    wire.extend_from_slice(b"ssh-rsa");
+    ssh_mpint(
+        &mut wire,
+        public.exponent().big_endian_without_leading_zero(),
+    );
+    ssh_mpint(
+        &mut wire,
+        public.modulus().big_endian_without_leading_zero(),
+    );
+    let line = format!(
+        "ssh-rsa {}",
+        base64::engine::general_purpose::STANDARD.encode(wire)
+    );
+    (line, identity)
+}
+
+/// The age v1 header line and first recipient stanza type of an armored file.
+fn first_stanza(armored: &str) -> String {
+    use base64::Engine as _;
+    let body: String = armored
+        .lines()
+        .filter(|line| !line.starts_with("-----"))
+        .collect();
+    let binary = base64::engine::general_purpose::STANDARD
+        .decode(body)
+        .expect("armored base64");
+    let header = String::from_utf8_lossy(&binary);
+    let mut lines = header.lines();
+    let version = lines.next().unwrap_or_default().to_string();
+    let stanza = lines
+        .next()
+        .and_then(|line| line.split(' ').nth(1))
+        .unwrap_or_default()
+        .to_string();
+    format!("{version} {stanza}")
+}
+
+#[test]
+fn credential_delivery_round_trips_to_ed25519_and_rsa_ssh_identities() {
+    use gitforgeops::secrets::delivery::SshRecipient;
+
+    for ((public, identity), stanza) in [
+        (recipient_keypair(), "ssh-ed25519"),
+        (generated_rsa_identity(), "ssh-rsa"),
+    ] {
+        let recipient = SshRecipient::parse(&public).expect("supported SSH recipient");
+        let armored = recipient
+            .encrypt(b"credential-value")
+            .expect("public-recipient encryption should succeed");
+
+        // Same age v1 stanza as earlier releases wrote, so any `age -d -i
+        // ~/.ssh/id_*` the recipient already has can read it.
+        assert_eq!(
+            first_stanza(&armored),
+            format!("age-encryption.org/v1 {stanza}")
+        );
+        assert_eq!(decrypt_delivery(&armored, &identity), "credential-value");
+    }
+}
+
+#[test]
+fn credential_delivery_written_by_age_0_11_still_decrypts() {
+    let (public, identity) = recipient_keypair();
+    assert_eq!(
+        public,
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOpKbGPinFIKvvVQexMuxfmVR3auvr57kkIe6mkURtIs"
+    );
+    assert_eq!(
+        first_stanza(AGE_0_11_ED25519_DELIVERY),
+        "age-encryption.org/v1 ssh-ed25519"
+    );
+    assert_eq!(
+        decrypt_delivery(AGE_0_11_ED25519_DELIVERY, &identity),
+        "credential-value-from-age-0.11.5"
+    );
+}
+
+#[test]
+fn credential_delivery_ignores_unsupported_ssh_key_types() {
+    use gitforgeops::secrets::delivery::SshRecipient;
+
+    for public_key in [
+        "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHFliOyIZs1gxGF3fmDxFykQhE88wy6AKDGFBfn0R6ZuvRmENABZQa9+pj9hMki+LX0qDJbmHTiWDbYv/cmFt/Q=",
+        "ssh-ed25519 not-base64",
+        "",
+    ] {
+        assert!(SshRecipient::parse(public_key).is_none(), "{public_key:?}");
+    }
+}
+
 fn many_slot_report(count: usize) -> ResolveReport {
     let mut report = ResolveReport::default();
     for index in 0..count {
