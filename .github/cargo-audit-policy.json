@@ -3,28 +3,6 @@
   "exceptions": [
     {
       "kind": "vulnerability",
-      "advisory": "RUSTSEC-2023-0071",
-      "package": "rsa",
-      "version": "0.9.10",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "reachability": "age-encryption-only",
-      "owner": "@jeremyjpj0916",
-      "review_by": "2027-01-31",
-      "rationale": "age 0.11.5 requires rsa 0.9 for SSH-RSA recipient compatibility. Re-reviewed 2026-12-02: rsa 0.10.0 is now a stable patched release, but only age 0.13.0 depends on it, and that upgrade deprecates age::ssh::Recipient and adds the hpke/ml-kem/p256 0.14 tree, so it is tracked as a separate change and this entry is a short bridge to it. gitforgeops only parses RSA public keys and encrypts locally; it never accepts an RSA private key or exposes RSA signing/decryption timing to a remote observer.",
-      "affected_call_paths": [
-        "gitforgeops -> age 0.11.5 (ssh feature) -> rsa 0.9.10",
-        "src/secrets/delivery.rs: age::ssh::Recipient public-key encryption"
-      ],
-      "compensating_controls": [
-        "RSA use is limited to local encryption with public recipient material; the vulnerable private-key operations are unreachable.",
-        "age rejects SSH-RSA recipient keys smaller than 2048 bits, and gitforgeops parses public recipient material only.",
-        "CI pins the age feature declaration and the gitforgeops -> age -> rsa dependency path, and rejects unreviewed `age::` references under `src/` outside the encryption-only delivery module. This is a syntactic source scan; it does not cover tests, build scripts, or re-exports.",
-        "The exact package, version, and advisory must match this policy and CI rejects stale or expired exceptions."
-      ],
-      "upstream": "https://github.com/RustCrypto/RSA/issues/19"
-    },
-    {
-      "kind": "vulnerability",
       "advisory": "RUSTSEC-2026-0620",
       "package": "curve25519-dalek",
       "version": "4.1.3",
@@ -35,8 +13,6 @@
       "affected_call_paths": [
         "gitforgeops -> crypto_box 0.9.1 (seal) -> curve25519-dalek 4.1.3",
         "src/secrets/github_api.rs: crypto_box::PublicKey::seal (Scalar * MontgomeryPoint, x-only, plus a fixed-base MontgomeryPoint::mul_base)",
-        "gitforgeops -> age 0.11.5 (ssh feature) -> curve25519-dalek 4.1.3 / x25519-dalek 2.0.1",
-        "src/secrets/delivery.rs: age::ssh::Recipient ssh-ed25519 encryption (Edwards decompress and to_montgomery, then x25519 diffie_hellman)",
         "gitforgeops -> ssh-key 0.6.7 (ed25519 feature) -> ed25519-dalek 2.2.0 -> curve25519-dalek 4.1.3",
         "src/secrets/delivery.rs: ssh_key::PublicKey::from_openssh and SHA-256 fingerprint only; no signature verification"
       ],
