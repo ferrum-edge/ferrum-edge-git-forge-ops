@@ -629,7 +629,7 @@ fn the_bundled_auditor_runs_only_gh() {
 /// The builder whose Git and libraries the Dockerfile's override Git
 /// assessment describes (Git 2.39.5, zlib1g 1:1.2.13.dfsg-1).
 const ASSESSED_BUILDER: &str = "FROM rust:1.100.0-bookworm@sha256:\
-ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea AS builder";
+75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94 AS builder";
 
 #[test]
 fn the_assessment_names_the_pinned_builder() {
