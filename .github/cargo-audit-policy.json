@@ -9,8 +9,8 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "reachability": "age-encryption-only",
       "owner": "@jeremyjpj0916",
-      "review_by": "2026-11-30",
-      "rationale": "age 0.11.5 requires rsa 0.9 for SSH-RSA recipient compatibility and no patched stable rsa release is available. gitforgeops only parses RSA public keys and encrypts locally; it never accepts an RSA private key or exposes RSA signing/decryption timing to a remote observer.",
+      "review_by": "2027-01-31",
+      "rationale": "age 0.11.5 requires rsa 0.9 for SSH-RSA recipient compatibility. Re-reviewed 2026-12-02: rsa 0.10.0 is now a stable patched release, but only age 0.13.0 depends on it, and that upgrade deprecates age::ssh::Recipient and adds the hpke/ml-kem/p256 0.14 tree, so it is tracked as a separate change and this entry is a short bridge to it. gitforgeops only parses RSA public keys and encrypts locally; it never accepts an RSA private key or exposes RSA signing/decryption timing to a remote observer.",
       "affected_call_paths": [
         "gitforgeops -> age 0.11.5 (ssh feature) -> rsa 0.9.10",
         "src/secrets/delivery.rs: age::ssh::Recipient public-key encryption"
@@ -22,6 +22,31 @@
         "The exact package, version, and advisory must match this policy and CI rejects stale or expired exceptions."
       ],
       "upstream": "https://github.com/RustCrypto/RSA/issues/19"
+    },
+    {
+      "kind": "vulnerability",
+      "advisory": "RUSTSEC-2026-0620",
+      "package": "curve25519-dalek",
+      "version": "4.1.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "owner": "@jeremyjpj0916",
+      "review_by": "2027-03-01",
+      "rationale": "The flaw is in the AVX-512 backend only. In curve25519-dalek 4.0.0-4.1.3 that backend can be selected only when the crate is compiled with a nightly toolchain; stable builds use the serial or AVX2 backends, which the advisory lists as unaffected. The only patched release is 5.1.0, and crypto_box (latest stable 0.9.1; 0.10.0-pre.0 pins the affected 5.0.0-pre.1) and ssh-key 0.6 (via ed25519-dalek 2) have no stable release on curve25519-dalek >= 5.1.0. gitforgeops also never multiplies an attacker-chosen Edwards or Ristretto point: every multiplication by a remote public key is the x-only Montgomery ladder, which the advisory states is unaffected.",
+      "affected_call_paths": [
+        "gitforgeops -> crypto_box 0.9.1 (seal) -> curve25519-dalek 4.1.3",
+        "src/secrets/github_api.rs: crypto_box::PublicKey::seal (Scalar * MontgomeryPoint, x-only, plus a fixed-base MontgomeryPoint::mul_base)",
+        "gitforgeops -> age 0.11.5 (ssh feature) -> curve25519-dalek 4.1.3 / x25519-dalek 2.0.1",
+        "src/secrets/delivery.rs: age::ssh::Recipient ssh-ed25519 encryption (Edwards decompress and to_montgomery, then x25519 diffie_hellman)",
+        "gitforgeops -> ssh-key 0.6.7 (ed25519 feature) -> ed25519-dalek 2.2.0 -> curve25519-dalek 4.1.3",
+        "src/secrets/delivery.rs: ssh_key::PublicKey::from_openssh and SHA-256 fingerprint only; no signature verification"
+      ],
+      "compensating_controls": [
+        "rust-toolchain.toml pins the stable 1.100.0 toolchain; check_supply_chain.py accepts only a numeric x.y.z channel at or above MIN_RUST_TOOLCHAIN and requires every dtolnay/rust-toolchain step and the Dockerfile's Rust builder to use that same channel, so a nightly build (the precondition for the 4.x AVX-512 backend) is refused by the required trusted-supply-chain-policy check.",
+        "The repository has no .cargo configuration, and no workflow or Dockerfile sets RUSTFLAGS, target-cpu or a curve25519_dalek_backend cfg.",
+        "No call path multiplies an attacker-chosen Edwards or Ristretto point; remote keys are used only through x-only Montgomery Diffie-Hellman, which the advisory states is unaffected on every backend.",
+        "The exact package, version, and advisory must match this policy and CI rejects stale or expired exceptions; a release of crypto_box and ssh-key on curve25519-dalek >= 5.1.0 removes the finding."
+      ],
+      "upstream": "https://github.com/dalek-cryptography/curve25519-dalek/issues/934"
     }
   ]
 }
