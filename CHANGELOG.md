@@ -971,6 +971,15 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- Record a reviewed `cargo-audit` exception for `curve25519-dalek` 4.1.3
+  (RUSTSEC-2026-0620, AVX-512 backend), review by 2027-03-01. 4.x selects
+  that backend only on nightly, the supply-chain policy pins the stable
+  channel, and every multiplication by a remote key is x-only. `crypto_box`
+  and `ssh-key` have no stable release on the patched 5.1.0. Re-review the
+  `rsa` 0.9.10 exception (RUSTSEC-2023-0071), which expired on 2026-11-30 and
+  failed `security-cargo-audit` on every pull request, until 2027-01-31:
+  patched `rsa` 0.10.0 is reachable only through `age` 0.13.0, which is a
+  separate change.
 - Cover the Trivy image findings for `login.defs` and `passwd`
   `1:4.17.4-2` (CVE-2026-135901, shadow's `newgidmap`) with checksum-pinned
   Debian Trixie security updates to `1:4.17.4-2+deb13u1` for amd64 and arm64

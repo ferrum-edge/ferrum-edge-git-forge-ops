@@ -246,9 +246,12 @@ implement, is a policy error.
 
 ## Current RSA exception
 
-`rsa 0.9.10` is affected by RUSTSEC-2023-0071. As of the 2026-08-30 review,
-RustCrypto has not published a stable patched release. The lockfile has one
-remaining dependency path:
+`rsa 0.9.10` is affected by RUSTSEC-2023-0071. At the 2026-08-30 review,
+RustCrypto had not published a stable patched release. At the 2026-12-02
+re-review, `rsa 0.10.0` is published and patched, but only `age 0.13.0`
+depends on it (see [Why age stays on 0.11](#why-age-stays-on-011)), so the
+exception is extended briefly while that upgrade is done separately. The
+lockfile has one remaining dependency path:
 
 ```text
 gitforgeops -> age 0.11.5 (ssh feature) -> rsa 0.9.10
@@ -298,10 +301,45 @@ unchanged, so a routine Dependabot bump needs no script edit. When the flagged
 `rsa` version changes, update the exception's `version`. When `rsa` leaves the
 graph entirely, the gate reports a stale exception.
 
-The exception owner must re-review or remove the entry by 2026-11-30. The
+The exception owner must re-review or remove the entry by 2027-01-31. The
 preferred resolution is an `age` release whose stable RSA dependency contains
-the upstream constant-time work. Dropping SSH-RSA recipient compatibility is a
+the upstream constant-time work; `age 0.13.0` (on `rsa 0.10.0`) is that
+release. Dropping SSH-RSA recipient compatibility is a
 fallback only if a safe upstream route remains unavailable at review time.
+
+## Current curve25519-dalek exception
+
+`curve25519-dalek 4.1.3` is affected by RUSTSEC-2026-0620 (incorrect scalar
+multiplication in the AVX-512 backend). The only patched release is 5.1.0.
+Three dependency paths remain on 4.1.3, and none has a stable release on
+`curve25519-dalek` >= 5.1.0 (`crypto_box` 0.10.0-pre.0 pins the affected
+5.0.0-pre.1):
+
+```text
+gitforgeops -> crypto_box 0.9.1 (seal) -> curve25519-dalek 4.1.3
+gitforgeops -> age 0.11.5 (ssh feature) -> curve25519-dalek 4.1.3
+gitforgeops -> ssh-key 0.6.7 (ed25519) -> ed25519-dalek 2.2.0 -> curve25519-dalek 4.1.3
+```
+
+Two independent premises keep the flaw unreachable:
+
+- In 4.0.0-4.1.3 the AVX-512 backend is selected only by a nightly build.
+  `rust-toolchain.toml` pins stable 1.100.0, and `check_supply_chain.py`
+  accepts only a numeric `x.y.z` channel and requires every
+  `dtolnay/rust-toolchain` step and the Dockerfile's Rust builder to match it.
+  Nothing sets `RUSTFLAGS`, `target-cpu` or a `curve25519_dalek_backend` cfg.
+- No path multiplies an attacker-chosen Edwards or Ristretto point.
+  `crypto_box` seals GitHub secrets with `Scalar * MontgomeryPoint` (x-only)
+  and a fixed-base `MontgomeryPoint::mul_base`. `age`'s `ssh-ed25519`
+  recipient decompresses the key, converts it with `to_montgomery` and then
+  runs x25519 Diffie-Hellman. `ssh-key` is used only to parse GitHub public
+  keys and compute their SHA-256 fingerprint; nothing verifies an Ed25519
+  signature. The advisory states that x-only multiplication is unaffected.
+
+The exception owner must re-review or remove the entry by 2027-03-01. Moving
+`age` to 0.13 removes its path; the finding disappears once `crypto_box` and
+`ssh-key` have stable releases on `curve25519-dalek` >= 5.1.0, or once those
+uses are replaced.
 
 ## Why age stays on 0.11
 
