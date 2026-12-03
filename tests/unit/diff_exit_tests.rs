@@ -1919,7 +1919,7 @@ fn a_secret_sanitized_on_its_way_to_the_sink_is_still_removed() {
             "id": secret,
             "namespace": "ferrum",
             "listen_path": "/reflected",
-            "backend_protocol": "http",
+            "backend_scheme": "http",
             "backend_host": "backend.internal",
             "backend_port": 8080,
         }]);

@@ -187,7 +187,9 @@ fn edge_0_9_19_redacted_plugins() -> Vec<(&'static str, serde_json::Value, Vec<&
                 "mode": "enforce",
                 "global_exemptions": {"header_present": {"x-trusted-hop": "synthetic-waf-exemption"}}
             }),
-            vec!["ferrum/builtin/@plugin/waf/config/global_exemptions/header_present/x-trusted-hop"],
+            vec![
+                "ferrum/builtin/@plugin/waf/config/global_exemptions/header_present/x-trusted-hop",
+            ],
         ),
         (
             "openapi_validator",
@@ -609,9 +611,7 @@ fn edge_post_0_9_20_redacted_plugins() -> Vec<(&'static str, serde_json::Value, 
                 "capture_request_header": "x-debug-session",
                 "capture_request_header_value": "synthetic-debug-selector"
             }),
-            vec![
-                "ferrum/builtin/@plugin/transaction_debugger/config/capture_request_header_value",
-            ],
+            vec!["ferrum/builtin/@plugin/transaction_debugger/config/capture_request_header_value"],
         ),
         (
             "waf",
@@ -2236,7 +2236,7 @@ fn flat_leaf_and_nested_credentials_produce_distinct_slots() {
 }
 
 #[test]
-fn resolver_reads_legacy_dotted_slot_for_nested_credentials() {
+fn resolver_ignores_legacy_dotted_slot_for_nested_credentials() {
     let mut cfg = GatewayConfig::default();
     let mut consumer = Consumer {
         labels: Default::default(),
@@ -2260,7 +2260,7 @@ fn resolver_reads_legacy_dotted_slot_for_nested_credentials() {
         .insert("basicauth".to_string(), serde_json::Value::Object(nested));
     cfg.consumers.push(consumer);
 
-    // Legacy bundle key used by pre-migration resolver behavior.
+    // Removed legacy dotted bundle key is no longer read.
     let mut bundle = BTreeMap::new();
     bundle.insert(
         "ferrum/app/basicauth.password".to_string(),
@@ -2269,18 +2269,7 @@ fn resolver_reads_legacy_dotted_slot_for_nested_credentials() {
 
     let report = resolve_secrets(&mut cfg, &bundle).unwrap();
     assert_eq!(report.results.len(), 1);
-    assert_eq!(report.results[0].status, SlotStatus::Resolved);
-    assert_eq!(
-        cfg.consumers[0].credentials.get("basicauth").unwrap(),
-        &serde_json::Value::Object({
-            let mut m = serde_json::Map::new();
-            m.insert(
-                "password".to_string(),
-                serde_json::Value::String("legacy-secret".to_string()),
-            );
-            m
-        })
-    );
+    assert_eq!(report.results[0].status, SlotStatus::NeedsAllocation);
 }
 
 /// A Consumer whose credentials are given as JSON, for the legacy-collision
@@ -3026,45 +3015,26 @@ fn placeholder_inside_array_resolves_from_bundle_end_to_end() {
 }
 
 #[test]
-fn explicit_index_zero_slot_from_an_older_bundle_still_resolves() {
-    // A gitforgeops release between "walker handles arrays" and "index 0 is
-    // elided" wrote `ferrum/app/keyauth/[0]/key`. That bundle must keep
-    // resolving after the upgrade rather than orphaning and re-allocating.
-    let mut cfg = consumer_with(
-        "keyauth",
-        serde_json::Value::Array(vec![entry("key", GENERATE)]),
-    );
+fn non_canonical_legacy_bundle_keys_do_not_resolve() {
+    for legacy_key in [
+        "ferrum/app/keyauth/[0]/key",
+        "ferrum/app/keyauth.key",
+        "ferrum/app/keyauth[0].key",
+    ] {
+        let mut cfg = consumer_with(
+            "keyauth",
+            serde_json::Value::Array(vec![entry("key", GENERATE)]),
+        );
+        let bundle =
+            BTreeMap::from([(legacy_key.to_string(), "legacy-encoding-value".to_string())]);
 
-    let mut bundle = BTreeMap::new();
-    bundle.insert(
-        "ferrum/app/keyauth/[0]/key".to_string(),
-        "older-encoding-value".to_string(),
-    );
-
-    let report = resolve_secrets(&mut cfg, &bundle).unwrap();
-    assert_eq!(report.results[0].status, SlotStatus::Resolved);
-    assert_eq!(
-        cfg.consumers[0].credentials.get("keyauth").unwrap(),
-        &serde_json::Value::Array(vec![entry("key", "older-encoding-value")])
-    );
-}
-
-#[test]
-fn legacy_dotted_slot_with_array_index_still_resolves() {
-    // The oldest encoding: dotted path with a bracketed index.
-    let mut cfg = consumer_with(
-        "keyauth",
-        serde_json::Value::Array(vec![entry("key", GENERATE)]),
-    );
-
-    let mut bundle = BTreeMap::new();
-    bundle.insert(
-        "ferrum/app/keyauth[0].key".to_string(),
-        "oldest-encoding-value".to_string(),
-    );
-
-    let report = resolve_secrets(&mut cfg, &bundle).unwrap();
-    assert_eq!(report.results[0].status, SlotStatus::Resolved);
+        let report = resolve_secrets(&mut cfg, &bundle).unwrap();
+        assert_eq!(
+            report.results[0].status,
+            SlotStatus::NeedsAllocation,
+            "legacy key `{legacy_key}` must not resolve"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3489,8 +3459,7 @@ fn consumer_credential_report_and_resolve_classify_every_leaf_identically() {
     .unwrap();
     let bundle: BTreeMap<String, String> = [
         ("ferrum/app/keyauth/key", KEY),
-        // Legacy dotted spelling of the nested basicauth slot.
-        ("ferrum/app/basicauth.password", LEGACY),
+        ("ferrum/app/basicauth/password", LEGACY),
     ]
     .into_iter()
     .map(|(slot, value)| (slot.to_string(), value.to_string()))
@@ -3960,8 +3929,7 @@ fn consumer_secret_bundle_values_that_are_placeholder_text_are_refused() {
             PLACEHOLDER_TEXT_GRAMMAR,
         ),
     ] {
-        // The canonical first entry, the same entry through its legacy
-        // explicit-zero lookup alias, and a second entry beside an ordinary
+        // The canonical first entry and a second entry beside an ordinary
         // seeded sibling.
         for (credential_type, entries, slot, seeded_under, sibling) in [
             (
@@ -3969,13 +3937,6 @@ fn consumer_secret_bundle_values_that_are_placeholder_text_are_refused() {
                 serde_json::json!([entry("key", committed)]),
                 "ferrum/app/keyauth/key",
                 "ferrum/app/keyauth/key",
-                None,
-            ),
-            (
-                "keyauth",
-                serde_json::json!([entry("key", committed)]),
-                "ferrum/app/keyauth/key",
-                "ferrum/app/keyauth/[0]/key",
                 None,
             ),
             (
@@ -4103,26 +4064,12 @@ fn retired_partner_key_bundle() -> BTreeMap<String, String> {
     bundle
 }
 
-/// Every spelling the lookup still reads for a two-entry keyauth array:
+/// Canonical slot encoding for a two-entry keyauth array:
 /// `(entry 0 slot, entry 1 slot)`.
-const KEYAUTH_SLOT_ENCODINGS: [(&str, &str); 4] = [
-    (
-        "ferrum/partner/keyauth/key",
-        "ferrum/partner/keyauth/[1]/key",
-    ),
-    (
-        "ferrum/partner/keyauth/[0]/key",
-        "ferrum/partner/keyauth/[1]/key",
-    ),
-    (
-        "ferrum/partner/keyauth.key",
-        "ferrum/partner/keyauth[1].key",
-    ),
-    (
-        "ferrum/partner/keyauth[0].key",
-        "ferrum/partner/keyauth[1].key",
-    ),
-];
+const KEYAUTH_SLOT_ENCODINGS: [(&str, &str); 1] = [(
+    "ferrum/partner/keyauth/key",
+    "ferrum/partner/keyauth/[1]/key",
+)];
 
 /// A legacy spelling names the same slot as the canonical one, so shrinking
 /// the array or dropping the type is refused for every encoding the lookup
@@ -4466,10 +4413,9 @@ fn deleted_consumer_recorded_by_the_ledger_is_refused_in_an_unfiltered_run() {
     );
 }
 
-/// A nested credential array keeps its explicit-`[0]` slash alias: shrinking
-/// it is refused for a value stored under that spelling too.
+/// Shrinking a nested credential array refuses orphaned canonical entries.
 #[test]
-fn nested_array_shrink_covers_the_explicit_zero_slash_alias() {
+fn nested_array_shrink_refuses_orphaned_canonical_entry() {
     use gitforgeops::config::GatewayMode;
     use gitforgeops::secrets::{report_secrets_with_mode_and_options, ResolveOptions};
 
@@ -4479,11 +4425,11 @@ fn nested_array_shrink_covers_the_explicit_zero_slash_alias() {
         "LIVE-KEY-VALUE".to_string(),
     );
     bundle.insert(
-        "ferrum/partner/keyauth/[0]/extra/[0]/token".to_string(),
+        "ferrum/partner/keyauth/extra/token".to_string(),
         "STORED-A".to_string(),
     );
     bundle.insert(
-        "ferrum/partner/keyauth/[0]/extra/[1]/token".to_string(),
+        "ferrum/partner/keyauth/extra/[1]/token".to_string(),
         "STORED-B".to_string(),
     );
     let grown = partner_cfg(serde_json::json!({
@@ -4509,49 +4455,10 @@ fn nested_array_shrink_covers_the_explicit_zero_slash_alias() {
     .expect_err("the retired nested entry must be refused")
     .to_string();
     assert!(
-        err.contains("ferrum/partner/keyauth/[0]/extra/[1]/token"),
+        err.contains("ferrum/partner/keyauth/extra/[1]/token"),
         "{err}"
     );
     assert!(!err.contains("STORED-"));
-}
-
-/// A deleted Consumer's values stored under legacy dotted spellings are the
-/// same retired slots as canonical ones.
-#[test]
-fn deleted_consumer_refusal_covers_legacy_dotted_slots() {
-    use gitforgeops::secrets::ConsumerCoverage;
-
-    let mut bundle = BTreeMap::new();
-    bundle.insert(
-        "ferrum/partner/keyauth.key".to_string(),
-        "OLD-RETIRED-A".to_string(),
-    );
-    bundle.insert(
-        "ferrum/partner/keyauth[1].key".to_string(),
-        "OLD-RETIRED-B".to_string(),
-    );
-    bundle.insert(
-        "ferrum/other/keyauth/key".to_string(),
-        "OTHER-LIVE-VALUE".to_string(),
-    );
-    let ledger = ledger_of(
-        &[("ferrum", "partner"), ("ferrum", "other")],
-        ConsumerCoverage::Complete,
-    );
-
-    let err = report_with_ledger(&partner_deleted_cfg(), &bundle, &ledger, false)
-        .expect_err("dotted slots of a deleted Consumer must be refused");
-    assert!(is_slot_remap(&err));
-    let err = err.to_string();
-    assert!(
-        err.contains("'ferrum/partner/keyauth.key'")
-            && err.contains("'ferrum/partner/keyauth[1].key'")
-            && !err.contains("OLD-RETIRED")
-            && !err.contains("OTHER-LIVE"),
-        "{err}"
-    );
-    let mut resolved = partner_deleted_cfg();
-    assert!(resolve_with_ledger(&mut resolved, &bundle, &ledger, false).is_err());
 }
 
 /// `--allow-credential-slot-remap` downgrades the deleted-Consumer refusal to

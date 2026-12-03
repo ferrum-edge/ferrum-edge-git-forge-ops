@@ -89,11 +89,8 @@ environments:
 | `retry_backoff_ms` | `500` | Base delay, at most 30000. The pause before attempt `n + 1` is `n` times it. |
 | `replay_safe` | `false` | Allow retrying a non-idempotent method after a possible delivery. |
 
-`version: 2` is the current contract. A `version: 1` file, or one with no
-`version`, still loads when no check sends a `slot:`; one that names a slot is
-refused, because under version 1 a slot could name any credential in the
-bundle. Review every slot against [Probe credentials](#probe-credentials),
-then declare `version: 2`.
+`version: 2` is required. Files with any other version or with `version`
+omitted are refused.
 
 There are no hooks or shell commands: the job holds deployment credentials,
 and the closed schema is the whole execution surface. An unknown key such as

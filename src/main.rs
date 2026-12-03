@@ -144,13 +144,11 @@ async fn main() {
             auto_approve,
             allow_large_prune,
             confirm_api_spec_deletion,
-            allow_nontransactional_plugin_attach,
         } => {
             cmd_apply(
                 auto_approve,
                 allow_large_prune,
                 confirm_api_spec_deletion,
-                allow_nontransactional_plugin_attach,
                 explicit_env.as_deref(),
                 resolve_options,
                 cli.allow_empty_namespace,
@@ -1729,7 +1727,7 @@ fn print_fingerprint_notes(
         );
     } else {
         eoutln!(
-            "Note: {} fingerprinted secret field(s) on declared resources were not verified. GET /config/export fingerprints secrets with a key derived from a gateway-side secret (FERRUM_ADMIN_CONFIG_EXPORT_FINGERPRINT_SECRET on Ferrum Edge v0.9.21 and later, the admin secret on v0.9.20), so the viewer credential cannot compute the fingerprint of the repository's value. Pass --fingerprint-baseline with a baseline recorded by --write-fingerprint-baseline to detect changes between exports.",
+            "Note: {} fingerprinted secret field(s) on declared resources were not verified. GET /config/export fingerprints secrets with a key derived from a gateway-side secret (FERRUM_ADMIN_CONFIG_EXPORT_FINGERPRINT_SECRET), so the viewer credential cannot compute the fingerprint of the repository's value. Pass --fingerprint-baseline with a baseline recorded by --write-fingerprint-baseline to detect changes between exports.",
             summary.uncompared
         );
     }
@@ -2758,7 +2756,6 @@ async fn cmd_apply(
     auto_approve: bool,
     allow_large_prune: bool,
     confirm_api_spec_deletion: bool,
-    allow_nontransactional_plugin_attach: bool,
     explicit_env: Option<&str>,
     resolve_options: secrets::ResolveOptions<'_>,
     allow_empty_namespace: bool,
@@ -2783,8 +2780,6 @@ async fn cmd_apply(
     // comment. Refuse a malformed one here, before allocation, so delivery
     // never has to choose between a wrong PR and a stranded secret.
     policy::github_override::pr_number_from_env()?;
-    let allow_nontransactional_plugin_attach =
-        allow_nontransactional_plugin_attach || env_config.allow_nontransactional_plugin_attach;
     let assembled = load_and_assemble_all(&resolved, &env_config)?;
 
     // The same empty-filter refusal `validate`, `plan` and `diff` apply. In file
@@ -3187,7 +3182,6 @@ async fn cmd_apply(
                         pending_create_assertions: state.pending_creates.clone(),
                         managed_ledger: ledger_keys(&state),
                         confirm_api_spec_deletion,
-                        allow_nontransactional_plugin_attach,
                         refused_namespaces: apply::BlockedNamespaces::new(),
                     },
                 )
@@ -3324,7 +3318,6 @@ async fn cmd_apply(
                 pending_create_assertions: state.pending_creates.clone(),
                 managed_ledger: ledger_keys(&state),
                 confirm_api_spec_deletion,
-                allow_nontransactional_plugin_attach,
                 refused_namespaces: apply::BlockedNamespaces::new(),
             };
             for namespace in &namespaces {
@@ -3426,7 +3419,6 @@ async fn cmd_apply(
                     pending_create_assertions: state.pending_creates.clone(),
                     managed_ledger: ledger_keys(&state),
                     confirm_api_spec_deletion,
-                    allow_nontransactional_plugin_attach,
                     refused_namespaces: apply::BlockedNamespaces::new(),
                 },
             )
@@ -3650,7 +3642,6 @@ async fn cmd_apply(
                     pending_create_assertions: state.pending_creates.clone(),
                     managed_ledger: ledger_keys(&state),
                     confirm_api_spec_deletion,
-                    allow_nontransactional_plugin_attach,
                     // The preflight's verdict, not a fresh one: the journal
                     // reconciliation above can change what a re-derivation
                     // would conclude, and the side effects skipped for these

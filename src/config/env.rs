@@ -92,8 +92,6 @@ pub struct EnvConfig {
     pub gateway_mode: GatewayMode,
     /// How to apply config changes.
     pub apply_strategy: ApplyStrategy,
-    /// Permit nontransactional proxy/plugin attachment on batch 501/413.
-    pub allow_nontransactional_plugin_attach: bool,
     /// Exit 1 from `review` when the same offline apply blockers that make
     /// `plan` exit 1 are present. Default stays 0 for compatibility; the
     /// rendered comment is unchanged.
@@ -239,10 +237,6 @@ impl fmt::Debug for EnvConfig {
             .field("allow_unknown_fields", &self.allow_unknown_fields)
             .field("gateway_mode", &self.gateway_mode)
             .field("apply_strategy", &self.apply_strategy)
-            .field(
-                "allow_nontransactional_plugin_attach",
-                &self.allow_nontransactional_plugin_attach,
-            )
             .field("review_fail_on_blockers", &self.review_fail_on_blockers)
             .field("overlay", &self.overlay)
             .field("env_name", &self.env_name)
@@ -314,7 +308,6 @@ impl Default for EnvConfig {
             admin_jwt_ttl_secs: DEFAULT_JWT_TTL_SECS,
             namespace_filter: None,
             allow_unknown_fields: false,
-            allow_nontransactional_plugin_attach: false,
             review_fail_on_blockers: false,
             gateway_mode: GatewayMode::default(),
             apply_strategy: ApplyStrategy::default(),
@@ -364,7 +357,6 @@ impl Default for EnvConfig {
 /// | `FERRUM_ADMIN_JWT_TTL_SECS`  | `admin_jwt_ttl_secs` | `3600`                         |
 /// | `FERRUM_NAMESPACE`           | `namespace_filter` | `None`                           |
 /// | `FERRUM_ALLOW_UNKNOWN_FIELDS`| `allow_unknown_fields` | `false` (unknown fields are rejected) |
-/// | `GITFORGEOPS_ALLOW_NONTRANSACTIONAL_PLUGIN_ATTACH` | `allow_nontransactional_plugin_attach` | `false` (batch cycles require transactions) |
 /// | `GITFORGEOPS_REVIEW_FAIL_ON_BLOCKERS` | `review_fail_on_blockers` | `false` (`review` exit stays 0 on offline apply blockers) |
 /// | `FERRUM_GATEWAY_MODE`        | `gateway_mode`     | `api`                            |
 /// | `FERRUM_APPLY_STRATEGY`      | `apply_strategy`   | `incremental`                    |
@@ -473,10 +465,6 @@ pub fn load_env_config() -> crate::error::Result<EnvConfig> {
         )?,
         namespace_filter: non_empty_env("FERRUM_NAMESPACE"),
         allow_unknown_fields: parse_bool_env("FERRUM_ALLOW_UNKNOWN_FIELDS", false)?,
-        allow_nontransactional_plugin_attach: parse_bool_env(
-            "GITFORGEOPS_ALLOW_NONTRANSACTIONAL_PLUGIN_ATTACH",
-            false,
-        )?,
         review_fail_on_blockers: parse_bool_env("GITFORGEOPS_REVIEW_FAIL_ON_BLOCKERS", false)?,
         gateway_mode,
         apply_strategy,

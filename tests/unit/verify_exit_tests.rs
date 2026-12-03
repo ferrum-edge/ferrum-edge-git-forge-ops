@@ -23,7 +23,7 @@ use tempfile::TempDir;
 
 /// Checks for `staging` only, the way the shipped example leaves out
 /// `production`.
-pub(super) const STAGING_ONLY: &str = r#"version: 1
+pub(super) const STAGING_ONLY: &str = r#"version: 2
 environments:
   staging:
     checks:
@@ -35,10 +35,10 @@ environments:
 "#;
 
 /// `production` is present and lists nothing.
-const PRODUCTION_EMPTY: &str = "version: 1\nenvironments:\n  production:\n    checks: []\n";
+const PRODUCTION_EMPTY: &str = "version: 2\nenvironments:\n  production:\n    checks: []\n";
 
 /// A key the closed schema does not know: a load error.
-const PRODUCTION_UNPARSABLE: &str = "version: 1\nenvironments:\n  production:\n    run: ./x\n";
+const PRODUCTION_UNPARSABLE: &str = "version: 2\nenvironments:\n  production:\n    run: ./x\n";
 
 const PRODUCTION: &[(&str, &str)] = &[("FERRUM_ENV", "production")];
 
@@ -511,7 +511,7 @@ fn a_labelled_probe_credential_is_sent_and_verifies() {
 #[test]
 fn an_over_budget_smoke_file_is_an_error_before_any_request() {
     let dir = repo(Some(
-        "version: 1\nenvironments:\n  staging:\n    checks:\n      - name: forever\n\
+        "version: 2\nenvironments:\n  staging:\n    checks:\n      - name: forever\n\
          \n        path: /orders/healthz\n        expect_status: 200\n\
          \n        attempts: 1000000\n",
     ));

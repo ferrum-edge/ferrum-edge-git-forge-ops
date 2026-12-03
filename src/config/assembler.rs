@@ -651,14 +651,6 @@ pub fn apply_overlay_with_options(
             .map(|idx| &mut base[idx])
         {
             Some((ref mut base_ns, ref mut base_resource)) => {
-                // The base serializes the canonical `backend_scheme`; a raw
-                // overlay may still spell the alias `backend_protocol`.
-                // Keeping both keys through the merge makes the strict
-                // parser see one Serde field twice, so canonicalize the
-                // overlay first (both names with different values is an error).
-                if overlay.kind == "Proxy" {
-                    canonicalize_backend_protocol_alias(&mut overlay.value, &overlay.path)?;
-                }
                 let base_value = serde_json::to_value(&*base_resource)?;
                 let merged =
                     deep_merge_values(base_value, overlay.value, &mut Vec::new(), overlay.kind);
@@ -696,35 +688,6 @@ struct OverlayFragment {
     stem: String,
     path: PathBuf,
     value: serde_json::Value,
-}
-
-/// Rewrite a Proxy overlay's legacy `backend_protocol` key to the canonical
-/// `backend_scheme` before merging. Both spellings with the same value keep
-/// the canonical one; different values are a configuration error.
-fn canonicalize_backend_protocol_alias(
-    overlay: &mut serde_json::Value,
-    path: &Path,
-) -> crate::error::Result<()> {
-    let Some(spec) = overlay.get_mut("spec").and_then(|s| s.as_object_mut()) else {
-        return Ok(());
-    };
-    let Some(alias) = spec.remove("backend_protocol") else {
-        return Ok(());
-    };
-    match spec.get("backend_scheme") {
-        None => {
-            spec.insert("backend_scheme".to_string(), alias);
-        }
-        Some(canonical) if *canonical == alias => {}
-        Some(_) => {
-            return Err(crate::error::Error::Config(format!(
-                "overlay {} sets both backend_scheme and its alias backend_protocol \
-                 with different values; keep only backend_scheme",
-                path.display()
-            )));
-        }
-    }
-    Ok(())
 }
 
 /// Identity an overlay fragment targets.

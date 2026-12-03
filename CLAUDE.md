@@ -410,20 +410,12 @@ deletes in reverse).
   deny-listed one; v0.9.19's rank order already left that pairing until the
   next run. `incremental_consumer_rename_notice` says so in every preview.
 
-**`--allow-nontransactional-plugin-attach`** (or strictly parsed
-`GITFORGEOPS_ALLOW_NONTRANSACTIONAL_PLUGIN_ATTACH=true`, default false) permits
-proxy-then-plugin creates, only after batch 501/413. It warns that the proxy is
-briefly published without its scoped plugin.
-
-- Only the new cyclic associations are left out of the initial proxy POST. All
-  other dependencies and intended associations stay intact.
-- A failed attachment exits nonzero, keeps successful ownership records and
-  defers pruning; the proxy can stay exposed until repaired.
-- Other batch rejection statuses and ambiguous responses cannot use this path.
-- Retargeting an existing plugin to a brand-new proxy still fails, even with the
-  flag: Edge rejects the plugin update, the dependent proxy create is withheld,
-  pruning is deferred. Stage the target separately or use exclusive full
-  replace.
+- **Create cycles.** New proxies and their new proxy-scoped plugins always
+  require a successful transactional `POST /batch`; a rejected batch never
+  publishes a proxy without its scoped plugin. Retargeting an existing plugin
+  to a brand-new proxy fails closed (Edge rejects the plugin update, the
+  dependent proxy create is withheld, pruning is deferred): stage the target
+  separately or use exclusive full replace.
 
 **Delete deferral.** Any incremental Add/Modify failure defers every planned
 Delete in that namespace, including failed pending-create ownership assertions.
@@ -503,20 +495,10 @@ namespace payload is built before the first mutation.
   A PluginConfig `ETag` does not cover proxy associations, which Edge removes
   on a plugin delete and on a `proxy`/`global` update (all but the target). So
   every PluginConfig update and delete also sends `expected_proxy_ids` — the
-  proxies the plan accounts for referencing the plugin — and an Edge build
-  with ferrum-edge#6744 checks it atomically with the write under the same
-  lease (issue #569), answering `412` for a referencing proxy outside that set
-  (kept target aside). The pinned Edge v0.9.21 includes #6744 and refuses a
-  write without the parameter (`400`); released Edge up to v0.9.17 ignores it,
-  so `refuse_unplanned_references` also stays (issue #603): before a plugin
-  delete, and before an update changing the planned `scope`/`proxy_id` to
-  `proxy`/`global` (`Preconditions::retargets`), it re-reads `/backup` and
-  refuses when a referencing proxy is not in the plan's live view, not
-  declared, and not the kept target. Both surface as
-  `Error::UnplannedPluginReference` (withholds like `StalePlan`). Keep the
-  re-read until hosted lifecycle qualification of the exact v0.9.21 build
-  (the intended minimum supported release) is recorded; the client cannot
-  detect a gateway that ignores the parameter.
+  proxies the plan accounts for referencing the plugin — and Ferrum Edge checks
+  it atomically with the write under the same lease (issue #569), answering
+  `412` (`Error::UnplannedPluginReference`, withholds like `StalePlan`) for a
+  referencing proxy outside that set (kept target aside).
 
   A mismatch or `412` is `Error::StalePlan`: a per-resource error that also
   withholds **every later write in the namespace** (creates and updates
@@ -1652,12 +1634,8 @@ Edge recognizes exactly five credential types, each an **array**
 - The array form is canonical (`/backup` returns it; a bare object is permanent
   false drift). The assembler normalizes object form on load.
 - Slot paths elide `ArrayIndex(0)` so normalization does not rename (orphan)
-  existing slots; entries ≥1 get `[N]`. Older encodings stay in the read-only
-  lookup candidate list (`slot_lookup_candidates`, also used by verify's
-  probe projection). The raw legacy dotted form is generated only when
-  unambiguous: never when the namespace or consumer id contains `/` or `~`,
-  or a path key contains `/`, `~`, `.`, `[` or `]`, so one Consumer's
-  candidate can never be another Consumer's slot.
+  existing slots; entries ≥1 get `[N]`. Lookups and verify's probe projection
+  read canonical RFC 6901-escaped slot paths only.
 
 `basicauth[].username` and `mtls_auth[].identity` are **identities, not
 secrets**. `secrets::resolver::is_identity_credential_leaf(credential_type,
@@ -1982,8 +1960,8 @@ Only what the sections above do not already say.
   parser. `src/version.rs` — version identity (`build.rs` git metadata).
 - `src/doctor/` — `local.rs`, `github.rs` (delegates to `audit_settings.py`),
   `gateway.rs`.
-- `src/config/` — `schema.rs` (typed Edge mirror, incl. `BackendScheme` legacy
-  value folding and opaque `MeshConfigSpec` items); `strict.rs` (`LoadOptions`,
+- `src/config/` — `schema.rs` (typed Edge mirror, incl. opaque `MeshConfigSpec`
+  items); `strict.rs` (`LoadOptions`,
   unknown-field detection with YAML paths, lowercase-extension enforcement, the silent `OS_ARTIFACT_FILES` skip list kept
   in step with `.github/scripts/pr_input.py` by a Python test); `loader.rs`
   (sorted, error-propagating, symlink-rejecting walk); `assembler.rs`;

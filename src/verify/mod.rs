@@ -63,11 +63,6 @@ pub const SMOKE_CONFIG_PATH: &str = ".gitforgeops/smoke.yaml";
 /// Version 2 is the contract in which a `slot:` names only an operator
 /// allowlisted, labelled probe Consumer's credential.
 pub const SMOKE_CONFIG_VERSION: u32 = 2;
-/// The earlier contract, under which a `slot:` could name any credential in
-/// the environment's bundle. A file at this version (or with no `version`)
-/// still loads when it sends no credential; one that names a slot is refused,
-/// so every slot written under the old meaning is reviewed again.
-pub const LEGACY_SMOKE_CONFIG_VERSION: u32 = 1;
 
 /// Exit code when a declared check did not pass. Distinct from 1 (the run
 /// could not be performed at all), because a promotion gate has to tell
@@ -161,12 +156,6 @@ fn is_reserved_header(name: &str) -> bool {
 /// effect.
 fn is_credential_method(method: &str) -> bool {
     matches!(method, "GET" | "HEAD")
-}
-
-/// A file that does not state its version is read as the earlier contract,
-/// so a slot written under the old meaning cannot slip past by omission.
-fn default_version() -> u32 {
-    LEGACY_SMOKE_CONFIG_VERSION
 }
 
 fn default_method() -> String {
@@ -311,7 +300,6 @@ impl EnvironmentChecks {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SmokeConfig {
-    #[serde(default = "default_version")]
     pub version: u32,
     #[serde(default)]
     pub environments: BTreeMap<String, EnvironmentChecks>,
@@ -327,36 +315,13 @@ impl SmokeConfig {
                 path: path.to_path_buf(),
                 source,
             })?;
-        match config.version {
-            SMOKE_CONFIG_VERSION => {}
-            // Under version 1 a slot could name any credential in the
-            // bundle. Such a file is refused rather than reinterpreted, so a
-            // reviewer decides again what each slot may send.
-            LEGACY_SMOKE_CONFIG_VERSION => {
-                if config
-                    .environments
-                    .values()
-                    .any(EnvironmentChecks::sends_credentials)
-                {
-                    return Err(crate::error::Error::Config(format!(
-                        "{}: smoke-check config version {LEGACY_SMOKE_CONFIG_VERSION} (or no \
-                         `version`) names a credential slot. Under that contract a slot could \
-                         name any credential in the environment's bundle; version \
-                         {SMOKE_CONFIG_VERSION} sends only the credential of a dedicated probe \
-                         Consumer that the operator lists in {VERIFY_PROBE_CONSUMERS_ENV} and \
-                         the desired configuration labels `{VERIFY_PROBE_LABEL}: \"true\"`. \
-                         Review every slot again, then declare `version: {SMOKE_CONFIG_VERSION}`.",
-                        path.display()
-                    )));
-                }
-            }
-            other => {
-                return Err(crate::error::Error::Config(format!(
-                    "unsupported smoke-check config version {other} in {}; expected version \
-                     {SMOKE_CONFIG_VERSION}",
-                    path.display()
-                )));
-            }
+        if config.version != SMOKE_CONFIG_VERSION {
+            return Err(crate::error::Error::Config(format!(
+                "unsupported smoke-check config version {} in {}; expected version \
+                 {SMOKE_CONFIG_VERSION}",
+                config.version,
+                path.display()
+            )));
         }
         for (environment, entry) in &config.environments {
             entry.validate(environment)?;
@@ -738,7 +703,7 @@ struct SlotOwner {
 
 /// Where a brokered Consumer secret sits in the desired configuration: what
 /// the resolver needs to look its bundle value up the way resolution does,
-/// legacy slot encodings and refusals included.
+/// refusals included.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SlotSource {
     credential_type: String,

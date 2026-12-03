@@ -54,9 +54,8 @@
 # backoff pauses). A file over any bound is refused by validate, plan and
 # apply before anything changes.
 
-# Version 2: a `slot:` names only an allowlisted, labelled probe Consumer's
-# credential. A version 1 file (or one with no `version`) that names a slot is
-# refused, so a slot written under the old meaning is reviewed again.
+# Version 2: required schema version; a `slot:` names only an allowlisted,
+# labelled probe Consumer's credential.
 version: 2
 
 environments:

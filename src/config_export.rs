@@ -1,7 +1,7 @@
 //! Read-only drift detection through Ferrum Edge's `GET /config/export`.
 //!
 //! `GET /backup` is `admin`-only because it releases raw credentials. Ferrum
-//! Edge v0.9.9 added `GET /config/export`: the same authoritative, namespace
+//! Edge exposes `GET /config/export` for the same authoritative, namespace-
 //! scoped load, readable by `viewer` (including tokens signed with the
 //! gateway's `FERRUM_ADMIN_JWT_VIEWER_SECRET`, which the gateway caps at
 //! `viewer` whatever the token claims). When `FERRUM_ADMIN_JWT_VIEWER_SECRET`
@@ -14,26 +14,24 @@
 //! keys and `jwt` / `hmac_auth` secrets, plugin-config secrets and
 //! credential-bearing URLs, URL userinfo in a Proxy or Upstream, the Consul
 //! token — arrives as `hmac-sha256:<64 hex>`. The MAC key is derived from a
-//! gateway-side secret the reader never holds: Ferrum Edge v0.9.21 and later keys
-//! it from `FERRUM_ADMIN_CONFIG_EXPORT_FINGERPRINT_SECRET` (random per process
-//! when unset), and v0.9.20 from its primary `FERRUM_ADMIN_JWT_SECRET`; never
-//! from the viewer secret. So a viewer-credential reader **cannot compute the
-//! fingerprint of the repository's value**. Edge documents this as
-//! intentional, and this module does not try to reproduce the computation.
-//! Consequences:
+//! gateway-side secret the reader never holds: Ferrum Edge keys it from
+//! `FERRUM_ADMIN_CONFIG_EXPORT_FINGERPRINT_SECRET` (random per process when
+//! unset), never from the viewer secret. So a viewer-credential reader
+//! **cannot compute the fingerprint of the repository's value**. Edge
+//! documents this as intentional, and this module does not try to reproduce
+//! the computation. Consequences:
 //!
 //! - A fingerprinted field cannot be compared with the repository. Where the
 //!   repository declares a **secret-bearing** value at the same location (a
 //!   brokered placeholder, a modeled secret leaf, or a URL with userinfo),
 //!   [`ConfigExport::live_view_with`] substitutes the declared value into the live
 //!   view (so the field is not reported as drift it cannot be) and records the
-//!   site in [`ExportLiveView::uncompared`]. Edge v0.9.9 publishes no list of
+//!   site in [`ExportLiveView::uncompared`]. The export publishes no list of
 //!   the pointers it redacted, so a fingerprint-shaped string anywhere else is
 //!   compared as an ordinary value and reported when it differs. Where the
 //!   repository declares nothing there, the fingerprint stays and the
 //!   structural difference is reported.
-//! - The predicted sites also cover what the pinned Edge v0.9.21's projection
-//!   withholds and v0.9.20's did not: the `header` / `query` / `cookie`
+//! - The predicted sites also cover the `header` / `query` / `cookie`
 //!   operands of a plugin's `trigger`, every scalar leaf of a custom plugin's
 //!   config, the built-in paths of [`export_redacted_paths`]'s export-only
 //!   rules, and TLS private-key material anywhere in a Proxy, Upstream or
@@ -48,9 +46,9 @@
 //!   repository, and a baseline taken from a gateway that had already
 //!   drifted carries that drift forward.
 //! - `redaction.fingerprint_key_id` changes when the gateway's fingerprint
-//!   secret rotates (`FERRUM_ADMIN_CONFIG_EXPORT_FINGERPRINT_SECRET` on
-//!   v0.9.21 and later, `FERRUM_ADMIN_JWT_SECRET` on v0.9.20), on every restart of a
-//!   gateway that does not set it, and between replicas that do not share it.
+//!   secret (`FERRUM_ADMIN_CONFIG_EXPORT_FINGERPRINT_SECRET`) rotates, on
+//!   every restart of a gateway that does not set it, and between replicas
+//!   that do not share it.
 //!   Nothing assumes a stable key id: a baseline keeps the key id of each
 //!   namespace's export, and fingerprints under different key ids are not
 //!   comparable, so [`FingerprintBaseline::compare`] reports
@@ -663,7 +661,7 @@ fn consumer_secret_pointers(projected: &Consumer) -> BTreeSet<String> {
     pointers
 }
 
-/// Add every string Edge v0.9.21 and later withholds as TLS private-key material
+/// Add every string Ferrum Edge withholds as TLS private-key material
 /// (its TLS-material sweep over whole Proxy and Upstream bodies and over
 /// plugin configs; [`crate::secrets::tls_material`] is the shared detector):
 /// one carrying a private-key PEM block anywhere, or, under a private-key
@@ -684,8 +682,8 @@ fn collect_tls_material_sites(value: &Value, root: &str, out: &mut BTreeSet<Stri
     }
 }
 
-/// Add every site of a PluginConfig `trigger` that Edge v0.9.21 and later
-/// withholds from the export (`project_plugin_trigger_with`): each operand
+/// Add every site of a PluginConfig `trigger` that Ferrum Edge withholds
+/// from the export (`project_plugin_trigger_with`): each operand
 /// (`exact[]` and `prefix[]` entries, `regex`) of a `header` / `query` /
 /// `cookie` predicate, anywhere in the `all` / `any` / `not` tree. Like Edge,
 /// any shape a trigger cannot have is a site as a whole. The walk is shared
@@ -1204,9 +1202,8 @@ impl SecretFingerprintSummary {
                          not drifted. The key changes when the gateway's fingerprint secret \
                          rotates, on every restart of a gateway that does not set one, and \
                          between replicas that do not share one: set the same \
-                         FERRUM_ADMIN_CONFIG_EXPORT_FINGERPRINT_SECRET on every gateway replica \
-                         (Ferrum Edge v0.9.21 and later; v0.9.20 uses FERRUM_ADMIN_JWT_SECRET), then \
-                         record a new baseline from a trusted state"
+                         FERRUM_ADMIN_CONFIG_EXPORT_FINGERPRINT_SECRET on every gateway replica, \
+                         then record a new baseline from a trusted state"
                     ));
                 }
                 NamespaceSecretComparison::Compared {

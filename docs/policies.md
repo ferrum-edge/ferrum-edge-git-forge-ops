@@ -63,8 +63,7 @@ overrides:
 
 Compares against the six canonical schemes (`http`, `https`, `tcp`, `tcps`,
 `udp`, `dtls`). A proxy with no `backend_scheme` is evaluated as `https`, as
-the gateway does. Aliases in `allowed_protocols` (`wss`, `grpcs`, `tcp_tls`,
-...) are normalized first.
+the gateway does.
 
 ### `require_auth_plugin`
 

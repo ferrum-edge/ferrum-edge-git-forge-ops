@@ -24,7 +24,6 @@ gitforgeops diff     [--exit-on-drift] [--format text|json]
                      [--force-baseline] [--accept-unverified-secrets]
 gitforgeops plan     [--format text|json]
 gitforgeops apply    [--auto-approve] [--allow-large-prune] [--confirm-api-spec-deletion]
-                     [--allow-nontransactional-plugin-attach]
 gitforgeops export   [--output PATH] [--materialize] [--encrypt-to GH_LOGIN]
 gitforgeops import   (--from-api | --from-file PATH) --output-dir DIR
                      [--credential-bundle-output PRIVATE_PATH]
@@ -317,11 +316,8 @@ and `If-Match` for incremental overwrites, complete
 PluginConfig updates and deletes. A missing capability the client can detect
 (no strong `ETag`, incomplete verification evidence, no coherent snapshot)
 refuses its operation. A gateway without the association precondition ignores
-`expected_proxy_ids` and accepts the write, and the client cannot detect that.
-It re-reads the plugin's referencing proxies before every PluginConfig delete
-and before an update that changes the plan's `scope` or `proxy_id` to `proxy`
-or `global`; operator qualification of the exact gateway build must establish
-enforcement.
+`expected_proxy_ids` and accepts the write, and the client cannot detect that;
+operator qualification of the exact gateway build must establish enforcement.
 GET-only doctor probes report unavailable evidence as unknown and
 cannot establish write enforcement. The client probes only for the strong
 `ETag` and always sends `If-Match`; it does not detect a server that returns
@@ -365,7 +361,6 @@ case-insensitive), malformed numbers, zero for the timeout and TTL settings
 | `FERRUM_VERIFY_PROBE_CONSUMERS` | — | Operator allowlist of probe Consumers (`<namespace>/<consumer-id>`, comma-separated). `verify` refuses every check that sends a slot while it is unset; `validate`, `plan`, `apply` and `review` check it when set. |
 | `FERRUM_VERIFY_PROBE_CONSUMERS_BOUND` | `false` | Set (`true`) only by workflow steps bound to the environment. Then an unset or blank allowlist refuses a slot-sending check in `validate`, `plan`, `apply` and `review`, as `verify` refuses it, instead of reading as "not visible". A malformed allowlist refuses any run that sends a slot, with or without this marker. |
 | `FERRUM_ALLOW_UNKNOWN_FIELDS` | `false` | Keep unknown top-level `spec` fields. See [Writing resources](resources.md#supported-fields-and-unknown-fields). |
-| `GITFORGEOPS_ALLOW_NONTRANSACTIONAL_PLUGIN_ATTACH` | `false` | Same as `apply --allow-nontransactional-plugin-attach`. |
 | `GITFORGEOPS_REVIEW_FAIL_ON_BLOCKERS` | `false` | Same as `review --fail-on-blockers`. |
 | `FERRUM_GATEWAY_CONNECT_TIMEOUT_SECS` | `10` | Admin API connect timeout. |
 | `FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS` | `60` | Admin API request timeout. |

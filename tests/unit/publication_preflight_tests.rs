@@ -370,7 +370,7 @@ fn cli_distinct_destinations_keep_publishing_both_documents() {
     assert!(mesh.contains("sa/api"), "{mesh}");
 }
 
-const SMOKE_ZERO_ATTEMPTS: &str = r#"version: 1
+const SMOKE_ZERO_ATTEMPTS: &str = r#"version: 2
 environments:
   default:
     checks:
@@ -380,7 +380,7 @@ environments:
         attempts: 0
 "#;
 
-const SMOKE_UNKNOWN_FIELD: &str = r#"version: 1
+const SMOKE_UNKNOWN_FIELD: &str = r#"version: 2
 environments:
   default:
     checks:
@@ -392,7 +392,7 @@ environments:
 
 /// Malformed checks in an environment this run does not select still fail:
 /// `verify` loads the whole file, so the preview must too.
-const SMOKE_BAD_OTHER_ENVIRONMENT: &str = r#"version: 1
+const SMOKE_BAD_OTHER_ENVIRONMENT: &str = r#"version: 2
 environments:
   production:
     checks:
@@ -404,7 +404,7 @@ environments:
 /// Every check within its own limits, but the environment's worst case is
 /// 2 x 10 x 60s = 20 minutes: a deployment held long after the gateway
 /// changed (GHSA-p95x-q89j-hrhv).
-const SMOKE_OVER_BUDGET: &str = r#"version: 1
+const SMOKE_OVER_BUDGET: &str = r#"version: 2
 environments:
   default:
     checks:
@@ -436,7 +436,7 @@ environments:
             slot: ferrum/upstream-auth/@plugin/http_logging/config/token
 "#;
 
-const SMOKE_VALID: &str = r#"version: 1
+const SMOKE_VALID: &str = r#"version: 2
 environments:
   default:
     checks:

@@ -592,11 +592,9 @@ async fn every_overwrite_is_sent_with_the_etag_its_read_returned() {
             );
             assert_eq!(run.result.applied_incremental.len(), 1, "{context}");
             // A plugin delete carries its expected referencing set on the
-            // request (issue #569) and, because a gateway predating that
-            // precondition ignores it, also reads which proxies reference
-            // the plugin now (issue #603).
+            // request (issue #569), which Ferrum Edge enforces atomically.
             let plugin_delete = matches!(kind, Kind::PluginConfig) && action == "delete";
-            assert_eq!(run.backup_reads(), usize::from(plugin_delete), "{context}");
+            assert_eq!(run.backup_reads(), 0, "{context}");
             if plugin_delete {
                 assert!(
                     mutations[0].contains("?expected_proxy_ids="),
@@ -1517,11 +1515,7 @@ async fn moving_a_scoped_plugin_off_a_proxy_and_deleting_that_proxy_is_one_apply
     );
     let sent = run.request("DELETE /proxies/old");
     assert!(sent.contains("if-match: \"old-tag\"\r\n"), "{sent}");
-    // Retargeting also reads which proxies reference `move` before the PUT
-    // (issue #603): only `old`, which the plan saw, so it may be detached.
-    assert_eq!(run.backup_reads(), 1);
-    let references = run.position("GET /backup ");
-    assert!(references < run.position("PUT /plugins/config/move"));
+    assert_eq!(run.backup_reads(), 0);
 }
 
 #[tokio::test]
@@ -1682,52 +1676,31 @@ async fn a_proxy_group_plugin_update_keeps_a_concurrent_attachment_in_the_proxy_
 enum LateAttach {
     /// Nothing attaches it: the write proceeds.
     Never,
-    /// It attaches before the client's reference re-read, on a gateway that
-    /// predates the `expected_proxy_ids` precondition (released Edge up to
-    /// v0.9.17) and would accept the write, detaching it. Only the client's
-    /// re-read refuses (issue #603).
-    BeforeReadNonEnforcing,
-    /// It attaches between the re-read and the write, on a gateway that
-    /// enforces `expected_proxy_ids`: its `412` refuses (issue #569).
-    AfterReadEnforcing,
+    /// It attaches after the plan; the gateway enforces `expected_proxy_ids`
+    /// and refuses with `412` (issue #569).
+    EnforcedByGateway,
 }
 
-const LATE_ATTACH: [LateAttach; 3] = [
-    LateAttach::Never,
-    LateAttach::BeforeReadNonEnforcing,
-    LateAttach::AfterReadEnforcing,
-];
+const LATE_ATTACH: [LateAttach; 2] = [LateAttach::Never, LateAttach::EnforcedByGateway];
 
 /// The gateway's association-precondition refusal naming `q`.
 const ASSOCIATION_412: &str = r#"{"error":"plugin config 'shared' is referenced by proxies outside expected_proxy_ids: q; re-read the namespace and retry with the current referencing set"}"#;
 
 /// Routes for one [`LateAttach`] case of a `method` write to PluginConfig
-/// `shared`, planned as `planned` with `p1` referencing it. The reference
-/// re-read shows `q` referencing it only when `q` attached before that read.
+/// `shared`, planned as `planned` with `p1` referencing it.
 fn late_attach_routes(
     case: LateAttach,
     method: &str,
     planned: &GatewayConfig,
 ) -> Vec<RecordingRoute> {
-    let q_attached: &[&str] = match case {
-        LateAttach::BeforeReadNonEnforcing => &["shared"],
-        LateAttach::Never | LateAttach::AfterReadEnforcing => &[],
-    };
-    let live = with_shared_plugin(
-        &[("p1", &["shared"]), ("q", q_attached)],
-        "proxy_group",
-        None,
-    );
     let write = format!("{method} /plugins/config/shared?");
     let (status, body) = match case {
-        // A gateway that ignores `expected_proxy_ids` accepts the write.
-        LateAttach::Never | LateAttach::BeforeReadNonEnforcing => (200, "{}"),
-        LateAttach::AfterReadEnforcing => (412, ASSOCIATION_412),
+        LateAttach::Never => (200, "{}"),
+        LateAttach::EnforcedByGateway => (412, ASSOCIATION_412),
     };
     vec![
         health(),
         tagged(Kind::PluginConfig, "shared", planned, TAG),
-        backup(&live),
         (write, status, body.into(), vec![]),
     ]
 }
@@ -1750,29 +1723,16 @@ async fn a_plugin_delete_never_detaches_a_proxy_outside_the_plan() {
 
         let run = apply(&desired, planned.clone(), routes, true, options).await;
 
-        // The references are re-read after the plugin's own conditional
-        // read, whatever the gateway enforces (issue #603).
-        assert_eq!(run.backup_reads(), 1, "{context}");
-        let read = run.position("GET /plugins/config/shared ");
-        assert!(read < run.position("GET /backup "), "{context}");
-        if matches!(case, LateAttach::BeforeReadNonEnforcing) {
-            // Nothing is sent: the gateway would have accepted it.
-            assert_refused(&run, "from proxy `q`,", &context);
-            assert_starts(&run.result.errors, 0, "PluginConfig shared delete");
-            assert!(!run.result.errors[0].contains("`p1`"), "{context}");
-            assert_eq!(run.result.deleted, 0, "{context}");
-            continue;
-        }
-        // The expected set still rides on the DELETE (issue #569).
+        assert_eq!(run.backup_reads(), 0, "{context}");
+        // The expected set rides on the DELETE (issue #569).
         assert_eq!(
             run.mutations(),
             ["DELETE /plugins/config/shared?expected_proxy_ids=p1 HTTP/1.1"],
             "{context}"
         );
-        assert!(run.position("GET /backup ") < run.position("DELETE /plugins/config/shared"));
         let sent = run.request("DELETE /plugins/config/shared");
         assert!(sent.contains(&format!("if-match: {TAG}\r\n")), "{sent}");
-        if matches!(case, LateAttach::AfterReadEnforcing) {
+        if matches!(case, LateAttach::EnforcedByGateway) {
             let errors = &run.result.errors;
             assert_eq!(errors.len(), 1, "{context}: {errors:?}");
             assert_starts(errors, 0, "PluginConfig shared delete");
@@ -1803,22 +1763,15 @@ async fn retargeting_a_plugin_never_detaches_a_proxy_outside_the_plan() {
 
         let run = apply_exclusive(&desired, planned.clone(), routes).await;
 
-        assert_eq!(run.backup_reads(), 1, "{context}");
-        if matches!(case, LateAttach::BeforeReadNonEnforcing) {
-            // Nothing is sent: the gateway would have accepted it.
-            assert_refused(&run, "from proxy `q`,", &context);
-            assert_starts(&run.result.errors, 0, "PluginConfig shared update");
-            continue;
-        }
+        assert_eq!(run.backup_reads(), 0, "{context}");
         assert_eq!(
             run.mutations(),
             ["PUT /plugins/config/shared?expected_proxy_ids=p1 HTTP/1.1"],
             "{context}"
         );
-        assert!(run.position("GET /backup ") < run.position("PUT /plugins/config/shared"));
         let sent = run.request("PUT /plugins/config/shared");
         assert!(sent.contains(&format!("if-match: {TAG}\r\n")), "{sent}");
-        if matches!(case, LateAttach::AfterReadEnforcing) {
+        if matches!(case, LateAttach::EnforcedByGateway) {
             let errors = &run.result.errors;
             assert_eq!(errors.len(), 1, "{context}: {errors:?}");
             assert_starts(errors, 0, "PluginConfig shared update");
@@ -1836,14 +1789,12 @@ async fn retargeting_a_plugin_never_detaches_a_proxy_outside_the_plan() {
 #[tokio::test]
 async fn a_plugin_delete_spares_a_proxy_the_repository_declares_referencing_it() {
     // The plan's live view never showed `q`, but the repository declares it
-    // referencing `shared`, so the delete must not refuse.
+    // referencing `shared`, so the delete includes `q` in expected_proxy_ids.
     let planned = with_shared_plugin(&[], "proxy_group", None);
     let desired = graph(&[("q", &["shared"])], &[]);
-    let live = with_shared_plugin(&[("q", &["shared"])], "proxy_group", None);
     let routes = vec![
         health(),
         tagged(Kind::PluginConfig, "shared", &planned, TAG),
-        backup(&live),
     ];
 
     let run = apply_exclusive(&desired, planned, routes).await;
@@ -1856,22 +1807,19 @@ async fn a_plugin_delete_spares_a_proxy_the_repository_declares_referencing_it()
             "DELETE /plugins/config/shared?expected_proxy_ids=q HTTP/1.1",
         ]
     );
-    assert_eq!(run.backup_reads(), 1);
+    assert_eq!(run.backup_reads(), 0);
 }
 
 #[tokio::test]
 async fn retargeting_a_plugin_spares_the_kept_target_absent_from_the_plan() {
     // `shared` moves onto `new`, which the plan's live view never showed.
-    // The fresh backup lists `new` referencing `shared` and the expected set
-    // is empty, but the update keeps `new` as its target, which both the
-    // client check and the gateway exempt, so it must not refuse.
+    // The expected set is empty and the update keeps `new` as its target,
+    // which the gateway exempts, so the write proceeds with no backup re-read.
     let planned = with_shared_plugin(&[], "proxy_group", None);
     let desired = with_shared_plugin(&[], "proxy", Some("new"));
-    let live = with_shared_plugin(&[("new", &["shared"])], "proxy_group", None);
     let routes = vec![
         health(),
         tagged(Kind::PluginConfig, "shared", &planned, TAG),
-        backup(&live),
     ];
 
     let run = apply(&desired, planned, routes, true, Default::default()).await;
@@ -1881,7 +1829,7 @@ async fn retargeting_a_plugin_spares_the_kept_target_absent_from_the_plan() {
         ["PUT /plugins/config/shared?expected_proxy_ids= HTTP/1.1"]
     );
     assert!(run.result.errors.is_empty(), "{:?}", run.result);
-    assert_eq!(run.backup_reads(), 1);
+    assert_eq!(run.backup_reads(), 0);
 }
 
 #[tokio::test]
