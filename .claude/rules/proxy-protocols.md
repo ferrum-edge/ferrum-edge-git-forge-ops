@@ -15,8 +15,8 @@ GitForgeOps models gateway configuration; it does not implement proxy data-plane
 - Keep proxy and upstream Serde types in step with the companion gateway. Unknown fields fail
   closed; only top-level `spec` fields pass through, under `FERRUM_ALLOW_UNKNOWN_FIELDS=true`. Do
   not add local schema validation that belongs to `ferrum-edge validate`.
-- `BackendScheme` accepts the legacy values (and the `backend_protocol` field alias) and
-  serializes the canonical spelling. `assembler::normalize_proxy_backend_schemes` sets an omitted
+- `BackendScheme` accepts only the six canonical schemes (`http`, `https`, `tcp`, `tcps`, `udp`,
+  `dtls`). `assembler::normalize_proxy_backend_schemes` sets an omitted
   `backend_scheme` to `https` on non-stream proxies, matching what the gateway stores, so the
   assembled and exported document carries it explicitly. Stream proxies (discriminated by
   `listen_port`) are left unset so validation rejects them instead of guessing `tcp`.

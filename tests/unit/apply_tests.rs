@@ -3299,168 +3299,6 @@ async fn new_proxy_and_scoped_plugin_stay_atomic_in_pure_add_and_mixed_namespace
 }
 
 #[tokio::test]
-async fn opted_in_batch_fallback_publishes_proxy_then_attaches_scoped_plugin() {
-    for mixed in [false, true] {
-        for batch_status in [400, 413, 501] {
-            let desired = scoped_plugin_desired();
-            let actual = GatewayConfig {
-                proxies: if mixed {
-                    vec![proxy("old", "team-alpha", None)]
-                } else {
-                    vec![]
-                },
-                ..Default::default()
-            };
-            let mut routes = vec![(
-                "POST /batch".into(),
-                batch_status,
-                r#"{"error":"batch rejected"}"#.into(),
-                vec![],
-            )];
-            routes.extend(tagged_rows(&actual));
-            let (url, requests) = spawn_recording_gateway(routes);
-            let planned_actuals = BTreeMap::from([("team-alpha".into(), actual)]);
-            let result = apply_api(
-                &desired,
-                &stub_client(url),
-                &["team-alpha".into()],
-                OwnershipScope::Exclusive,
-                Some(&planned_actuals),
-                Some(&no_extras(&planned_actuals)),
-                &ApplyOptions {
-                    allow_nontransactional_plugin_attach: true,
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
-            let permitted = batch_status != 400;
-            let mut expected = vec!["POST /batch HTTP/1.1"];
-            if permitted {
-                expected.extend(["POST /proxies HTTP/1.1", "POST /plugins/config HTTP/1.1"]);
-                if mixed {
-                    expected.push("DELETE /proxies/old?cleanup_orphaned_upstream=false HTTP/1.1");
-                }
-            }
-            assert_eq!(mutation_lines(&requests), expected);
-            assert_eq!(result.created, if permitted { 2 } else { 0 });
-            assert_eq!(result.errors.is_empty(), permitted);
-            assert_eq!(result.deletes_deferred, usize::from(mixed && !permitted));
-            if permitted {
-                let requests = requests.lock().unwrap();
-                let request = requests
-                    .iter()
-                    .find(|request| request.starts_with("POST /proxies "))
-                    .unwrap();
-                let body: serde_json::Value =
-                    serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
-                assert_eq!(body["plugins"], serde_json::json!([]));
-                assert_eq!(desired.proxies[0].plugins[0].plugin_config_id, "pc1");
-            }
-        }
-    }
-}
-
-#[tokio::test]
-async fn failed_opted_in_attachment_preserves_proxy_ownership_and_defers_pruning() {
-    let desired = scoped_plugin_desired();
-    let actual = GatewayConfig {
-        proxies: vec![proxy("old", "team-alpha", None)],
-        ..Default::default()
-    };
-    let (url, requests) = spawn_recording_gateway(vec![
-        ("POST /batch".into(), 501, "{}".into(), vec![]),
-        ("POST /plugins/config".into(), 400, "{}".into(), vec![]),
-    ]);
-    let planned_actuals = BTreeMap::from([("team-alpha".into(), actual)]);
-    let result = apply_api(
-        &desired,
-        &stub_client(url),
-        &["team-alpha".into()],
-        OwnershipScope::Exclusive,
-        Some(&planned_actuals),
-        Some(&no_extras(&planned_actuals)),
-        &ApplyOptions {
-            allow_nontransactional_plugin_attach: true,
-            ..Default::default()
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(result.created, 1);
-    assert_eq!(result.applied_incremental[0].kind, "Proxy");
-    assert_eq!(result.errors.len(), 1);
-    assert_eq!(result.deletes_deferred, 1);
-    assert_eq!(
-        mutation_lines(&requests),
-        vec![
-            "POST /batch HTTP/1.1",
-            "POST /proxies HTTP/1.1",
-            "POST /plugins/config HTTP/1.1",
-        ]
-    );
-}
-
-#[tokio::test]
-async fn opted_in_proxy_create_preserves_external_associations_and_gates_failed_targets() {
-    for proxy_status in [200, 400] {
-        let mut desired = scoped_plugin_desired();
-        let association = gitforgeops::config::schema::PluginAssociation {
-            plugin_config_id: "shared-cors".into(),
-        };
-        desired.proxies[0].plugins.push(association);
-        let mut shared = plugin_config("shared-cors", "team-alpha", "unused", None);
-        shared.scope = gitforgeops::config::schema::PluginScope::ProxyGroup;
-        shared.proxy_id = None;
-        let actual = GatewayConfig {
-            plugin_configs: vec![shared],
-            ..Default::default()
-        };
-        let (url, requests) = spawn_recording_gateway(vec![
-            ("POST /batch".into(), 501, "{}".into(), vec![]),
-            ("POST /proxies".into(), proxy_status, "{}".into(), vec![]),
-        ]);
-        let planned_actuals = BTreeMap::from([("team-alpha".into(), actual)]);
-        let result = apply_api(
-            &desired,
-            &stub_client(url),
-            &["team-alpha".into()],
-            OwnershipScope::Shared {
-                previously_managed: &HashSet::new(),
-            },
-            Some(&planned_actuals),
-            Some(&no_extras(&planned_actuals)),
-            &ApplyOptions {
-                allow_nontransactional_plugin_attach: true,
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        let mut expected = vec!["POST /batch HTTP/1.1", "POST /proxies HTTP/1.1"];
-        if proxy_status == 200 {
-            expected.push("POST /plugins/config HTTP/1.1");
-            assert!(result.errors.is_empty());
-        } else {
-            assert_eq!(result.created, 0);
-            assert_eq!(result.errors.len(), 2);
-        }
-        assert_eq!(mutation_lines(&requests), expected);
-        let requests = requests.lock().unwrap();
-        let request = requests
-            .iter()
-            .find(|request| request.starts_with("POST /proxies "))
-            .unwrap();
-        let body: serde_json::Value =
-            serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
-        assert_eq!(
-            body["plugins"],
-            serde_json::json!([{"plugin_config_id": "shared-cors"}])
-        );
-    }
-}
-
-#[tokio::test]
 async fn exact_batch_readback_asserts_proxy_ownership_despite_plugin_put_failure() {
     let desired = scoped_plugin_desired();
     let mut routes = vec![
@@ -3552,44 +3390,39 @@ async fn post_plugin_reads_adopt_all_unchanged_exclusive_proxies() {
 }
 
 #[tokio::test]
-async fn existing_plugin_retarget_to_new_proxy_fails_closed_even_with_opt_in() {
+async fn existing_plugin_retarget_to_new_proxy_fails_closed() {
     let desired = scoped_plugin_desired();
     let mut actual = desired.clone();
     actual.proxies[0].id = "old".into();
     actual.plugin_configs[0].proxy_id = Some("old".into());
-    for allow in [false, true] {
-        let mut routes = vec![(
-            "PUT /plugins/config/pc1".into(),
-            400,
-            r#"{"error":"target proxy does not exist"}"#.into(),
-            vec![],
-        )];
-        routes.extend(tagged_rows(&actual));
-        let (url, requests) = spawn_recording_gateway(routes);
-        let planned_actuals = BTreeMap::from([("team-alpha".into(), actual.clone())]);
-        let result = apply_api(
-            &desired,
-            &stub_client(url),
-            &["team-alpha".into()],
-            OwnershipScope::Exclusive,
-            Some(&planned_actuals),
-            Some(&no_extras(&planned_actuals)),
-            &ApplyOptions {
-                allow_nontransactional_plugin_attach: allow,
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(result.errors.len(), 2);
-        assert!(result.errors[0].contains("target proxy does not exist"));
-        assert_eq!(result.deletes_deferred, 1);
-        assert!(result.applied_incremental.is_empty());
-        assert_eq!(
-            mutation_lines(&requests),
-            vec!["PUT /plugins/config/pc1?expected_proxy_ids=old,p1 HTTP/1.1"]
-        );
-    }
+    let mut routes = vec![(
+        "PUT /plugins/config/pc1".into(),
+        400,
+        r#"{"error":"target proxy does not exist"}"#.into(),
+        vec![],
+    )];
+    routes.extend(tagged_rows(&actual));
+    let (url, requests) = spawn_recording_gateway(routes);
+    let planned_actuals = BTreeMap::from([("team-alpha".into(), actual)]);
+    let result = apply_api(
+        &desired,
+        &stub_client(url),
+        &["team-alpha".into()],
+        OwnershipScope::Exclusive,
+        Some(&planned_actuals),
+        Some(&no_extras(&planned_actuals)),
+        &ApplyOptions::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.errors.len(), 2);
+    assert!(result.errors[0].contains("target proxy does not exist"));
+    assert_eq!(result.deletes_deferred, 1);
+    assert!(result.applied_incremental.is_empty());
+    assert_eq!(
+        mutation_lines(&requests),
+        vec!["PUT /plugins/config/pc1?expected_proxy_ids=old,p1 HTTP/1.1"]
+    );
 }
 
 #[tokio::test]
@@ -3688,9 +3521,9 @@ async fn mixed_cycle_preview_orders_the_same_writes_as_execution_and_explains_fa
         false,
     );
     assert!(review.contains("POST /batch"));
-    assert!(review.contains("--allow-nontransactional-plugin-attach"));
-    assert!(review.contains("GITFORGEOPS_ALLOW_NONTRANSACTIONAL_PLUGIN_ATTACH=true"));
-    assert!(review.contains("briefly published without its scoped plugin"));
+    assert!(review.contains("never publishes a proxy without its scoped plugin"));
+    assert!(!review.contains("--allow-nontransactional-plugin-attach"));
+    assert!(!review.contains("GITFORGEOPS_ALLOW_NONTRANSACTIONAL_PLUGIN_ATTACH"));
     assert!(
         incremental_plugin_attach_notice(&ApplyStrategy::FullReplace, &diffs, &desired).is_none()
     );

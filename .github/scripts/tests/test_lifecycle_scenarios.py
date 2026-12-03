@@ -617,7 +617,7 @@ class IsolationTests(unittest.TestCase):
             os.environ["FERRUM_GATEWAY_URL"] = "https://production.example.com"
             os.environ["FERRUM_NAMESPACE"] = "somebody-elses"
             os.environ["FERRUM_ADMIN_JWT_SECRET"] = "x" * 48
-            os.environ["GITFORGEOPS_ALLOW_NONTRANSACTIONAL_PLUGIN_ATTACH"] = "true"
+            os.environ["GITFORGEOPS_REVIEW_FAIL_ON_BLOCKERS"] = "true"
             try:
                 built = instance.env()
             finally:
@@ -635,7 +635,7 @@ class IsolationTests(unittest.TestCase):
         # forgotten, and the symptom — "required credential slot has no
         # value" — points at the repository rather than at the harness.
         self.assertEqual(built["FERRUM_CREDS_JSON_FILE"], "/tmp/creds.json")
-        self.assertNotIn("GITFORGEOPS_ALLOW_NONTRANSACTIONAL_PLUGIN_ATTACH", built)
+        self.assertNotIn("GITFORGEOPS_REVIEW_FAIL_ON_BLOCKERS", built)
         self.assertEqual(built["FERRUM_ENV"], scenarios.ENVIRONMENT)
 
     def test_client_traffic_goes_to_the_data_plane_not_the_admin_api(self):

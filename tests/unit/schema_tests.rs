@@ -141,69 +141,50 @@ spec:
 }
 
 #[test]
-fn legacy_backend_protocol_field_and_values_are_accepted() {
-    // Users' existing git trees still carry the pre-rename field name and the
-    // wider variant set. Both must load, folded onto the canonical six.
-    for (legacy, expected) in &[
-        ("http", BackendScheme::Http),
-        ("https", BackendScheme::Https),
-        ("ws", BackendScheme::Http),
-        ("wss", BackendScheme::Https),
-        ("grpc", BackendScheme::Http),
-        ("grpcs", BackendScheme::Https),
-        ("h3", BackendScheme::Https),
-        ("tcp", BackendScheme::Tcp),
-        ("tcp_tls", BackendScheme::Tcps),
-        ("udp", BackendScheme::Udp),
-        ("dtls", BackendScheme::Dtls),
-    ] {
-        let spec = proxy_from_yaml(&format!(
+fn legacy_backend_scheme_values_are_rejected() {
+    for legacy in ["ws", "wss", "grpc", "grpcs", "h3", "tcp_tls"] {
+        let err = gitforgeops::yaml::from_str::<Resource>(&format!(
             r#"
 kind: Proxy
 spec:
   id: "proxy-{legacy}"
-  backend_protocol: {legacy}
+  backend_scheme: {legacy}
   backend_host: "localhost"
   backend_port: 8080
 "#
-        ));
-        assert_eq!(
-            spec.backend_scheme,
-            Some(*expected),
-            "legacy backend_protocol: {legacy}"
+        ))
+        .unwrap_err();
+        assert!(
+            err.to_string().contains(legacy),
+            "error should name the rejected value `{legacy}`: {err}"
         );
     }
 }
 
 #[test]
-fn legacy_grpcs_maps_to_https() {
-    let spec = proxy_from_yaml(
+fn legacy_backend_protocol_field_is_rejected_by_strict_loader() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ferrum/proxies/legacy.yaml");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
         r#"
 kind: Proxy
 spec:
-  id: "proxy-grpc"
-  backend_protocol: grpcs
-  backend_host: "grpc.internal"
-  backend_port: 443
+  id: "proxy-legacy"
+  backend_protocol: https
+  backend_host: "localhost"
+  backend_port: 8080
 "#,
+    )
+    .unwrap();
+    let err = gitforgeops::config::load_resources(dir.path())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("backend_protocol"),
+        "strict loader must reject removed alias: {err}"
     );
-    assert_eq!(spec.backend_scheme, Some(BackendScheme::Https));
-}
-
-#[test]
-fn legacy_tcp_tls_maps_to_tcps() {
-    let spec = proxy_from_yaml(
-        r#"
-kind: Proxy
-spec:
-  id: "proxy-tcp-tls"
-  backend_protocol: tcp_tls
-  backend_host: "db.internal"
-  backend_port: 5432
-  listen_port: 15432
-"#,
-    );
-    assert_eq!(spec.backend_scheme, Some(BackendScheme::Tcps));
 }
 
 #[test]
@@ -231,8 +212,8 @@ fn serialization_emits_backend_scheme_only() {
         r#"
 kind: Proxy
 spec:
-  id: "proxy-legacy"
-  backend_protocol: wss
+  id: "proxy-canonical"
+  backend_scheme: https
   backend_host: "example.com"
   backend_port: 443
 "#,
@@ -245,10 +226,6 @@ spec:
     assert!(
         !yaml.contains("backend_protocol"),
         "legacy field name must never be emitted:\n{yaml}"
-    );
-    assert!(
-        !yaml.contains("wss"),
-        "legacy value must never be emitted:\n{yaml}"
     );
 }
 

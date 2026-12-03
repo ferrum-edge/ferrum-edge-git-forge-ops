@@ -22,10 +22,10 @@ use gitforgeops::verify::{
     authorize_probe_slots, bind_probe_slots, is_idempotent_method, labelled_probe_consumers,
     refuse_unbound_slots, resolve_headers, BindingStatus, EnvironmentChecks, HeaderValue, Outcome,
     ProbeConsumerAllowlist, ProbeCredentials, SmokeCheck, SmokeConfig, VerifyReport, VerifyStatus,
-    LEGACY_SMOKE_CONFIG_VERSION, MAX_CHECKS_PER_ENVIRONMENT, MAX_CHECK_ATTEMPTS,
-    MAX_CHECK_RETRY_BACKOFF_MS, MAX_CHECK_TIMEOUT_SECS, MAX_ENVIRONMENT_VERIFY_BUDGET_SECS,
-    SMOKE_CONFIG_VERSION, VERIFY_DEADLINE_GRACE_SECS, VERIFY_FAILED_EXIT_CODE,
-    VERIFY_PROBE_CONSUMERS_ENV, VERIFY_PROBE_LABEL, VERIFY_SKIPPED_EXIT_CODE,
+    MAX_CHECKS_PER_ENVIRONMENT, MAX_CHECK_ATTEMPTS, MAX_CHECK_RETRY_BACKOFF_MS,
+    MAX_CHECK_TIMEOUT_SECS, MAX_ENVIRONMENT_VERIFY_BUDGET_SECS, SMOKE_CONFIG_VERSION,
+    VERIFY_DEADLINE_GRACE_SECS, VERIFY_FAILED_EXIT_CODE, VERIFY_PROBE_CONSUMERS_ENV,
+    VERIFY_PROBE_LABEL, VERIFY_SKIPPED_EXIT_CODE,
 };
 use tempfile::NamedTempFile;
 
@@ -200,8 +200,14 @@ fn a_check_declares_the_status_it_expects() {
 #[test]
 fn malformed_checks_are_refused_at_load_not_at_promotion_time() {
     for (fragment, expected) in [
-        ("        path: orders\n        expect_status: 200\n", "must start with '/'"),
-        ("        path: /orders\n        expect_status: 99\n", "not an HTTP status"),
+        (
+            "        path: orders\n        expect_status: 200\n",
+            "must start with '/'",
+        ),
+        (
+            "        path: /orders\n        expect_status: 99\n",
+            "not an HTTP status",
+        ),
         (
             "        path: /orders\n        expect_status: 200\n        attempts: 0\n",
             "attempts must be at least 1",
@@ -225,13 +231,15 @@ fn malformed_checks_are_refused_at_load_not_at_promotion_time() {
 
 #[test]
 fn an_unsupported_smoke_version_is_refused() {
-    let error = load_smoke("version: 3\nenvironments: {}\n").expect_err("must refuse");
-    assert!(
-        error.contains("unsupported smoke-check config version"),
-        "{error}"
-    );
+    for bad in [1, 3] {
+        let error =
+            load_smoke(&format!("version: {bad}\nenvironments: {{}}\n")).expect_err("must refuse");
+        assert!(
+            error.contains("unsupported smoke-check config version"),
+            "version {bad}: {error}"
+        );
+    }
     assert_eq!(SMOKE_CONFIG_VERSION, 2);
-    assert_eq!(LEGACY_SMOKE_CONFIG_VERSION, 1);
 }
 
 /// A check sending `ferrum/orders-client/keyauth/key`, at `version`.
@@ -247,29 +255,24 @@ fn slot_file(version: Option<u32>) -> String {
 }
 
 #[test]
-fn a_version_1_file_that_names_a_slot_is_refused_for_review_again() {
-    // Under version 1 a slot could name any credential in the bundle, so the
-    // checks written then may name customer keys. They are refused rather
-    // than reinterpreted under the probe binding, and leaving `version` out
-    // does not slip past.
-    for version in [Some(LEGACY_SMOKE_CONFIG_VERSION), None] {
-        let error = load_smoke(&slot_file(version)).expect_err("must refuse");
-        for expected in [
-            "names a credential slot",
-            "Review every slot again",
-            "version: 2",
-            VERIFY_PROBE_CONSUMERS_ENV,
-        ] {
-            assert!(error.contains(expected), "{version:?} {expected}: {error}");
-        }
-    }
-    load_smoke(&slot_file(Some(SMOKE_CONFIG_VERSION))).expect("version 2 loads");
-    // A version 1 file that sends no credential carries no such risk.
-    load_smoke(
+fn version_1_and_versionless_smoke_files_are_refused() {
+    let v1_error = load_smoke(&slot_file(Some(1))).expect_err("version 1 with slot must refuse");
+    assert!(
+        v1_error.contains("unsupported smoke-check config version 1"),
+        "{v1_error}"
+    );
+    let v1_slot_free = load_smoke(
         "version: 1\nenvironments:\n  staging:\n    checks:\n      - name: x\n\
          \n        path: /x\n        expect_status: 401\n",
     )
-    .expect("a slot-free version 1 file loads");
+    .expect_err("slot-free version 1 must refuse");
+    assert!(
+        v1_slot_free.contains("unsupported smoke-check config version 1"),
+        "{v1_slot_free}"
+    );
+    let missing = load_smoke(&slot_file(None)).expect_err("omitted version must refuse");
+    assert!(missing.contains("version"), "{missing}");
+    load_smoke(&slot_file(Some(SMOKE_CONFIG_VERSION))).expect("version 2 loads");
 }
 
 // -- budgets (GHSA-p95x-q89j-hrhv) -------------------------------------------
@@ -1443,7 +1446,7 @@ fn the_json_report_states_its_status() {
 #[test]
 fn an_empty_or_absent_entry_declares_no_checks() {
     let yaml = r#"
-version: 1
+version: 2
 environments:
   staging:
     checks:
@@ -1750,10 +1753,9 @@ async fn the_runner_refuses_cleartext_to_anything_but_a_literal_loopback_ip() {
     );
 }
 
-#[tokio::test]
-async fn a_legacy_keyed_probe_value_resolves_under_its_canonical_slot() {
-    // Bundles allocated by older releases spelled the slot differently; the
-    // resolver still reads them, so verification must too.
+#[test]
+fn legacy_keyed_probe_values_do_not_resolve() {
+    // Only canonical slot spellings are read; legacy pre-1.0 spellings are ignored.
     for legacy in [
         "ferrum/orders-probe/keyauth/[0]/key",
         "ferrum/orders-probe/keyauth.key",
@@ -1763,24 +1765,7 @@ async fn a_legacy_keyed_probe_value_resolves_under_its_canonical_slot() {
         values.remove(PROBE_SLOT);
         values.insert(legacy.to_string(), PROBE_VALUE.to_string());
         let credentials = probe_credentials(&values);
-        assert_eq!(
-            credentials.slots().collect::<Vec<_>>(),
-            vec![PROBE_SLOT],
-            "{legacy}"
-        );
-        let (base_url, heads) = spawn_recording_origin();
-        let result = run_check(&base_url, &quick_probe_check(), &credentials, None).await;
-        assert_eq!(
-            result.outcome,
-            Outcome::Passed,
-            "{legacy}: {}",
-            result.detail
-        );
-        let heads = heads.lock().unwrap_or_else(|e| e.into_inner());
-        assert!(
-            heads[0].contains(&format!("x-api-key: {PROBE_VALUE}")),
-            "{legacy}: the legacy value must be the one sent"
-        );
+        assert_eq!(credentials.slots().count(), 0, "{legacy} must not resolve");
     }
 }
 
@@ -1857,32 +1842,26 @@ fn a_redacted_or_placeholder_probe_value_is_refused_naming_the_slot() {
         Some(&allowlist()),
     )
     .expect("authorized");
-    for key in [PROBE_SLOT, "ferrum/orders-probe/keyauth.key"] {
-        for value in [
-            "[REDACTED]",
-            // The placeholder committed at this slot.
-            "${gh-env-secret:alloc=generate}",
-            // Any other text in the placeholder grammar.
-            "${gh-env-secret:alloc=require}",
-            "${GH-ENV-SECRET:something-long-enough}",
-        ] {
-            let mut values = bundle();
-            values.remove(PROBE_SLOT);
-            values.insert(key.to_string(), value.to_string());
-            let error = authorization
-                .project(&values)
-                .expect_err("must refuse")
-                .to_string();
-            assert!(error.contains(PROBE_SLOT), "{key} {value}: {error}");
-            if value == "[REDACTED]" {
-                assert!(error.contains("reserved sentinel"), "{error}");
-            } else {
-                assert!(error.contains("placeholder"), "{key} {value}: {error}");
-                assert!(
-                    !error.contains(value),
-                    "{key}: the value was echoed: {error}"
-                );
-            }
+    for value in [
+        "[REDACTED]",
+        // The placeholder committed at this slot.
+        "${gh-env-secret:alloc=generate}",
+        // Any other text in the placeholder grammar.
+        "${gh-env-secret:alloc=require}",
+        "${GH-ENV-SECRET:something-long-enough}",
+    ] {
+        let mut values = bundle();
+        values.insert(PROBE_SLOT.to_string(), value.to_string());
+        let error = authorization
+            .project(&values)
+            .expect_err("must refuse")
+            .to_string();
+        assert!(error.contains(PROBE_SLOT), "{value}: {error}");
+        if value == "[REDACTED]" {
+            assert!(error.contains("reserved sentinel"), "{error}");
+        } else {
+            assert!(error.contains("placeholder"), "{value}: {error}");
+            assert!(!error.contains(value), "the value was echoed: {error}");
         }
     }
 }

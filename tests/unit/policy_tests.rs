@@ -221,7 +221,7 @@ fn backend_scheme_policy_flags_http() {
             backend_scheme: BackendSchemeRuleConfig {
                 enabled: true,
                 severity: Severity::Error,
-                allowed_protocols: vec!["https".to_string(), "wss".to_string()],
+                allowed_protocols: vec!["https".to_string(), "tcps".to_string()],
             },
             ..Default::default()
         },

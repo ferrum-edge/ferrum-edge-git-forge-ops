@@ -40,26 +40,9 @@ fn default_udp_idle_timeout() -> u64 {
 
 /// Backend wire scheme, mirroring `ferrum_edge::config::types::BackendScheme`.
 ///
-/// The gateway cut this enum from eleven variants down to six: WebSocket and
-/// gRPC are now detected per request rather than declared, and HTTP/3 is
-/// negotiated per backend. Since users' git trees still hold YAML written
-/// against the old `backend_protocol` field and its wider variant set, this
-/// mirror deserializes the legacy wire values and folds them onto the six
-/// canonical ones:
-///
-/// | legacy value | canonical scheme |
-/// |---|---|
-/// | `ws`       | `http`  |
-/// | `wss`      | `https` |
-/// | `grpc`     | `http`  |
-/// | `grpcs`    | `https` |
-/// | `h3`       | `https` |
-/// | `tcp_tls`  | `tcps`  |
-///
-/// Serialization **always** emits a canonical value, so a load/export cycle
-/// upgrades a legacy tree in place. The legacy field name `backend_protocol`
-/// is likewise accepted (via `#[serde(alias)]` on `Proxy::backend_scheme`) but
-/// never emitted.
+/// WebSocket and gRPC are detected per request rather than declared, and HTTP/3
+/// is negotiated per backend, so the canonical set has six variants: `http`,
+/// `https`, `tcp`, `tcps`, `udp`, and `dtls`.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum BackendScheme {
@@ -84,7 +67,7 @@ impl BackendScheme {
         }
     }
 
-    /// Accepts both canonical and legacy wire values. Returns `None` for
+    /// Parses one of the six canonical wire values. Returns `None` for
     /// anything else.
     pub fn from_wire(value: &str) -> Option<Self> {
         match value {
@@ -94,13 +77,6 @@ impl BackendScheme {
             "tcps" => Some(BackendScheme::Tcps),
             "udp" => Some(BackendScheme::Udp),
             "dtls" => Some(BackendScheme::Dtls),
-            // Legacy `backend_protocol` values, folded onto the canonical set.
-            "ws" => Some(BackendScheme::Http),
-            "wss" => Some(BackendScheme::Https),
-            "grpc" => Some(BackendScheme::Http),
-            "grpcs" => Some(BackendScheme::Https),
-            "h3" => Some(BackendScheme::Https),
-            "tcp_tls" => Some(BackendScheme::Tcps),
             _ => None,
         }
     }
@@ -114,8 +90,7 @@ impl<'de> Deserialize<'de> for BackendScheme {
         let raw = String::deserialize(deserializer)?;
         BackendScheme::from_wire(&raw).ok_or_else(|| {
             serde::de::Error::custom(format!(
-                "unknown backend scheme `{raw}`, expected one of: http, https, tcp, tcps, udp, dtls \
-                 (legacy: ws, wss, grpc, grpcs, h3, tcp_tls)"
+                "unknown backend scheme `{raw}`, expected one of: http, https, tcp, tcps, udp, dtls"
             ))
         })
     }
@@ -803,8 +778,7 @@ pub struct Proxy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listen_path: Option<String>,
     /// Backend wire scheme. Optional on HTTP-family proxies (the gateway
-    /// defaults it to `https`), required on stream proxies. Accepts the legacy
-    /// field name `backend_protocol` on read; always emits `backend_scheme`.
+    /// defaults it to `https`), required on stream proxies.
     ///
     /// `skip_serializing_if` matters here: a DB-backed gateway never returns
     /// `null` for this field (the column defaults to `https` and
@@ -813,11 +787,7 @@ pub struct Proxy {
     /// null` would therefore diff against the live value forever. Assembly
     /// applies the same normalization to the desired config — see
     /// `assembler::normalize_proxy_backend_schemes`.
-    #[serde(
-        default,
-        alias = "backend_protocol",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend_scheme: Option<BackendScheme>,
     /// Optional (empty) when `upstream_id` supplies the dial address.
     #[serde(default)]

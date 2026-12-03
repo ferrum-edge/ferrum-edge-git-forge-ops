@@ -122,10 +122,7 @@ keyauth: [{key: K}, {key: K2}]   ->  ferrum/app-mobile/keyauth/key
 jwt:     [{secret: S}]           ->  ferrum/app-mobile/jwt/secret
 ```
 
-Older spellings (an explicit `[0]`, and a dotted form) are still read, but only
-the form above is written. They name the same slot, so the shrink and
-dropped-type checks below also count a retired value stored under an older
-spelling. `gitforgeops rotate --credential` takes the same
+`gitforgeops rotate --credential` takes the same
 path: `keyauth/key`, `jwt/secret`, `hmac_auth/secret`, `basicauth/password`, or
 `keyauth/[1]/key`. Renaming a consumer gives it new slots.
 

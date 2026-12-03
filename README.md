@@ -728,8 +728,7 @@ resources label `gitforgeops/verify-probe: "true"`, and only on a `GET` or
 checker pins the workflow lines that bind it); with it unset, every check that
 sends a slot is refused. Any other slot
 refuses the run before a request is sent, and `validate`, `plan` and `review`
-report it before the merge (`smoke.yaml` `version: 2`; a `version: 1` file
-that names a slot is refused). Checks are bounded (at most 10 attempts, 60 seconds per attempt, 50
+report it before the merge (`smoke.yaml` requires `version: 2`). Checks are bounded (at most 10 attempts, 60 seconds per attempt, 50
 checks and a 15-minute worst case per environment), and a file over a bound is
 refused at load. An environment with no checks records `skipped`, which
 authorizes no promotion. Promotion is one stage deep, and staging's approval

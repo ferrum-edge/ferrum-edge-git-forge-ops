@@ -212,14 +212,8 @@ readback described under [Retries](#retries), never by replaying the batch.
 
 A 501 or a definitive rejection (400/409/413/422) allows falling back to
 independent creates, except for a new proxy with new scoped plugins: that pair
-must be created together, so an unsupported or oversized cycle is reported
-rather than publishing an unprotected proxy. On gateways that answer 501 or
-413, `apply --allow-nontransactional-plugin-attach` (or
-`GITFORGEOPS_ALLOW_NONTRANSACTIONAL_PLUGIN_ATTACH=true`) permits creating the
-proxy first and its plugins second. The proxy is then **briefly published
-without its scoped plugin**, including any authentication it provides. If
-attachment fails, the proxy stays unprotected, apply exits non-zero and defers
-pruning; repair it immediately.
+must be created together in a transactional `POST /batch`, so an unsupported or
+oversized cycle is reported rather than publishing an unprotected proxy.
 
 Retargeting an existing plugin to a brand-new proxy cannot use a create-only
 batch; the gateway rejects that plugin update, so apply withholds the proxy
@@ -391,46 +385,19 @@ removes every association except the `proxy` target. Association rows are
 not part of the plugin config's `ETag`, so `If-Match` on the plugin cannot
 see a proxy that attached the plugin after the plan.
 
-Apply guards these writes in two layers. In both, the expected set is the
-proxies the plan accounts for referencing the plugin: those the plan's
-live view showed referencing it and those the repository declares
-referencing it.
+Every PluginConfig update and delete sends the plan's expected referencing
+proxy set (the proxies the plan's live view showed referencing the plugin plus
+the proxies the repository declares referencing it) as `expected_proxy_ids`.
+Ferrum Edge checks it against the proxies referencing the config at write time,
+atomically with the write under its namespace admission lease, and refuses with
+`412` when a proxy outside the set (and outside the target an update keeps)
+references the config.
 
-1. **Client re-read.** Immediately before a plugin config delete, and
-   before an update that changes the plan's `scope` or `proxy_id` to
-   `proxy` or `global`, apply reads the namespace's `/backup` again and
-   lists the proxies that reference the plugin now. The write is not sent
-   when any of them is outside the expected set and is not the target the
-   update keeps. A `proxy_group` update leaves associations alone, and an
-   update that keeps its scope and target detaches nothing another proxy
-   could validly have attached, so neither takes this read. That narrowed
-   update guard relies on Ferrum Edge rejecting a proxy write that
-   references a `global` config or a `proxy` config aimed at another proxy;
-   revisit it if Edge relaxes that association validation.
-2. **Gateway precondition.** Every PluginConfig update and delete also
-   sends the expected set as `expected_proxy_ids`. A Ferrum Edge build that
-   implements this precondition
-   ([ferrum-edge#6744](https://github.com/ferrum-edge/ferrum-edge/pull/6744))
-   checks it against the proxies referencing the config at write time,
-   atomically with the write under its namespace admission lease. It
-   refuses with `412` when a proxy outside the set (and outside the target
-   an update keeps) references the config.
-
-Either refusal surfaces as `UnplannedPluginReference`, and the namespace's
-remaining writes are withheld, as with `StalePlan`. Declare the reference
-in the repository to keep it, or re-run apply to accept detaching it: the
-next plan's live view then shows the late proxy, so the write proceeds and
-detaches it.
-
-The re-read alone only narrows the race: a proxy that attaches the plugin
-between that read and the write is detached unless the gateway enforces
-`expected_proxy_ids`, which closes the interval (issue #569). The pinned
-Ferrum Edge v0.9.21 includes ferrum-edge#6744 (first published in v0.9.19)
-and refuses a PluginConfig update or delete that omits the parameter. Released builds up to and including
-v0.9.17 do not include that precondition and ignore the parameter. The client
-cannot tell whether the target gateway enforces it, so the re-read runs on
-every such write (issue #603). It stays until hosted lifecycle qualification
-of the exact v0.9.21 build is recorded.
+That refusal surfaces as `UnplannedPluginReference`, and the namespace's
+remaining writes are withheld, as with `StalePlan`. Declare the reference in
+the repository to keep it, or re-run apply to accept detaching it: the next
+plan's live view then shows the late proxy, so the write proceeds and detaches
+it.
 
 ## Ordering between runs
 

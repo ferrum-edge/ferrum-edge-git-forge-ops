@@ -395,7 +395,7 @@ deletes in reverse).
   group still goes through `POST /batch`. Dependency groups never split across
   chunks and are deterministic across input order.
 - `order_incremental_diffs` shares cycle ordering with the plan/review/apply
-  previews, which explain the batch requirement and the opt-in below.
+  previews, which explain the transactional batch requirement.
 - A failed proxy delete defers deletion of the plugins it references. Edge
   detaches references when deleting a plugin instead of rejecting the delete,
   so this order keeps a surviving proxy protected.
@@ -410,20 +410,12 @@ deletes in reverse).
   deny-listed one; v0.9.19's rank order already left that pairing until the
   next run. `incremental_consumer_rename_notice` says so in every preview.
 
-**`--allow-nontransactional-plugin-attach`** (or strictly parsed
-`GITFORGEOPS_ALLOW_NONTRANSACTIONAL_PLUGIN_ATTACH=true`, default false) permits
-proxy-then-plugin creates, only after batch 501/413. It warns that the proxy is
-briefly published without its scoped plugin.
-
-- Only the new cyclic associations are left out of the initial proxy POST. All
-  other dependencies and intended associations stay intact.
-- A failed attachment exits nonzero, keeps successful ownership records and
-  defers pruning; the proxy can stay exposed until repaired.
-- Other batch rejection statuses and ambiguous responses cannot use this path.
-- Retargeting an existing plugin to a brand-new proxy still fails, even with the
-  flag: Edge rejects the plugin update, the dependent proxy create is withheld,
-  pruning is deferred. Stage the target separately or use exclusive full
-  replace.
+- **Create cycles.** New proxies and their new proxy-scoped plugins always
+  require a successful transactional `POST /batch`; a rejected batch never
+  publishes a proxy without its scoped plugin. Retargeting an existing plugin
+  to a brand-new proxy fails closed (Edge rejects the plugin update, the
+  dependent proxy create is withheld, pruning is deferred): stage the target
+  separately or use exclusive full replace.
 
 **Delete deferral.** Any incremental Add/Modify failure defers every planned
 Delete in that namespace, including failed pending-create ownership assertions.
@@ -503,20 +495,10 @@ namespace payload is built before the first mutation.
   A PluginConfig `ETag` does not cover proxy associations, which Edge removes
   on a plugin delete and on a `proxy`/`global` update (all but the target). So
   every PluginConfig update and delete also sends `expected_proxy_ids` — the
-  proxies the plan accounts for referencing the plugin — and an Edge build
-  with ferrum-edge#6744 checks it atomically with the write under the same
-  lease (issue #569), answering `412` for a referencing proxy outside that set
-  (kept target aside). The pinned Edge v0.9.21 includes #6744 and refuses a
-  write without the parameter (`400`); released Edge up to v0.9.17 ignores it,
-  so `refuse_unplanned_references` also stays (issue #603): before a plugin
-  delete, and before an update changing the planned `scope`/`proxy_id` to
-  `proxy`/`global` (`Preconditions::retargets`), it re-reads `/backup` and
-  refuses when a referencing proxy is not in the plan's live view, not
-  declared, and not the kept target. Both surface as
-  `Error::UnplannedPluginReference` (withholds like `StalePlan`). Keep the
-  re-read until hosted lifecycle qualification of the exact v0.9.21 build
-  (the intended minimum supported release) is recorded; the client cannot
-  detect a gateway that ignores the parameter.
+  proxies the plan accounts for referencing the plugin — and Ferrum Edge checks
+  it atomically with the write under the same lease (issue #569), answering
+  `412` (`Error::UnplannedPluginReference`, withholds like `StalePlan`) for a
+  referencing proxy outside that set (kept target aside).
 
   A mismatch or `412` is `Error::StalePlan`: a per-resource error that also
   withholds **every later write in the namespace** (creates and updates
@@ -684,10 +666,9 @@ namespace. `plan`, `review` and `apply` stay on `/backup`: adoption,
 pending-create matching and spec ownership need raw values and `api_spec_id`,
 which the export lacks.
 
-- Fingerprints (`hmac-sha256:<64 hex>`) are keyed from a gateway-side secret:
-  `FERRUM_ADMIN_CONFIG_EXPORT_FINGERPRINT_SECRET` on Edge v0.9.21 and later
-  (random per gateway process when unset), the primary admin secret on
-  v0.9.20. A viewer cannot compute the repository value's fingerprint, and
+- Fingerprints (`hmac-sha256:<64 hex>`) are keyed from the gateway-side secret
+  `FERRUM_ADMIN_CONFIG_EXPORT_FINGERPRINT_SECRET` (random per gateway process
+  when unset). A viewer cannot compute the repository value's fingerprint, and
   this build does not try. `ConfigExport::live_view_with` substitutes the declared
   value only at a fingerprinted pointer that is secret-bearing in the repo
   (placeholder, URL userinfo, Consumer key/secret, classified plugin path,
@@ -701,8 +682,8 @@ which the export lacks.
   covered by a baseline or `--accept-unverified-secrets`.
   Desired Consumers go through `project_consumer_for_export` (keyauth key,
   jwt/hmac secret, mtls identity only; `basicauth` dropped).
-- The predicted sites also mirror what the pinned Edge v0.9.21 withholds
-  (and v0.9.20 did not): `header`/`query`/`cookie` trigger operands
+- The predicted sites also mirror what Ferrum Edge withholds:
+  `header`/`query`/`cookie` trigger operands
   (`collect_trigger_sites`), every scalar leaf of a custom plugin's config,
   the built-in paths of `plugin_config::export_only_rules_for`, and TLS
   private-key material in Proxy, Upstream and plugin-config bodies
@@ -911,9 +892,8 @@ run arbitrary commands from a repository file, so the closed schema in
 - `validate`, `plan` and `apply` load `smoke.yaml` through `SmokeConfig::load`
   before any mutation, so a malformed or unknown-field check fails the preview.
   An absent file is fine.
-- `SMOKE_CONFIG_VERSION` is 2. A version 1 file, or one with no `version`,
-  loads only if no check sends a `slot:`; one that names a slot is refused, so
-  a slot written when it could name any bundle credential is reviewed again.
+- `SMOKE_CONFIG_VERSION` is 2; `version: 2` is required, and any other version
+  or omitted `version` is refused.
 
 **Probe credentials (GHSA-8mhw-ghx8-9m63).** The verify step holds the
 environment's whole bundle. A `slot:` is sent only when all hold, else
@@ -1652,12 +1632,8 @@ Edge recognizes exactly five credential types, each an **array**
 - The array form is canonical (`/backup` returns it; a bare object is permanent
   false drift). The assembler normalizes object form on load.
 - Slot paths elide `ArrayIndex(0)` so normalization does not rename (orphan)
-  existing slots; entries ≥1 get `[N]`. Older encodings stay in the read-only
-  lookup candidate list (`slot_lookup_candidates`, also used by verify's
-  probe projection). The raw legacy dotted form is generated only when
-  unambiguous: never when the namespace or consumer id contains `/` or `~`,
-  or a path key contains `/`, `~`, `.`, `[` or `]`, so one Consumer's
-  candidate can never be another Consumer's slot.
+  existing slots; entries ≥1 get `[N]`. Lookups and verify's probe projection
+  read canonical RFC 6901-escaped slot paths only.
 
 `basicauth[].username` and `mtls_auth[].identity` are **identities, not
 secrets**. `secrets::resolver::is_identity_credential_leaf(credential_type,
@@ -1982,8 +1958,8 @@ Only what the sections above do not already say.
   parser. `src/version.rs` — version identity (`build.rs` git metadata).
 - `src/doctor/` — `local.rs`, `github.rs` (delegates to `audit_settings.py`),
   `gateway.rs`.
-- `src/config/` — `schema.rs` (typed Edge mirror, incl. `BackendScheme` legacy
-  value folding and opaque `MeshConfigSpec` items); `strict.rs` (`LoadOptions`,
+- `src/config/` — `schema.rs` (typed Edge mirror, incl. opaque `MeshConfigSpec`
+  items); `strict.rs` (`LoadOptions`,
   unknown-field detection with YAML paths, lowercase-extension enforcement, the silent `OS_ARTIFACT_FILES` skip list kept
   in step with `.github/scripts/pr_input.py` by a Python test); `loader.rs`
   (sorted, error-propagating, symlink-rejecting walk); `assembler.rs`;

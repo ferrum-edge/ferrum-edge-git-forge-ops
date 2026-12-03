@@ -99,11 +99,7 @@ fn authored_spec_keys(matcher: &str) -> BTreeSet<String> {
         .as_object()
         .expect("authored spec is a mapping")
         .keys()
-        .map(|key| match key.as_str() {
-            // The one declared alias: authoring it exercises the field.
-            "backend_protocol" => "backend_scheme".to_string(),
-            other => other.to_string(),
-        })
+        .cloned()
         .collect()
 }
 

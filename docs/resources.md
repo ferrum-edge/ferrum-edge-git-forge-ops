@@ -249,10 +249,6 @@ delete the declaration instead: in `exclusive` mode an undeclared live row is
 WebSocket and gRPC are detected per request, and HTTP/3 is negotiated per
 backend.
 
-`backend_protocol` is accepted as an alias, and these values are normalized:
-`ws`/`grpc` → `http`, `wss`/`grpcs`/`h3` → `https`, `tcp_tls` → `tcps`. Output
-always uses `backend_scheme` and the canonical value.
-
 A proxy with no `backend_scheme` and no `listen_port` is assembled as `https`,
 matching how the gateway stores it; otherwise it would show as modified on
 every diff. Stream proxies (`listen_port` set) are not defaulted: the gateway

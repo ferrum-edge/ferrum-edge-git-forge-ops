@@ -2282,7 +2282,7 @@ pub fn check_viewer_secret(env: &EnvConfig) -> crate::error::Result<&str> {
 
 /// Turn a failed `GET /config/export` into an error that says what to check.
 ///
-/// - `404`: the gateway predates the export (Ferrum Edge v0.9.9).
+/// - `404`: the gateway does not serve `GET /config/export`.
 /// - `401`: the viewer token was rejected (wrong secret or claim settings).
 /// - `403`: the namespace is outside what the credential may read
 ///   (`FERRUM_ADMIN_JWT_VIEWER_NAMESPACES` or the token's `ns` claim).
@@ -2295,9 +2295,9 @@ pub fn explain_config_export_refusal(
 ) -> crate::error::Error {
     let remedy = match status {
         404 => {
-            "the gateway does not serve GET /config/export, which needs Ferrum Edge v0.9.9 or \
-             later. Upgrade the gateway, or unset FERRUM_ADMIN_JWT_VIEWER_SECRET so diff reads \
-             GET /backup with the admin credential"
+            "the gateway does not serve GET /config/export. Upgrade the gateway to a supported \
+             Ferrum Edge release, or unset FERRUM_ADMIN_JWT_VIEWER_SECRET so diff reads GET \
+             /backup with the admin credential"
         }
         401 => {
             "the gateway rejected the viewer token. FERRUM_ADMIN_JWT_VIEWER_SECRET must equal the \

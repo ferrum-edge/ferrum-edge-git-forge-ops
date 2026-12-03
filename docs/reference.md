@@ -24,7 +24,6 @@ gitforgeops diff     [--exit-on-drift] [--format text|json]
                      [--force-baseline] [--accept-unverified-secrets]
 gitforgeops plan     [--format text|json]
 gitforgeops apply    [--auto-approve] [--allow-large-prune] [--confirm-api-spec-deletion]
-                     [--allow-nontransactional-plugin-attach]
 gitforgeops export   [--output PATH] [--materialize] [--encrypt-to GH_LOGIN]
 gitforgeops import   (--from-api | --from-file PATH) --output-dir DIR
                      [--credential-bundle-output PRIVATE_PATH]
@@ -179,7 +178,7 @@ Set these per deployment environment (Settings → Environments, or
 |---|---|---|
 | `FERRUM_GATEWAY_URL` | api mode | Admin API base URL; must be `https://`. |
 | `FERRUM_ADMIN_JWT_SECRET` | api mode | HS256 signing secret, at least 32 characters. |
-| `FERRUM_ADMIN_JWT_VIEWER_SECRET` | api drift monitoring | The gateway's `FERRUM_ADMIN_JWT_VIEWER_SECRET` (Ferrum Edge v0.9.9+), at least 32 characters and different from the admin secret. `diff` then reads with it and never uses the admin secret. Required by the bundled drift workflow; see [Scheduled monitoring](#scheduled-monitoring). |
+| `FERRUM_ADMIN_JWT_VIEWER_SECRET` | api drift monitoring | The gateway's `FERRUM_ADMIN_JWT_VIEWER_SECRET`, at least 32 characters and different from the admin secret. `diff` then reads with it and never uses the admin secret. Required by the bundled drift workflow; see [Scheduled monitoring](#scheduled-monitoring). |
 | `GITFORGEOPS_STATE_APP_PRIVATE_KEY` | yes | State-writer App private key. |
 | `FERRUM_GH_PROVISIONER_TOKEN` | to allocate or rotate | App installation token (preferred) or fine-grained PAT with `Secrets: write` + `Environments: write`. |
 | `FERRUM_ADMIN_JWT_ISSUER` | optional | `iss` claim; default `ferrum-edge`. |
@@ -317,11 +316,8 @@ and `If-Match` for incremental overwrites, complete
 PluginConfig updates and deletes. A missing capability the client can detect
 (no strong `ETag`, incomplete verification evidence, no coherent snapshot)
 refuses its operation. A gateway without the association precondition ignores
-`expected_proxy_ids` and accepts the write, and the client cannot detect that.
-It re-reads the plugin's referencing proxies before every PluginConfig delete
-and before an update that changes the plan's `scope` or `proxy_id` to `proxy`
-or `global`; operator qualification of the exact gateway build must establish
-enforcement.
+`expected_proxy_ids` and accepts the write, and the client cannot detect that;
+operator qualification of the exact gateway build must establish enforcement.
 GET-only doctor probes report unavailable evidence as unknown and
 cannot establish write enforcement. The client probes only for the strong
 `ETag` and always sends `If-Match`; it does not detect a server that returns
@@ -365,7 +361,6 @@ case-insensitive), malformed numbers, zero for the timeout and TTL settings
 | `FERRUM_VERIFY_PROBE_CONSUMERS` | — | Operator allowlist of probe Consumers (`<namespace>/<consumer-id>`, comma-separated). `verify` refuses every check that sends a slot while it is unset; `validate`, `plan`, `apply` and `review` check it when set. |
 | `FERRUM_VERIFY_PROBE_CONSUMERS_BOUND` | `false` | Set (`true`) only by workflow steps bound to the environment. Then an unset or blank allowlist refuses a slot-sending check in `validate`, `plan`, `apply` and `review`, as `verify` refuses it, instead of reading as "not visible". A malformed allowlist refuses any run that sends a slot, with or without this marker. |
 | `FERRUM_ALLOW_UNKNOWN_FIELDS` | `false` | Keep unknown top-level `spec` fields. See [Writing resources](resources.md#supported-fields-and-unknown-fields). |
-| `GITFORGEOPS_ALLOW_NONTRANSACTIONAL_PLUGIN_ATTACH` | `false` | Same as `apply --allow-nontransactional-plugin-attach`. |
 | `GITFORGEOPS_REVIEW_FAIL_ON_BLOCKERS` | `false` | Same as `review --fail-on-blockers`. |
 | `FERRUM_GATEWAY_CONNECT_TIMEOUT_SECS` | `10` | Admin API connect timeout. |
 | `FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS` | `60` | Admin API request timeout. |
@@ -602,7 +597,7 @@ malformed identities and duplicates fail policy loading.
 ### Viewer-credential drift reads
 
 With `FERRUM_ADMIN_JWT_VIEWER_SECRET` set, `diff` reads each namespace from
-`GET /config/export` (Ferrum Edge v0.9.9+) with a token signed by that key. The
+`GET /config/export` with a token signed by that key. The
 gateway caps such a token at `viewer`, so it cannot write, read `GET /backup`
 or see a raw secret. `plan`, `review` and `apply` keep reading `GET /backup`
 with the admin credential.
@@ -610,10 +605,9 @@ with the admin credential.
 - **Fingerprinted fields.** Values the gateway's viewer projection withholds
   (keyauth keys, `jwt`/`hmac_auth` secrets, plugin-config secrets and
   credential-bearing URLs, URL userinfo in a Proxy or Upstream, the Consul
-  token) arrive as `hmac-sha256:<64 hex>`. The MAC key derives from a
-  gateway-side secret: `FERRUM_ADMIN_CONFIG_EXPORT_FINGERPRINT_SECRET` on
-  Ferrum Edge v0.9.21 and later (a random key per gateway process when it is
-  unset), the admin `FERRUM_ADMIN_JWT_SECRET` on v0.9.20. Edge deliberately
+  token) arrive as `hmac-sha256:<64 hex>`. The MAC key derives from the
+  gateway-side secret `FERRUM_ADMIN_CONFIG_EXPORT_FINGERPRINT_SECRET` (a
+  random key per gateway process when it is unset). Edge deliberately
   does not let a viewer compute it, so `diff` cannot fingerprint the
   repository's value. Where the
   repository declares a secret-bearing value at a fingerprinted location (a
@@ -625,14 +619,13 @@ with the admin credential.
   fields are secret-bearing. Replacing an ancestor also hides that value's
   non-secret contents, so those are counted separately and keep the run
   non-authoritative (see exit codes above). The fingerprinted locations
-  GitForgeOps predicts also cover what the pinned Ferrum Edge v0.9.21
-  withholds and v0.9.20 did not: the `header`, `query` and `cookie` operands of a plugin `trigger`
+  GitForgeOps predicts also cover the `header`, `query` and `cookie` operands of a plugin `trigger`
   (its other predicates, including `external_identity` and
   `external_identity_authority`, stay visible and are compared),
   every string, number or boolean in a custom plugin's config, the built-in
-  plugin paths v0.9.21 added, and TLS private-key material in a Proxy, Upstream or plugin
-  config; a gateway that still sends those values is compared as usual. Edge
-  v0.9.9 does not publish which pointers it redacted, so a
+  export-redacted plugin paths, and TLS private-key material in a Proxy, Upstream or plugin
+  config; a gateway that still sends those values is compared as usual. The
+  export does not publish which pointers it redacted, so a
   fingerprint-shaped string anywhere else is compared like any value and shows
   as drift; a field Edge fingerprints but GitForgeOps does not classify, with
   a literal repository value, also shows as drift (noisy, never silent). Where
@@ -657,9 +650,8 @@ with the admin credential.
   restart of a gateway that does not set one, and between replicas that do
   not share one. **For a baseline that survives restarts and load-balanced
   replicas, set the same `FERRUM_ADMIN_CONFIG_EXPORT_FINGERPRINT_SECRET` on
-  every gateway replica** (Ferrum Edge v0.9.21 and later; at least 32 characters
-  and distinct from every JWT secret; on v0.9.20 the key follows
-  `FERRUM_ADMIN_JWT_SECRET`). It is a gateway setting: GitForgeOps never
+  every gateway replica** (at least 32 characters and distinct from every JWT
+  secret). It is a gateway setting: GitForgeOps never
   needs or reads it. After a key change the baseline is not comparable: the
   secrets are reported unverified, never as drift or secret changes, and
   `--exit-on-drift` fails (`1`) rather than reporting no secret drift, until a

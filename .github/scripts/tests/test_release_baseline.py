@@ -366,6 +366,12 @@ class ReleaseBaselineTests(unittest.TestCase):
         record["tested_gateway"]["binary_sha256"] = previous_pin
         record["tested_gateway"]["image_digest"] = previous_image
         self.write_record(record)
+        checksums = self.root / ".github/ferrum-edge-checksums.txt"
+        checksums.write_text(
+            checksums.read_text(encoding="utf-8")
+            + f"{previous_pin}  ferrum-edge-linux-x86_64  # release v0.9.19\n",
+            encoding="utf-8",
+        )
         (self.root / "Dockerfile").write_text(
             f"FROM ferrumedge/ferrum-edge:v0.9.19@{previous_image} AS ferrum-edge\n"
         )

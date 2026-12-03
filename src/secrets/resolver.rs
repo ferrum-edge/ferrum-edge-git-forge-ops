@@ -559,108 +559,6 @@ fn join_slot_components(components: &[SlotComponent<'_>]) -> String {
         .join("/")
 }
 
-/// Verbatim join that keeps `[0]`. This is the shape emitted by gitforgeops
-/// releases between the array-walker landing and index-0 elision; kept as a
-/// read-only lookup candidate so those bundles still resolve.
-///
-/// It escapes every literal exactly as the canonical join does, so it is
-/// injective and cannot alias another slot: a raw `[0]` component only ever
-/// comes from an array index (a literal key spelled `[0]` escapes to
-/// `~20]`), and the canonical form never contains one.
-fn join_slot_components_verbatim(components: &[SlotComponent<'_>]) -> String {
-    components
-        .iter()
-        .map(encode_component)
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
-/// Can `s` appear unescaped as the namespace or consumer id of a legacy
-/// dotted slot without making the spelling ambiguous?
-///
-/// The legacy form is raw: a `/` would shift the namespace / consumer-id /
-/// path split, so one Consumer's candidate could be another Consumer's slot,
-/// and a `~` could spell a canonical escape sequence (`a~1b` is the canonical
-/// spelling of namespace `a/b`). Either refuses the legacy candidate.
-fn legacy_identity_is_unambiguous(s: &str) -> bool {
-    !s.contains(['/', '~'])
-}
-
-/// Can `s` appear unescaped as a credential-path key of a legacy dotted slot?
-/// The identity rule, plus `.`, `[` and `]`, which are the dotted path's own
-/// separators.
-fn legacy_path_key_is_unambiguous(s: &str) -> bool {
-    legacy_identity_is_unambiguous(s) && !s.contains(['.', '[', ']'])
-}
-
-/// The legacy dotted spelling (`<ns>/<id>/keyauth.key`, or `keyauth[0].key`
-/// with `keep_index_zero`) of a Consumer credential slot, when it is
-/// unambiguous.
-///
-/// `None` whenever a raw component could make this spelling coincide with
-/// another slot's canonical or legacy spelling (see
-/// [`legacy_identity_is_unambiguous`], [`legacy_path_key_is_unambiguous`]):
-/// a read-only compatibility lookup must never resolve another Consumer's
-/// value. Such a slot is looked up by its escaped spellings only.
-fn legacy_slot_from_components(
-    components: &[SlotComponent<'_>],
-    keep_index_zero: bool,
-) -> Option<String> {
-    if components.len() <= 3 {
-        return None;
-    }
-    let namespace = match components.first() {
-        Some(SlotComponent::Literal(s)) if legacy_identity_is_unambiguous(s) => *s,
-        _ => return None,
-    };
-    let consumer_id = match components.get(1) {
-        Some(SlotComponent::Literal(s)) if legacy_identity_is_unambiguous(s) => *s,
-        _ => return None,
-    };
-    let top_cred_key = match components.get(2) {
-        Some(SlotComponent::Literal(s)) if legacy_path_key_is_unambiguous(s) => *s,
-        _ => return None,
-    };
-
-    let mut path = top_cred_key.to_string();
-    for c in components.iter().skip(3) {
-        match c {
-            SlotComponent::Literal(s) => {
-                if !legacy_path_key_is_unambiguous(s) {
-                    return None;
-                }
-                path.push('.');
-                path.push_str(s);
-            }
-            SlotComponent::ArrayIndex(0) if !keep_index_zero => {}
-            SlotComponent::ArrayIndex(i) => path.push_str(&format!("[{i}]")),
-        }
-    }
-    Some(format!("{namespace}/{consumer_id}/{path}"))
-}
-
-/// Read-only lookup order for a credential slot, newest encoding first.
-///
-/// Only `join_slot_components` (index-0 elided) is ever **written**; the rest
-/// exist so a bundle allocated by an older gitforgeops still resolves after
-/// an upgrade instead of orphaning and re-allocating.
-fn slot_lookup_candidates(components: &[SlotComponent<'_>]) -> Vec<String> {
-    let mut candidates = vec![join_slot_components(components)];
-    let mut push = |s: String| {
-        if !candidates.contains(&s) {
-            candidates.push(s);
-        }
-    };
-    push(join_slot_components_verbatim(components));
-    if let Some(s) = legacy_slot_from_components(components, false) {
-        push(s);
-    }
-    if let Some(s) = legacy_slot_from_components(components, true) {
-        push(s);
-    }
-    candidates
-}
-
 /// Look up the bundle value for a Consumer credential slot.
 ///
 /// `committed` is the placeholder text the repository declares at this slot.
@@ -668,16 +566,11 @@ fn slot_lookup_candidates(components: &[SlotComponent<'_>]) -> Vec<String> {
 /// reject broker syntax before any walk, so each value checked here is a
 /// Consumer secret.
 fn lookup_slot_value<'a>(
-    components: &[SlotComponent<'_>],
     slot: &str,
     committed: &str,
     bundle: &'a CredentialBundle,
 ) -> crate::error::Result<Option<&'a String>> {
-    let found = slot_lookup_candidates(components)
-        .into_iter()
-        .find_map(|candidate| bundle.get(&candidate));
-
-    if let Some(value) = found {
+    if let Some(value) = bundle.get(slot) {
         // `[REDACTED]` is what a plain `GET /consumers/...` returns for
         // `keyauth.key`, `jwt.secret` and `hmac_auth.secret`. If it made it
         // into a bundle, the bundle was seeded from the wrong endpoint (only
@@ -941,11 +834,10 @@ fn consumer_slot_components<'a>(
     components
 }
 
-/// Look up a Consumer credential's bundle value exactly as resolution does:
-/// the canonical slot first, then the read-only legacy encodings, with the
-/// same refusals (`[REDACTED]`, placeholder text, too short). `committed` is
-/// the placeholder the repository declares at this leaf. Errors name the
-/// canonical slot, never the value.
+/// Look up a Consumer credential's bundle value exactly as resolution does,
+/// with the same refusals (`[REDACTED]`, placeholder text, too short).
+/// `committed` is the placeholder the repository declares at this leaf. Errors
+/// name the canonical slot, never the value.
 pub(crate) fn lookup_consumer_credential<'a>(
     namespace: &str,
     consumer_id: &str,
@@ -956,7 +848,7 @@ pub(crate) fn lookup_consumer_credential<'a>(
 ) -> crate::error::Result<Option<&'a String>> {
     let components = consumer_slot_components(namespace, consumer_id, credential_type, path);
     let slot = join_slot_components(&components);
-    lookup_slot_value(&components, &slot, committed, bundle)
+    lookup_slot_value(&slot, committed, bundle)
 }
 
 /// Is this credential leaf an *identity* rather than a secret?
@@ -2300,42 +2192,18 @@ fn check_array_slot_identity(
     }
 
     let scan_prefix = format!("{prefix}/");
-    // The explicit-`[0]` slash spelling of this array's own prefix differs
-    // from the canonical one when an enclosing array index is 0.
-    let verbatim_prefix = format!("{}/", join_slot_components_verbatim(components));
-    let legacy_prefixes = legacy_array_prefixes(components);
-    // Only keys under one of these spellings can match, and the bundle is
-    // sorted: scan those key ranges, merged back into bundle order, instead
-    // of every slot in the bundle.
-    let mut candidates = BTreeSet::new();
-    for spelling in [&scan_prefix, &verbatim_prefix]
-        .into_iter()
-        .chain(&legacy_prefixes)
+    // Only keys under this canonical prefix can match, and the bundle is sorted.
+    for (slot, _) in bundle
+        .range(scan_prefix.clone()..)
+        .take_while(|(slot, _)| slot.starts_with(scan_prefix.as_str()))
     {
-        candidates.extend(
-            bundle
-                .range(spelling.clone()..)
-                .map(|(slot, _)| slot)
-                .take_while(|slot| slot.starts_with(spelling.as_str())),
-        );
-    }
-    for slot in candidates {
-        // Every spelling the lookup still reads names the same slot, so the
-        // retirement check scans all of them: a value stored under an older
-        // spelling resolves again on regrowth exactly like a canonical one.
-        let index = match slot
-            .strip_prefix(&scan_prefix)
-            .or_else(|| slot.strip_prefix(&verbatim_prefix))
-        {
-            Some(rest) => entry_index_of_suffix(rest),
-            None => match legacy_prefixes
-                .iter()
-                .find_map(|legacy| legacy_entry_index(slot, legacy))
-            {
-                Some(index) => index,
-                None => continue,
-            },
+        if has_explicit_zero_segment(slot) {
+            continue;
+        }
+        let Some(rest) = slot.strip_prefix(&scan_prefix) else {
+            continue;
         };
+        let index = entry_index_of_suffix(rest);
         if index >= items.len() {
             push_slot_remap(
                 report,
@@ -2384,18 +2252,16 @@ fn check_omitted_credential_types(
             SlotComponent::Literal(&consumer.id),
             SlotComponent::Literal(credential_type),
         ]);
-        // The canonical `<type>/…` and every legacy `<type>.…` / `<type>[N]…`
-        // spelling the lookup still reads.
+        // Canonical `<type>` or `<type>/…` spellings.
         let orphans = bundle
             .range(prefix.clone()..)
             .map(|(slot, _)| slot)
             .take_while(|slot| slot.starts_with(&prefix))
             .filter(|slot| {
-                slot.strip_prefix(&prefix).is_some_and(|rest| {
-                    rest.is_empty()
-                        || rest.starts_with('/')
-                        || legacy_entry_index(slot, &prefix).is_some()
-                })
+                !has_explicit_zero_segment(slot)
+                    && slot
+                        .strip_prefix(&prefix)
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
             });
         for slot in orphans {
             push_slot_remap(
@@ -2487,18 +2353,14 @@ fn check_consumer_ledger(
         .map(|consumer| (consumer.namespace.as_str(), consumer.id.as_str()))
         .collect();
     for slot in bundle.keys() {
+        if has_explicit_zero_segment(slot) {
+            continue;
+        }
         let components: Vec<&str> = slot.splitn(4, '/').collect();
         let [namespace, consumer_id, credential_type, ..] = components.as_slice() else {
             continue;
         };
-        let mut credential_type = unescape_slot_component(credential_type);
-        // A legacy dotted spelling (`keyauth.key`, `keyauth[1].key`) names the
-        // same slot as the canonical one and resolves just the same.
-        if !is_known_credential_type(&credential_type) {
-            if let Some(end) = credential_type.find(['.', '[']) {
-                credential_type.truncate(end);
-            }
-        }
+        let credential_type = unescape_slot_component(credential_type);
         if !is_known_credential_type(&credential_type) {
             continue;
         }
@@ -2649,52 +2511,13 @@ fn enforce_slot_remap_policy(
     )))
 }
 
-/// The legacy dotted spellings of a Consumer credential array's own slot
-/// prefix, as [`legacy_slot_from_components`] spells its entries.
+/// Whether `slot` contains a legacy explicit `[0]` array-index segment.
 ///
-/// Reserved `@` segments (plugin and service-discovery secrets) never had a
-/// dotted spelling, so they have none.
-fn legacy_array_prefixes(components: &[SlotComponent<'_>]) -> Vec<String> {
-    let mut prefixes = Vec::new();
-    match components {
-        [SlotComponent::Literal(_), SlotComponent::Literal(_), SlotComponent::Literal(top), ..]
-            if !top.starts_with('@') => {}
-        _ => return prefixes,
-    }
-    if let [SlotComponent::Literal(namespace), SlotComponent::Literal(consumer_id), SlotComponent::Literal(top)] =
-        components
-    {
-        // The same unambiguity rule as `legacy_slot_from_components`, so the
-        // retirement scan never attributes another Consumer's keys.
-        if legacy_identity_is_unambiguous(namespace)
-            && legacy_identity_is_unambiguous(consumer_id)
-            && legacy_path_key_is_unambiguous(top)
-        {
-            prefixes.push(format!("{namespace}/{consumer_id}/{top}"));
-        }
-        return prefixes;
-    }
-    for keep_index_zero in [false, true] {
-        if let Some(prefix) = legacy_slot_from_components(components, keep_index_zero) {
-            if !prefixes.contains(&prefix) {
-                prefixes.push(prefix);
-            }
-        }
-    }
-    prefixes
-}
-
-/// The array entry index of a legacy dotted `slot` under `prefix`:
-/// `<prefix>.<leaf>` is entry 0, `<prefix>[N]` or `<prefix>[N].<leaf>` entry N.
-fn legacy_entry_index(slot: &str, prefix: &str) -> Option<usize> {
-    let rest = slot.strip_prefix(prefix)?;
-    if let Some(leaf) = rest.strip_prefix('.') {
-        return (!leaf.is_empty()).then_some(0);
-    }
-    let close = rest.find(']')?;
-    let index = parse_index_segment(&rest[..=close])?;
-    let after = &rest[close + 1..];
-    (after.is_empty() || after.starts_with('.') || after.starts_with('[')).then_some(index)
+/// Canonical Consumer credential slots elide index 0 (and escape literal keys
+/// starting with `[` to `~2`), so a raw `[0]` segment can never be read by
+/// canonical lookup and must not trigger orphan-retirement refusals.
+fn has_explicit_zero_segment(slot: &str) -> bool {
+    slot.split('/').any(|segment| segment == "[0]")
 }
 
 /// Entry index a bundle-slot suffix belongs to: `"[2]/key"` → 2, and anything
@@ -2825,11 +2648,11 @@ fn walk_and_report(
 /// by the security audit instead.
 ///
 /// Shared by [`walk_and_report`] and [`walk_report_and_replace`] so the slot
-/// (including the legacy-spelling lookup and the placeholder-text refusal in
-/// [`lookup_slot_value`]), the status, the generation verdict and the
-/// recorded credential type cannot differ between `plan` and `apply`. The
-/// caller chooses `constraints`: the read-only walk passes its own
-/// [`ConstraintMode`], the mutating walk always enforces.
+/// (including the placeholder-text refusal in [`lookup_slot_value`]), the
+/// status, the generation verdict and the recorded credential type cannot
+/// differ between `plan` and `apply`. The caller chooses `constraints`: the
+/// read-only walk passes its own [`ConstraintMode`], the mutating walk always
+/// enforces.
 fn report_credential_leaf(
     text: &str,
     components: &[SlotComponent<'_>],
@@ -2843,7 +2666,7 @@ fn report_credential_leaf(
     };
     let placeholder = parsed?;
     let slot = join_slot_components(components);
-    let existing = lookup_slot_value(components, &slot, text, bundle)?;
+    let existing = lookup_slot_value(&slot, text, bundle)?;
     let status = classify_status(&placeholder, existing);
     check_generation_constraints(components, &placeholder, &status, mode, constraints)?;
     let (namespace, consumer_id, cred_key) = decompose_components(components);

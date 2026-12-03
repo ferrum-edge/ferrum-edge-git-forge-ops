@@ -50,8 +50,6 @@ pub struct ApplyOptions {
     /// `api_spec_id`. Without it, spec-owned resources are reported and
     /// skipped, and non-empty spec namespaces reject full replacement.
     pub confirm_api_spec_deletion: bool,
-    /// Accept a temporarily unprotected proxy during batch 501/413 fallback.
-    pub allow_nontransactional_plugin_attach: bool,
     /// Namespaces the caller's own preflight refused, keyed to the reason.
     ///
     /// `cmd_apply` withholds credential allocation, delivery and create
@@ -315,22 +313,20 @@ fn consumer_renames(diffs: &[ResourceDiff]) -> BTreeSet<(&str, String)> {
 /// `access_control` PluginConfig modifies a Consumer rename in the same run
 /// waits on.
 ///
-/// Edge v0.9.19 refuses (`409`) a `PUT /consumers/{id}` that changes
-/// `username` while any `access_control` config in the namespace still names
-/// the previous username, and a PluginConfig write does not check the
-/// usernames it lists. A Modify qualifies when its live config names a
-/// renamed Consumer's previous username and its desired config does not; it
-/// then has to land before the Consumer, ahead of its usual rank.
+/// Ferrum Edge refuses (`409`) a `PUT /consumers/{id}` that changes `username`
+/// while any `access_control` config in the namespace still names the previous
+/// username, and a PluginConfig write does not check the usernames it lists. A
+/// Modify qualifies when its live config names a renamed Consumer's previous
+/// username and its desired config does not; it then has to land before the
+/// Consumer, ahead of its usual rank.
 ///
 /// Edge refuses the rename while the previous username is listed anywhere, so
 /// no intermediate config can name both usernames, and the Consumer keeps its
-/// previous username until the config no longer lists it. Against Edge
-/// v0.9.19 moving the write earlier adds no intermediate state: under rank
-/// order the rename is refused, the plugin write still lands, and that same
-/// pairing (previous username, updated lists) lasts until a later run.
-/// Hoisting only lets the rename follow it in this run. Edge v0.9.17 and
-/// earlier accept either order; there the pairing becomes (new username,
-/// previous lists) for the same brief window.
+/// previous username until the config no longer lists it. Moving the write
+/// earlier adds no intermediate state: under rank order the rename is refused,
+/// the plugin write still lands, and that same pairing (previous username,
+/// updated lists) lasts until a later run. Hoisting only lets the rename follow
+/// it in this run.
 ///
 /// Only Modifies that stay `access_control` qualify: those configs reference
 /// no upstream or Consumer row, so leaving rank 1 breaks no dependency. A
@@ -382,8 +378,8 @@ pub fn incremental_consumer_rename_notice(
     )
 }
 
-/// The safe default and its explicit availability exception belong in every
-/// preview of a create cycle, including plan JSON and the PR comment.
+/// The transactional create-cycle requirement belongs in every preview of a
+/// create cycle, including plan JSON and the PR comment.
 pub fn incremental_plugin_attach_notice(
     strategy: &ApplyStrategy,
     diffs: &[ResourceDiff],
@@ -394,7 +390,7 @@ pub fn incremental_plugin_attach_notice(
     }
     let index = DesiredIndex::build(desired);
     (!cyclic_create_diffs(diffs, &index).is_empty()).then_some(
-        "New proxies and their new proxy-scoped plugins form a create cycle and require POST /batch. By default, a rejected batch never publishes a proxy without its scoped plugin. On 501/413 only, --allow-nontransactional-plugin-attach (or GITFORGEOPS_ALLOW_NONTRANSACTIONAL_PLUGIN_ATTACH=true) permits proxy-then-plugin creation: WARNING, the proxy is briefly published without its scoped plugin and remains so if attachment fails. Existing plugin retargets to new proxies must be staged separately.",
+        "New proxies and their new proxy-scoped plugins form a create cycle and require a successful transactional POST /batch; a rejected batch never publishes a proxy without its scoped plugin. Existing plugin retargets to new proxies must be staged separately.",
     )
 }
 
@@ -1847,7 +1843,7 @@ async fn apply_incremental(
         && !batch_has_plaintext_basicauth
         && diffs.iter().all(|d| matches!(d.action, DiffAction::Add))
     {
-        match try_batch_create(&diffs, &index, client, namespace, options).await? {
+        match try_batch_create(&diffs, &index, client, namespace).await? {
             Some(batched) => batched_result = Some(batched),
             // 501: standalone-MongoDB gateway with no multi-document
             // transaction. Fall through to per-resource CRUD.
@@ -1939,7 +1935,7 @@ async fn apply_incremental(
             let batched = if attempt.is_empty() {
                 Ok(Some(ApplyResult::default()))
             } else {
-                try_batch_create(&attempt, &index, client, namespace, options).await
+                try_batch_create(&attempt, &index, client, namespace).await
             };
             match batched {
                 Ok(Some(batched)) => {
@@ -2426,8 +2422,7 @@ async fn update_proxy_after_plugins(
 }
 
 /// Why a planned overwrite was withheld because its row changed after the plan.
-const STALE_PLAN_CHANGED: &str =
-    "not sent: the live row changed after this run planned the write, so sending it would overwrite a concurrent change. Re-run apply to plan against the current gateway";
+const STALE_PLAN_CHANGED: &str = "not sent: the live row changed after this run planned the write, so sending it would overwrite a concurrent change. Re-run apply to plan against the current gateway";
 
 fn stale_plan_changed() -> crate::error::Error {
     crate::error::Error::StalePlan(STALE_PLAN_CHANGED.to_string())
@@ -2435,12 +2430,10 @@ fn stale_plan_changed() -> crate::error::Error {
 
 /// Why a planned overwrite was withheld because its row lost or changed its
 /// API-spec owner after the plan.
-const STALE_PLAN_OWNERSHIP: &str =
-    "not sent: the live row's API-spec ownership changed after this run planned the write. Re-run apply to plan against the current gateway";
+const STALE_PLAN_OWNERSHIP: &str = "not sent: the live row's API-spec ownership changed after this run planned the write. Re-run apply to plan against the current gateway";
 
 /// Why a planned update was withheld because its row no longer exists.
-const STALE_PLAN_GONE: &str =
-    "not sent: the live row no longer exists, so it changed after this run planned the write. Re-run apply to plan against the current gateway";
+const STALE_PLAN_GONE: &str = "not sent: the live row no longer exists, so it changed after this run planned the write. Re-run apply to plan against the current gateway";
 
 /// Makes every incremental overwrite conditional on the row the plan judged.
 ///
@@ -2468,16 +2461,12 @@ const STALE_PLAN_GONE: &str =
 /// run: no write to it can be made conditional.
 ///
 /// A PluginConfig's `ETag` does not cover the proxy associations to it, which
-/// the gateway removes when it deletes or retargets the plugin. Those writes
-/// are therefore guarded twice. Immediately before the write, a fresh
-/// `/backup` refuses it when a proxy outside the plan references the plugin
-/// (see [`Preconditions::refuse_unplanned_references`]); and the write itself
-/// carries the plan's expected referencing-proxy set (`expected_proxy_ids`),
-/// which a Ferrum Edge build implementing that precondition checks atomically
-/// with the write, refusing with `412` instead of silently detaching a proxy
-/// outside the set (issue #569). The pinned Edge v0.9.21 enforces it; released
-/// builds up to v0.9.17 ignore the parameter, so the client-side re-read stays
-/// until the exact v0.9.21 build is qualified (issue #603).
+/// the gateway removes when it deletes or retargets the plugin. Every
+/// PluginConfig update and delete therefore carries the plan's expected
+/// referencing-proxy set (`expected_proxy_ids`), which Ferrum Edge checks
+/// atomically with the write under its namespace admission lease, refusing
+/// with `412` (`Error::UnplannedPluginReference`) instead of silently
+/// detaching a proxy outside the set (issue #569).
 ///
 /// Consumers compare complete verification with the raw evidence captured before
 /// allocation, including hidden fields and the original row token. Archival
@@ -2579,18 +2568,6 @@ impl<'a> Preconditions<'a> {
         let Some(etag) = self.confirm(resource.kind(), resource.id(), true).await? else {
             return Err(crate::error::Error::StalePlan(STALE_PLAN_GONE.to_string()));
         };
-        // Defense in depth (issue #603): a gateway that predates the
-        // association precondition ignores `expected_proxy_ids`, so the
-        // client re-reads the references before a retarget either way.
-        if let CreateResource::PluginConfig(plugin) = resource {
-            if self.retargets(plugin) {
-                let kept = match plugin.scope {
-                    PluginScope::Proxy => plugin.proxy_id.as_deref(),
-                    _ => None,
-                };
-                self.refuse_unplanned_references(&plugin.id, kept).await?;
-            }
-        }
         // The gateway fences the associations this write would detach
         // against the proxies the plan accounts for (issue #569), atomically
         // with the write; a proxy outside the set refuses it with 412.
@@ -2615,10 +2592,6 @@ impl<'a> Preconditions<'a> {
         let Some(etag) = self.confirm(kind, id, false).await? else {
             return Ok(OpOutcome::AlreadyGone);
         };
-        if kind == "PluginConfig" {
-            // Defense in depth alongside `expected_proxy_ids` (issue #603).
-            self.refuse_unplanned_references(id, None).await?;
-        }
         let expected = if kind == "PluginConfig" {
             Some(self.planned_references.get(id).cloned().unwrap_or_default())
         } else {
@@ -2646,72 +2619,16 @@ impl<'a> Preconditions<'a> {
                 })
     }
 
-    /// Refuse a write that makes the gateway detach PluginConfig `id` from a
-    /// proxy the plan does not account for, other than `kept`, the target the
-    /// write keeps.
-    ///
-    /// Ferrum Edge's plugin-config `DELETE` removes every proxy association to
-    /// the plugin, and a `proxy` or `global` update removes every association
-    /// but its target. Those association rows are not covered by the plugin's
-    /// `ETag`, so `If-Match` cannot see a proxy that attached the plugin after
-    /// the plan, and the write would silently undo that attachment. So a
-    /// fresh `/backup`, read immediately before the write, lists the proxies
-    /// that reference the plugin now; any one neither the plan's live view nor
-    /// the repository showed referencing it refuses the write as
-    /// [`crate::error::Error::UnplannedPluginReference`].
-    ///
-    /// On its own this narrows the race to the time between that read and the
-    /// write; the `expected_proxy_ids` precondition the write also carries
-    /// closes it on a gateway that enforces it (issue #569). The pinned Edge
-    /// v0.9.21 enforces it, but released builds up to v0.9.17 ignore that
-    /// parameter and the client cannot tell whether the target enforces it,
-    /// so this check runs unconditionally until the exact v0.9.21 build is
-    /// qualified (issue #603).
-    async fn refuse_unplanned_references(
-        &mut self,
-        id: &str,
-        kept: Option<&str>,
-    ) -> crate::error::Result<()> {
-        let live = self.read_backup().await?;
-        let expected = self.planned_references.get(id);
-        let unplanned: Vec<String> = live
-            .proxies
-            .iter()
-            .filter(|proxy| {
-                proxy
-                    .plugins
-                    .iter()
-                    .any(|association| association.plugin_config_id == id)
-            })
-            .map(|proxy| proxy.id.as_str())
-            .filter(|proxy| Some(*proxy) != kept)
-            .filter(|proxy| !expected.is_some_and(|expected| expected.contains(*proxy)))
-            .map(|proxy| format!("`{proxy}`"))
-            .collect();
-        if unplanned.is_empty() {
-            return Ok(());
-        }
-        let noun = if unplanned.len() == 1 {
-            "proxy"
-        } else {
-            "proxies"
-        };
-        Err(crate::error::Error::UnplannedPluginReference(format!(
-            "not sent: the gateway would detach PluginConfig `{id}` from {noun} {}, which this run's plan and the repository do not show referencing it (most likely attached after the plan). Declare the reference in the repository to keep it, or re-run apply to accept detaching it",
-            unplanned.join(", ")
-        )))
-    }
-
     /// Read the namespace's `/backup` and keep its rows as the confirmation
     /// later single-row reads may reuse.
-    async fn read_backup(&mut self) -> crate::error::Result<GatewayConfig> {
+    async fn read_backup(&mut self) -> crate::error::Result<()> {
         let snapshot = self
             .client
             .get_backup_snapshot_for_mutation(self.namespace)
             .await?;
         ensure_authoritative_view(self.client)?;
         self.confirmation = Some(observe_rows(&snapshot.config)?);
-        Ok(snapshot.config)
+        Ok(())
     }
 
     /// The tag to write `kind`/`id` with, or `None` when no row holds it.
@@ -4289,8 +4206,7 @@ pub fn format_prune_percentage(delete_count: usize, denominator: usize) -> Strin
 ///
 /// Returns `Ok(None)` when the gateway answered 501 on the *first* chunk and
 /// there are no proxy/scoped-plugin cycles, signalling the caller to fall back
-/// to per-resource creates. Cycles remain atomic by default; the explicit
-/// nontransactional attachment option applies only after batch 501/413.
+/// to per-resource creates. Cycles always require a transactional batch.
 ///
 /// A documented, definitive rejection (400/409/413/422) proves the transaction
 /// did not commit, so that chunk and the remainder may be decomposed into named
@@ -4302,7 +4218,6 @@ async fn try_batch_create(
     index: &DesiredIndex<'_>,
     client: &AdminClient,
     namespace: &str,
-    options: &ApplyOptions,
 ) -> crate::error::Result<Option<ApplyResult>> {
     let batch = collect_batch(diffs, index);
     if batch.is_empty() {
@@ -4313,7 +4228,6 @@ async fn try_batch_create(
     let chunks = http_client::split_batch(batch, BATCH_MAX_BODY_BYTES)?;
     let mut result = ApplyResult::default();
     let mut replay_from: Option<usize> = None;
-    let mut allow_nontransactional_attach = false;
 
     for (position, chunk) in chunks.iter().enumerate() {
         match client.post_batch(chunk, namespace).await {
@@ -4335,7 +4249,6 @@ async fn try_batch_create(
                 return Ok(None);
             }
             Ok(None) => {
-                allow_nontransactional_attach = options.allow_nontransactional_plugin_attach;
                 crate::eoutln!(
                     "[{}] gateway returned 501 for POST /batch after {} resource(s); \
                      creating the remaining {} resource(s) individually.",
@@ -4356,8 +4269,6 @@ async fn try_batch_create(
             }
 
             Err(e) if batch_rejection_allows_replay(&e) => {
-                allow_nontransactional_attach = options.allow_nontransactional_plugin_attach
-                    && matches!(e, crate::error::Error::ApiError { status: 413, .. });
                 crate::eoutln!(
                     "[{}] POST /batch chunk {} was definitively rejected ({}); creating the remaining {} resource(s) individually so each failure is reported on its own.",
                     safe(namespace),
@@ -4470,14 +4381,7 @@ async fn try_batch_create(
     }
 
     if let Some(start) = replay_from {
-        create_individually(
-            &chunks[start..],
-            client,
-            namespace,
-            allow_nontransactional_attach,
-            &mut result,
-        )
-        .await;
+        create_individually(&chunks[start..], client, namespace, &mut result).await;
     }
 
     Ok(Some(result))
@@ -4691,8 +4595,8 @@ fn batch_cycle_proxy_ids(batch: &BatchCreate) -> BTreeSet<&str> {
 }
 
 /// Replay independent creates in dependency order. A new proxy and its scoped
-/// configs require a transaction unless the operator explicitly accepts
-/// temporary exposure after 501/413. Preserve all other proxy associations.
+/// configs always require a transactional batch and are never published
+/// individually.
 ///
 /// Stops early on a run-wide or ambiguous mutation failure; ordinary
 /// per-resource validation failures are recorded and the walk continues.
@@ -4700,24 +4604,15 @@ async fn create_individually(
     chunks: &[BatchCreate],
     client: &AdminClient,
     namespace: &str,
-    allow_nontransactional_attach: bool,
     result: &mut ApplyResult,
 ) {
     let mut failed_plugins = BTreeSet::new();
     for chunk in chunks {
         let cycles = batch_cycle_proxy_ids(chunk);
         for id in &cycles {
-            if allow_nontransactional_attach {
-                crate::eoutln!(
-                    "[{}] WARNING: --allow-nontransactional-plugin-attach permits Proxy `{}` to be briefly published without its scoped plugin. If plugin creation fails, the proxy remains published without that protection; repair the attachment immediately.",
-                    safe(namespace),
-                    safe(id)
-                );
-            } else {
-                result.errors.push(format!(
-                    "Proxy {id} and its new scoped PluginConfig(s) require a successful transactional POST /batch; no individual create was attempted for this cycle. Use a transaction-capable gateway and keep the dependency group below the batch body limit, or explicitly accept temporary exposure on 501/413 with --allow-nontransactional-plugin-attach (GITFORGEOPS_ALLOW_NONTRANSACTIONAL_PLUGIN_ATTACH=true)."
-                ));
-            }
+            result.errors.push(format!(
+                "Proxy {id} and its new scoped PluginConfig(s) require a successful transactional POST /batch; no individual create was attempted for this cycle. Use a transaction-capable gateway and keep the dependency group below the batch body limit."
+            ));
         }
         let deferred_plugins: BTreeSet<_> = chunk
             .plugin_configs
@@ -4746,9 +4641,7 @@ async fn create_individually(
         }
         for pc in &chunk.plugin_configs {
             if deferred_plugins.contains(pc.id.as_str()) {
-                if !allow_nontransactional_attach {
-                    failed_plugins.insert(pc.id.clone());
-                }
+                failed_plugins.insert(pc.id.clone());
                 continue;
             }
             let outcome =
@@ -4762,56 +4655,18 @@ async fn create_individually(
                 return;
             }
         }
-        let mut failed_proxies = BTreeSet::new();
         for p in &chunk.proxies {
-            if cycles.contains(p.id.as_str()) && !allow_nontransactional_attach {
-                continue;
-            }
-            let mut initial_proxy = p.clone();
             if cycles.contains(p.id.as_str()) {
-                initial_proxy.plugins.retain(|association| {
-                    !deferred_plugins.contains(association.plugin_config_id.as_str())
-                });
+                continue;
             }
             let outcome = if proxy_has_failed_plugin(p, &failed_plugins) {
                 Err(failed_plugin_dependency(p, &failed_plugins))
             } else {
-                create_with_reconciliation(client, namespace, CreateResource::Proxy(&initial_proxy))
-                    .await
+                create_with_reconciliation(client, namespace, CreateResource::Proxy(p)).await
             };
-            if outcome.is_err() {
-                failed_proxies.insert(p.id.as_str());
-            }
             record_create(result, outcome, "Proxy", &p.id, namespace);
             if result.fatal_error.is_some() {
                 return;
-            }
-        }
-        if allow_nontransactional_attach {
-            for pc in &chunk.plugin_configs {
-                if !deferred_plugins.contains(pc.id.as_str()) {
-                    continue;
-                }
-                let outcome = if pc
-                    .proxy_id
-                    .as_deref()
-                    .is_some_and(|id| failed_proxies.contains(id))
-                {
-                    Err(crate::error::Error::Config(
-                        "scoped plugin create not attempted because its proxy create failed"
-                            .to_string(),
-                    ))
-                } else {
-                    create_with_reconciliation(client, namespace, CreateResource::PluginConfig(pc))
-                        .await
-                };
-                if outcome.is_err() {
-                    failed_plugins.insert(pc.id.clone());
-                }
-                record_create(result, outcome, "PluginConfig", &pc.id, namespace);
-                if result.fatal_error.is_some() {
-                    return;
-                }
             }
         }
     }
