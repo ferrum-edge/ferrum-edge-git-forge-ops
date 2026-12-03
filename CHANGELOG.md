@@ -29,6 +29,18 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Pruned historical pre-`v0.9.21` and `latest` entries from
     `.github/ferrum-edge-checksums.txt`, retaining only the active `v0.9.21`
     validator digest.
+- The `Dockerfile` no longer installs its checksum-pinned `zlib1g`
+  `1:1.3.dfsg+really1.3.1-1+deb13u1` (CVE-2026-76844, CVE-2026-85091) and
+  `libc6`/`libc-bin` `2.41-12+deb13u5` updates. The pinned
+  `debian:trixie-slim` digest already ships those exact versions on amd64 and
+  arm64, so the pins only reinstalled them. The `libzstd1` and shadow
+  (`login.defs`, `passwd`) pins stay: the base still carries the unfixed
+  versions. The base-image pin tests follow the shorter package list.
+- `check_supply_chain.py` no longer accepts `taiki-e/install-action` v2.90.3
+  (`cfdb7ed`) for the cargo-audit install; every workflow uses v2.90.11, and
+  v2.90.6 stays accepted until a follow-up retires it. The policy tests now
+  reject v2.90.3, and `docs/dependency-security.md` links the cargo-audit
+  manifest and installer at the v2.90.11 commit (same 0.22.1 archive digest).
 - Removed the Agent Setup CI and Agent Setup Policy checks (step 3 of 3). No
   other Ferrum repository has an agent-setup validator. Deleted
   `agent-setup-ci.yml`, `agent-setup-policy.yml`, `check_agent_setup.py` and

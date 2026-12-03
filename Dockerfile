@@ -66,15 +66,8 @@ COPY .github/scripts/audit_settings.py .github/scripts/audit_settings.py
 RUN cargo fetch --locked
 RUN cargo build --release --locked
 
-# Debian point-release security updates for CVE-2026-76844 / CVE-2026-85091
-# (HIGH, zlib), plus the glibc (libc6, libc-bin) 2.41-12+deb13u5 fixes for
-# CVE-2026-5435, CVE-2026-6238, CVE-2026-6368, CVE-2026-6791, CVE-2026-8674,
-# CVE-2026-18374, CVE-2026-19499, CVE-2026-19542, CVE-2026-77117,
-# CVE-2026-80489, CVE-2026-86805, CVE-2026-89092, CVE-2026-95818 and
-# CVE-2026-97399 (MEDIUM/LOW), which Debian 13.8 shipped through the main
-# archive rather than the security archive, and the libzstd1
-# 1.5.7+dfsg-1+deb13u1 security update for CVE-2026-124851 (HIGH), and the
-# shadow (login.defs, passwd) 1:4.17.4-2+deb13u1 security update for
+# Debian security updates: libzstd1 1.5.7+dfsg-1+deb13u1 for CVE-2026-124851
+# (HIGH), and shadow (login.defs, passwd) 1:4.17.4-2+deb13u1 for
 # CVE-2026-135901. login.defs is Architecture: all, so both architectures pin
 # the same file. Pin each .deb by version and SHA-256 from its
 # content-immutable pool path (`debian-security/` or `debian/`); never consult
@@ -92,17 +85,11 @@ RUN set -eu; \
     cd /opt/runtime-security-updates; \
     case "$arch" in \
       amd64) printf '%s  %s\n' \
-        8c27c342230503b73dfde629642c3b352e87b554e06d60cf58772f236a305ceb zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_amd64.deb \
-        b59b0625cd1a791375d40dab23a4d5d3d0641e3d0a773501becdc3725b7f99cf libc6_2.41-12+deb13u5_amd64.deb \
-        f30ee7381a9c6a3936165259bcd58e65f4b288e351606d200c8435724c5876dd libc-bin_2.41-12+deb13u5_amd64.deb \
         23a6f8a774d5dceda5f759b4ecdcdd652dfbefbf8271912e6a7ab0ee3250dc75 libzstd1_1.5.7+dfsg-1+deb13u1_amd64.deb \
         5573474d7bdfab60b27abdb6cbd5c5d4bf898e86d17fd8956eed6a4ebf1a4246 login.defs_4.17.4-2+deb13u1_all.deb \
         e7f364ab275542ba9cfdf0c6bec9276fbac3ef6fe27d3a65674bd29ba3d32096 passwd_4.17.4-2+deb13u1_amd64.deb \
         > SHA256SUMS ;; \
       arm64) printf '%s  %s\n' \
-        0e41b3d7ad8ad7fcd36dd4d61ca91a70018478fc4af652e044f4be770784ddff zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_arm64.deb \
-        0966fc3da1a26cc57647c68b5736f791b6e7eb498173a7993f63b6c89b4ed4f5 libc6_2.41-12+deb13u5_arm64.deb \
-        889850625c686a6d0b26a8baee5fb96f33e9f3305882f3a6751bb4c9433063e1 libc-bin_2.41-12+deb13u5_arm64.deb \
         ab5ad90f986b315bfa12be50f438aa3453e32da3b29540844d2d847800d2ce08 libzstd1_1.5.7+dfsg-1+deb13u1_arm64.deb \
         5573474d7bdfab60b27abdb6cbd5c5d4bf898e86d17fd8956eed6a4ebf1a4246 login.defs_4.17.4-2+deb13u1_all.deb \
         49acfe766c3dea4f760e330ff9f1142c052ba2198442a35ad7d22ecf65508f6f passwd_4.17.4-2+deb13u1_arm64.deb \
@@ -112,8 +99,6 @@ RUN set -eu; \
     while read -r digest file; do \
       epoch=''; \
       case "$file" in \
-        zlib1g_*) pool=debian-security/pool/updates/main/z/zlib epoch=1 ;; \
-        libc6_*|libc-bin_*) pool=debian/pool/main/g/glibc ;; \
         libzstd1_*) pool=debian-security/pool/updates/main/libz/libzstd ;; \
         login.defs_*|passwd_*) pool=debian-security/pool/updates/main/s/shadow epoch=1 ;; \
         *) echo "unexpected package: $file" >&2; exit 1 ;; \
@@ -141,15 +126,12 @@ RUN set -eu; \
 # The pinned base's installed package metadata (var/lib/dpkg/status, both
 # architectures) already carries libpcre2-8-0 10.46-1~deb13u3 and liblzma5
 # 5.8.1-1+deb13u2, the fixes for CVE-2026-103111 and DSA-6549-1 /
-# GHSA-5qpq-xqfv-j9pg, so those two are not pinned here. It also already
-# carries zlib1g 1:1.3.dfsg+really1.3.1-1+deb13u1 and libc6 and libc-bin
-# 2.41-12+deb13u5, the exact reviewed versions pinned below, so installing
-# those pins reinstalls identical versions until a follow-up retires them.
-# It still carries libzstd1
-# 1.5.7+dfsg-1; the reviewed security fix is +deb13u1. It carries login.defs
-# and passwd 1:4.17.4-2; the reviewed security fix is +deb13u1. Keep the
-# exact-version, SHA-256-verified package updates until the base's
-# installed package metadata confirms it
+# GHSA-5qpq-xqfv-j9pg, and zlib1g 1:1.3.dfsg+really1.3.1-1+deb13u1 and libc6
+# and libc-bin 2.41-12+deb13u5, the fixes for CVE-2026-76844 / CVE-2026-85091
+# and the Debian 13.8 glibc update, so none of those are pinned here. It still
+# carries libzstd1 1.5.7+dfsg-1 and login.defs and passwd 1:4.17.4-2; the
+# reviewed security fixes are +deb13u1. Keep these exact-version, SHA-256
+# verified package updates until the base's installed package metadata confirms it
 # already carries the fixes. Never `apt-get`.
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 # Install only bytes the builder already verified against the reviewed digests.
