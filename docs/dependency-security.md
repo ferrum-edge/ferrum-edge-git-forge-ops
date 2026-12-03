@@ -21,10 +21,10 @@ pinned in [`security.yml`](../.github/workflows/security.yml), using
 adds the new commit, the workflow switches to it, and a follow-up retires the
 old one. The accepted commits share the same exact cargo-audit 0.22.1 manifest
 entry. The
-[committed cargo-audit manifest](https://github.com/taiki-e/install-action/blob/cfdb7ed4ccc7c7dce37759eae89dc5674b469b39/manifests/cargo-audit.json)
+[committed cargo-audit manifest](https://github.com/taiki-e/install-action/blob/073e1fd0bc889c9aee68dbaaa927cde1b5653a83/manifests/cargo-audit.json)
 records the 0.22.1 Linux x86-64 archive SHA-256
 `c32506f338bdcdaef5a17fb9f33abb6ecf9561324cfd34237fd335f9283a1eab`, and the
-[installer source](https://github.com/taiki-e/install-action/blob/cfdb7ed4ccc7c7dce37759eae89dc5674b469b39/main.sh)
+[installer source](https://github.com/taiki-e/install-action/blob/073e1fd0bc889c9aee68dbaaa927cde1b5653a83/main.sh)
 verifies that digest before extracting. (The action SHA alone says nothing
 about the contents of an external release asset.) With fallback disabled, an
 unsupported version or platform fails instead of installing from the registry.
