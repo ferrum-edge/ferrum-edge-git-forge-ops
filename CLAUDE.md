@@ -666,10 +666,9 @@ namespace. `plan`, `review` and `apply` stay on `/backup`: adoption,
 pending-create matching and spec ownership need raw values and `api_spec_id`,
 which the export lacks.
 
-- Fingerprints (`hmac-sha256:<64 hex>`) are keyed from a gateway-side secret:
-  `FERRUM_ADMIN_CONFIG_EXPORT_FINGERPRINT_SECRET` on Edge v0.9.21 and later
-  (random per gateway process when unset), the primary admin secret on
-  v0.9.20. A viewer cannot compute the repository value's fingerprint, and
+- Fingerprints (`hmac-sha256:<64 hex>`) are keyed from the gateway-side secret
+  `FERRUM_ADMIN_CONFIG_EXPORT_FINGERPRINT_SECRET` (random per gateway process
+  when unset). A viewer cannot compute the repository value's fingerprint, and
   this build does not try. `ConfigExport::live_view_with` substitutes the declared
   value only at a fingerprinted pointer that is secret-bearing in the repo
   (placeholder, URL userinfo, Consumer key/secret, classified plugin path,
@@ -683,8 +682,8 @@ which the export lacks.
   covered by a baseline or `--accept-unverified-secrets`.
   Desired Consumers go through `project_consumer_for_export` (keyauth key,
   jwt/hmac secret, mtls identity only; `basicauth` dropped).
-- The predicted sites also mirror what the pinned Edge v0.9.21 withholds
-  (and v0.9.20 did not): `header`/`query`/`cookie` trigger operands
+- The predicted sites also mirror what Ferrum Edge withholds:
+  `header`/`query`/`cookie` trigger operands
   (`collect_trigger_sites`), every scalar leaf of a custom plugin's config,
   the built-in paths of `plugin_config::export_only_rules_for`, and TLS
   private-key material in Proxy, Upstream and plugin-config bodies

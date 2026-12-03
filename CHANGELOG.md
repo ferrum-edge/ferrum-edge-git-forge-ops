@@ -7,6 +7,28 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Removed pre-1.0 backwards-compatibility shims and historical data ahead of
+  1.0.0 while keeping the current `v0.9.21` / `contracts-edge-0.9.21` pins
+  intact:
+  - Dropped the legacy `Proxy` `backend_protocol` field alias, overlay alias
+    canonicalization, and legacy `BackendScheme` wire value folding
+    (`ws`/`wss`/`grpc`/`grpcs`/`h3`/`tcp_tls`).
+  - Removed the pre-`v0.9.21` client-side `/backup` re-read workaround before
+    PluginConfig deletes and retargets (#603); PluginConfig writes rely on the
+    gateway's atomic `expected_proxy_ids` precondition (`412` ->
+    `UnplannedPluginReference`).
+  - Removed `apply --allow-nontransactional-plugin-attach` /
+    `GITFORGEOPS_ALLOW_NONTRANSACTIONAL_PLUGIN_ATTACH` and the cyclic batch
+    `501`/`413` nontransactional fallback (create cycles always require
+    transactional `POST /batch`).
+  - Removed `LEGACY_SMOKE_CONFIG_VERSION = 1` support from
+    `.gitforgeops/smoke.yaml`; `version: 2` is required.
+  - Removed pre-1.0 legacy dotted and explicit-`[0]` read-only Consumer
+    credential slot fallbacks from `src/secrets/resolver.rs` (retaining
+    fail-closed URL userinfo checks in `src/secrets/url_userinfo.rs`).
+  - Pruned historical pre-`v0.9.21` and `latest` entries from
+    `.github/ferrum-edge-checksums.txt`, retaining only the active `v0.9.21`
+    validator digest.
 - Removed the Agent Setup CI and Agent Setup Policy checks (step 3 of 3). No
   other Ferrum repository has an agent-setup validator. Deleted
   `agent-setup-ci.yml`, `agent-setup-policy.yml`, `check_agent_setup.py` and
