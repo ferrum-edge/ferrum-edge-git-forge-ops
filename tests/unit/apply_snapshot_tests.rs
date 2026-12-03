@@ -1937,16 +1937,20 @@ fn stamped_proxies(config: &GatewayConfig, stamp: &str) -> GatewayConfig {
 #[tokio::test]
 async fn a_proxy_read_after_this_runs_plugin_write_takes_a_fresh_backup() {
     // `shared` moves from `p1` onto `p2`, which makes the gateway bump both
-    // proxies' `updated_at`. A concurrent edit to `p1` forces its proxy read
-    // down the confirmation path, and the guard's pre-write backup no longer
-    // matches the read, so the cache is not reused: a fresh backup is taken and
-    // the stale plan is refused instead of overwriting the concurrent edit.
+    // proxies' `updated_at`. An unnormalized single-row read of `shared` first
+    // populates the confirmation cache with a `PLANNED_AT` backup; a concurrent
+    // edit to `p1` then forces its proxy read down the confirmation path, where
+    // the cached pre-write backup no longer matches `AFTER_AT`, so a fresh
+    // backup is taken and the stale plan is refused instead of overwriting the
+    // concurrent edit.
     const PLANNED_AT: &str = "2026-10-06T00:00:00Z";
     const AFTER_AT: &str = "2026-10-06T00:00:01Z";
     let planned = stamped_proxies(
         &with_shared_plugin(&[("p1", &["shared"]), ("p2", &[])], "proxy", Some("p1")),
         PLANNED_AT,
     );
+    let mut stored_plugin = planned.clone();
+    stored_plugin.plugin_configs[0].priority_override = Some(99);
     let desired = with_shared_plugin(&[("p1", &[]), ("p2", &["shared"])], "proxy", Some("p2"));
     let mut after = with_shared_plugin(&[("p1", &[]), ("p2", &["shared"])], "proxy", Some("p2"));
     for proxy in &mut after.proxies {
@@ -1957,7 +1961,7 @@ async fn a_proxy_read_after_this_runs_plugin_write_takes_a_fresh_backup() {
     let after = stamped_proxies(&after, AFTER_AT);
     let routes = vec![
         health(),
-        tagged(Kind::PluginConfig, "shared", &planned, TAG),
+        tagged(Kind::PluginConfig, "shared", &stored_plugin, TAG),
         once_backup(&planned),
         tagged(Kind::Proxy, "p1", &after, TAG),
         backup(&after),

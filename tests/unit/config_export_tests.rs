@@ -1020,7 +1020,10 @@ fn export_refusals_name_what_to_check() {
         message: "refused".to_string(),
     };
     let missing = explain_config_export_refusal(404, "ferrum", api_error(404)).to_string();
-    assert!(missing.contains("v0.9.9"), "{missing}");
+    assert!(
+        missing.contains("GET /config/export") && missing.contains("Upgrade the gateway"),
+        "{missing}"
+    );
     let unauthorized = explain_config_export_refusal(401, "ferrum", api_error(401)).to_string();
     assert!(unauthorized.contains("FERRUM_ADMIN_JWT_VIEWER_SECRET"));
     let forbidden = explain_config_export_refusal(403, "ferrum", api_error(403)).to_string();

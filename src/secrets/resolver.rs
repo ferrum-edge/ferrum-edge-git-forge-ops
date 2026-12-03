@@ -2197,6 +2197,9 @@ fn check_array_slot_identity(
         .range(scan_prefix.clone()..)
         .take_while(|(slot, _)| slot.starts_with(scan_prefix.as_str()))
     {
+        if has_explicit_zero_segment(slot) {
+            continue;
+        }
         let Some(rest) = slot.strip_prefix(&scan_prefix) else {
             continue;
         };
@@ -2255,8 +2258,10 @@ fn check_omitted_credential_types(
             .map(|(slot, _)| slot)
             .take_while(|slot| slot.starts_with(&prefix))
             .filter(|slot| {
-                slot.strip_prefix(&prefix)
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+                !has_explicit_zero_segment(slot)
+                    && slot
+                        .strip_prefix(&prefix)
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
             });
         for slot in orphans {
             push_slot_remap(
@@ -2348,6 +2353,9 @@ fn check_consumer_ledger(
         .map(|consumer| (consumer.namespace.as_str(), consumer.id.as_str()))
         .collect();
     for slot in bundle.keys() {
+        if has_explicit_zero_segment(slot) {
+            continue;
+        }
         let components: Vec<&str> = slot.splitn(4, '/').collect();
         let [namespace, consumer_id, credential_type, ..] = components.as_slice() else {
             continue;
@@ -2501,6 +2509,15 @@ fn enforce_slot_remap_policy(
         report.slot_remaps.len(),
         report.slot_remaps.join("\n  ")
     )))
+}
+
+/// Whether `slot` contains a legacy explicit `[0]` array-index segment.
+///
+/// Canonical Consumer credential slots elide index 0 (and escape literal keys
+/// starting with `[` to `~2`), so a raw `[0]` segment can never be read by
+/// canonical lookup and must not trigger orphan-retirement refusals.
+fn has_explicit_zero_segment(slot: &str) -> bool {
+    slot.split('/').any(|segment| segment == "[0]")
 }
 
 /// Entry index a bundle-slot suffix belongs to: `"[2]/key"` → 2, and anything

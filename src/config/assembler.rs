@@ -611,7 +611,7 @@ pub fn apply_overlay_with_options(
     let overlay_fragments = load_overlay_fragments(overlay_dir)?;
 
     let mut overlay_targets: HashMap<ResourceKey, PathBuf> = HashMap::new();
-    for mut overlay in overlay_fragments {
+    for overlay in overlay_fragments {
         let overlay_id = overlay_fragment_id(&overlay)?;
 
         if overlay_id.is_empty() {

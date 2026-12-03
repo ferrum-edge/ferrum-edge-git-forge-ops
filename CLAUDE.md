@@ -395,7 +395,7 @@ deletes in reverse).
   group still goes through `POST /batch`. Dependency groups never split across
   chunks and are deterministic across input order.
 - `order_incremental_diffs` shares cycle ordering with the plan/review/apply
-  previews, which explain the batch requirement and the opt-in below.
+  previews, which explain the transactional batch requirement.
 - A failed proxy delete defers deletion of the plugins it references. Edge
   detaches references when deleting a plugin instead of rejecting the delete,
   so this order keeps a surviving proxy protected.

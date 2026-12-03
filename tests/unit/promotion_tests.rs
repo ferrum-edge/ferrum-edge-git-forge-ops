@@ -1842,32 +1842,26 @@ fn a_redacted_or_placeholder_probe_value_is_refused_naming_the_slot() {
         Some(&allowlist()),
     )
     .expect("authorized");
-    for key in [PROBE_SLOT] {
-        for value in [
-            "[REDACTED]",
-            // The placeholder committed at this slot.
-            "${gh-env-secret:alloc=generate}",
-            // Any other text in the placeholder grammar.
-            "${gh-env-secret:alloc=require}",
-            "${GH-ENV-SECRET:something-long-enough}",
-        ] {
-            let mut values = bundle();
-            values.remove(PROBE_SLOT);
-            values.insert(key.to_string(), value.to_string());
-            let error = authorization
-                .project(&values)
-                .expect_err("must refuse")
-                .to_string();
-            assert!(error.contains(PROBE_SLOT), "{key} {value}: {error}");
-            if value == "[REDACTED]" {
-                assert!(error.contains("reserved sentinel"), "{error}");
-            } else {
-                assert!(error.contains("placeholder"), "{key} {value}: {error}");
-                assert!(
-                    !error.contains(value),
-                    "{key}: the value was echoed: {error}"
-                );
-            }
+    for value in [
+        "[REDACTED]",
+        // The placeholder committed at this slot.
+        "${gh-env-secret:alloc=generate}",
+        // Any other text in the placeholder grammar.
+        "${gh-env-secret:alloc=require}",
+        "${GH-ENV-SECRET:something-long-enough}",
+    ] {
+        let mut values = bundle();
+        values.insert(PROBE_SLOT.to_string(), value.to_string());
+        let error = authorization
+            .project(&values)
+            .expect_err("must refuse")
+            .to_string();
+        assert!(error.contains(PROBE_SLOT), "{value}: {error}");
+        if value == "[REDACTED]" {
+            assert!(error.contains("reserved sentinel"), "{error}");
+        } else {
+            assert!(error.contains("placeholder"), "{value}: {error}");
+            assert!(!error.contains(value), "the value was echoed: {error}");
         }
     }
 }

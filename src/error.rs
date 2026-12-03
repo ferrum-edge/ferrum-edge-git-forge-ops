@@ -158,11 +158,10 @@ pub enum Error {
     /// A PluginConfig delete or update would detach the plugin from a proxy
     /// outside the plan's expected referencing set: most likely one that
     /// attached it after the plan. Association rows are outside the plugin's
-    /// `ETag`, so either the client's fresh `/backup` re-read immediately
-    /// before the write found that proxy (issue #603), or Ferrum Edge checked
-    /// the caller's `expected_proxy_ids` set atomically with the write and
-    /// answered `412` (issue #569). Nothing was written, and the namespace's
-    /// remaining writes are withheld, as for [`Error::StalePlan`].
+    /// `ETag`, so Ferrum Edge checks the caller's `expected_proxy_ids` set
+    /// atomically with the write and answers `412` (issue #569). Nothing was
+    /// written, and the namespace's remaining writes are withheld, as for
+    /// [`Error::StalePlan`].
     #[error("{}", safe_block(.0))]
     UnplannedPluginReference(String),
 
