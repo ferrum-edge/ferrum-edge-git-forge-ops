@@ -1048,13 +1048,12 @@ impl ProbeAuthorization {
 
     /// Project `bundle` down to the authorized slots, keyed by canonical slot.
     ///
-    /// Each value is looked up the way credential resolution looks it up
-    /// ([`lookup_consumer_credential`]): the canonical slot, then the
-    /// read-only legacy encodings an older release allocated under, with the
-    /// same refusals — `[REDACTED]`, placeholder text, a value too short to
-    /// scrub. An authorized slot the bundle lacks is left out, so its check
-    /// fails as unresolvable. Every present value must also pass display
-    /// admission before it can be sent. Errors name the slot, never a value.
+    /// Each value is looked up by canonical slot the way credential resolution
+    /// looks it up ([`lookup_consumer_credential`]), with the same refusals —
+    /// `[REDACTED]`, placeholder text, a value too short to scrub. An
+    /// authorized slot the bundle lacks is left out, so its check fails as
+    /// unresolvable. Every present value must also pass display admission
+    /// before it can be sent. Errors name the slot, never a value.
     pub fn project(
         &self,
         bundle: &BTreeMap<String, String>,

@@ -893,9 +893,8 @@ run arbitrary commands from a repository file, so the closed schema in
 - `validate`, `plan` and `apply` load `smoke.yaml` through `SmokeConfig::load`
   before any mutation, so a malformed or unknown-field check fails the preview.
   An absent file is fine.
-- `SMOKE_CONFIG_VERSION` is 2. A version 1 file, or one with no `version`,
-  loads only if no check sends a `slot:`; one that names a slot is refused, so
-  a slot written when it could name any bundle credential is reviewed again.
+- `SMOKE_CONFIG_VERSION` is 2; `version: 2` is required, and any other version
+  or omitted `version` is refused.
 
 **Probe credentials (GHSA-8mhw-ghx8-9m63).** The verify step holds the
 environment's whole bundle. A `slot:` is sent only when all hold, else

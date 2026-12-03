@@ -3460,8 +3460,8 @@ fn comparable_results(
 /// The read-only Consumer walk (`plan`/`diff`/`review`) and the mutating one
 /// (`apply`) share one leaf decision, so the same config and bundle produce
 /// the same slot, status, placeholder and recorded credential type for every
-/// leaf, including a legacy dotted slot. Only the mutating walk writes values
-/// back, and only where the bundle has one.
+/// leaf. Only the mutating walk writes values back, and only where the bundle
+/// has one.
 #[test]
 fn consumer_credential_report_and_resolve_classify_every_leaf_identically() {
     use gitforgeops::config::GatewayMode;
