@@ -1,6 +1,6 @@
 # Quickstart: one gateway, one namespace, one environment
 
-Release baseline: [v0.1.0](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/blob/main/release/records/v0.1.0.json)
+Release baseline: [v1.0.0](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/blob/main/release/records/v1.0.0.json)
 (see the [release guide](../release/README.md)). Treat this setup as a
 supported pairing only when that release's finalized record exists in
 [`release/records/`](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/tree/main/release/records/)
@@ -390,15 +390,15 @@ matching private key: you decrypt with `age -d -i ~/.ssh/id_ed25519`.
 Install Rust and build this repository with `cargo build`, then run the CLI as
 `./target/debug/gitforgeops` (or install it with `cargo install --path .`).
 `validate` calls a separate Ferrum Edge validator. Use the approved Ferrum Edge
-v0.9.21 binary, either on `PATH` as `ferrum-edge` or selected with
+v1.0.1 binary, either on `PATH` as `ferrum-edge` or selected with
 `FERRUM_EDGE_BINARY_PATH=/path/to/ferrum-edge`. The approved SHA-256
-`06fc247a35c49c5be160e947fd8284be4c5f594d331fce71cba1b87b87acce00` is the
+`42864952129a03bb56ad6310cac76f7bc4e7e9ededf16dae439c8ea86c318cd6` is the
 digest of the Linux x86_64 asset, `ferrum-edge-linux-x86_64`, which the bundled
 workflows run and check against `.github/ferrum-edge-checksums.txt` before use.
 Other platforms have their own digests: on macOS or Linux ARM64, download the
 asset for your platform (`ferrum-edge-macos-aarch64`,
 `ferrum-edge-macos-x86_64` or `ferrum-edge-linux-aarch64`) from the
-[v0.9.21 release](https://github.com/ferrum-edge/ferrum-edge/releases/tag/v0.9.21)
+[v1.0.1 release](https://github.com/ferrum-edge/ferrum-edge/releases/tag/v1.0.1)
 and check it against that asset's published `.sha256` file, not the Linux
 x86_64 digest above.
 

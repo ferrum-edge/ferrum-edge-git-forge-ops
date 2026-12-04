@@ -5,8 +5,33 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-04
+
 ### Changed
 
+- Prepared the `v1.0.0` release baseline paired with published Ferrum Edge
+  `v1.0.1` (`a2974b9f1594de32fec3722612f899946486a8ab`) and signed
+  `contracts-edge-1.0.1` (`fe3d0661d5262fb920fe44c481b73f1bd1c5df7d`):
+  - Bumped `gitforgeops` package version to `1.0.0` in `Cargo.toml` and
+    `Cargo.lock`.
+  - Updated `release/baseline.json`, `Dockerfile`,
+    `.github/ferrum-edge-checksums.txt`, and
+    `tests/fixtures/edge-openapi/resource-fields.json` to published Ferrum Edge
+    `v1.0.1` (Linux x86_64 validator SHA-256
+    `42864952129a03bb56ad6310cac76f7bc4e7e9ededf16dae439c8ea86c318cd6`,
+    multi-platform image digest
+    `sha256:c86003cf66cf4906e9c9753f6570525c9b5a477b32eeebdf313a1821e9bce631`,
+    `openapi.yaml` SHA-256
+    `f8f157402d2a01d3085e05e3d0be964ad66c4771616613b1c9804b6eeb8a5adf`).
+  - Re-vendored `contracts/ferrum-contracts/` to signed `contracts-edge-1.0.1`,
+    added `vocabularies/plugin-config-sensitivity.json`, and added a
+    bidirectional parity test in `tests/unit/contracts_tests.rs` comparing
+    every built-in plugin's sensitivity rules and `KAFKA_SAFE_PROPERTIES`
+    against `src/secrets/plugin_config.rs`.
+  - Added `release/notes-v1.0.0.md`, removed pre-release
+    `release/notes-v0.1.0.md`, and updated `release/README.md`, `README.md`,
+    `CLAUDE.md`, `docs/`, and `tests/lifecycle/README.md` for `v1.0.0` / Edge
+    `v1.0.1`.
 - Removed pre-1.0 backwards-compatibility shims and historical data ahead of
   1.0.0 while keeping the current `v0.9.21` / `contracts-edge-0.9.21` pins
   intact:

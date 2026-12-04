@@ -955,6 +955,33 @@ pub(crate) fn export_redacted_paths(
     found
 }
 
+/// Declared sensitivity rule paths (`rules_for` + `export_only_rules_for`)
+/// for a built-in plugin, used by the contracts parity test.
+pub fn declared_rule_paths(plugin_name: &str) -> Vec<&'static [&'static str]> {
+    let mut paths: Vec<&'static [&'static str]> = rules_for(plugin_name)
+        .into_iter()
+        .map(|rule| rule.path)
+        .collect();
+    paths.extend_from_slice(export_only_rules_for(plugin_name));
+    paths
+}
+
+/// Reviewed librdkafka producer properties left visible in `/config/export`
+/// and skipped by the `kafka_logging` credential broker, used by the
+/// contracts parity test.
+pub fn kafka_safe_properties() -> &'static [&'static str] {
+    KAFKA_SAFE_PROPERTIES
+}
+
+/// Rendered export-redacted paths for a plugin config document, used by the
+/// contracts parity test.
+pub fn export_redacted_path_strings(plugin_name: &str, config: &Value) -> BTreeSet<String> {
+    export_redacted_paths(plugin_name, config)
+        .into_iter()
+        .map(|path| render_config_path(&path))
+        .collect()
+}
+
 /// The algorithms Edge v0.9.20 and later accept for a `private_key_jwt`
 /// client assertion (`private_key_jwt_alg`), matched exactly.
 const CLIENT_ASSERTION_ALGORITHMS: &[&str] =

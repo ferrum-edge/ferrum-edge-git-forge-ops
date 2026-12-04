@@ -31,6 +31,12 @@ pub use github_api::{
     DEFAULT_GITHUB_API_BASE,
 };
 pub use placeholder::{parse_placeholder, PlaceholderAlloc, SecretPlaceholder};
+#[doc(hidden)]
+pub use plugin_config::{
+    declared_rule_paths as plugin_config_declared_rule_paths,
+    export_redacted_path_strings as plugin_config_export_redacted_paths,
+    kafka_safe_properties as plugin_config_kafka_safe_properties,
+};
 pub use resolver::{
     capture_and_redact_import_backend_tls_keys, capture_and_redact_import_credentials,
     capture_and_redact_import_plugin_config_secrets,

@@ -2,57 +2,60 @@
 
 GitForgeOps pins the shared Ferrum contracts release in
 [`contracts/ferrum-contracts/PIN`](../contracts/ferrum-contracts/PIN). The vendored plugin
-catalog, `provisioned-by` vocabulary, GitForgeOps resource-envelope fixtures, and the
-GitForgeOps-owned resource schema are byte-for-byte copies from `contracts-edge-0.9.21`. The
-contract test verifies every file's SHA-256, checks that the pinned Edge version maps to the
-contracts tag and appears in the validator checksum allowlist, compares plugin names and
-priorities plus retired and reserved names with the local catalog, checks the assembler's
-`provisioned-by` label, loads every valid resource fixture and refuses every invalid one with the
-strict production loader (`load_resources`, the same path `import`, `validate` and `apply` use),
-and checks the schema's top-level envelope against that loader. `check_release_baseline.py`
-also requires the PIN's `edge_version` to equal `validator.version` in
-[`release/baseline.json`](../release/baseline.json).
+catalog, plugin-config sensitivity vocabulary, `provisioned-by` vocabulary, GitForgeOps
+resource-envelope fixtures, and the GitForgeOps-owned resource schema are byte-for-byte copies
+from `contracts-edge-1.0.1`. The contract test verifies every file's SHA-256, checks that the
+pinned Edge version maps to the contracts tag and appears in the validator checksum allowlist,
+compares plugin names and priorities plus retired and reserved names with the local catalog,
+compares every built-in plugin's sensitivity rules and `KAFKA_SAFE_PROPERTIES` with
+`src/secrets/plugin_config.rs` in both directions (and checks `export_redacted_paths`), checks
+the assembler's `provisioned-by` label, loads every valid resource fixture and refuses every
+invalid one with the strict production loader (`load_resources`, the same path `import`,
+`validate` and `apply` use), and checks the schema's top-level envelope against that loader.
+`check_release_baseline.py` also requires the PIN's `edge_version` to equal `validator.version`
+in [`release/baseline.json`](../release/baseline.json).
 
 The loader accepts only `kind` and `spec` (plus `id` on a MeshConfig) and refuses any other
-wrapper key. The `contracts-edge-0.9.21` envelope schema says the same: it is closed
-(`additionalProperties: false`) and admits `id` only on a MeshConfig, which resolves
-[ferrum-contracts#73](https://github.com/ferrum-edge/ferrum-contracts/issues/73) (the
-`contracts-edge-0.9.20` envelope was open). Three new invalid fixtures pin the closure
-(`proxy-unknown-wrapper-key`, `proxy-with-id`, `upstream-null-id`); the strict loader refuses
-each of them. The contract test fails on a re-pin to any release whose envelope is open again.
+wrapper key. The `contracts-edge-1.0.1` envelope schema retains the closure introduced in
+`contracts-edge-0.9.21`: it is closed (`additionalProperties: false`) and admits `id` only on
+a MeshConfig, resolving
+[ferrum-contracts#73](https://github.com/ferrum-edge/ferrum-contracts/issues/73). Three invalid
+fixtures pin the closure (`proxy-unknown-wrapper-key`, `proxy-with-id`, `upstream-null-id`); the
+strict loader refuses each of them. The contract test fails on a re-pin to any release whose
+envelope is open again.
 
-The published [contracts-edge-0.9.21 release](https://github.com/ferrum-edge/ferrum-contracts/releases/tag/contracts-edge-0.9.21)
-is an annotated tag (`3e7e10ef6d4aefa9874319326943ec2186b29981`) that resolves to commit
-`92d8da5be93ea1ece9f47729b1f7aa10ae8a7c3f`. It was published on
-2026-11-22 at 09:12:33 UTC. Its Edge vocabulary provenance identifies published
-Edge v0.9.21 at `f9915358c8032214f4034a17c28cdf72d14006c3`; the plugin catalog
+The published [contracts-edge-1.0.1 release](https://github.com/ferrum-edge/ferrum-contracts/releases/tag/contracts-edge-1.0.1)
+is a signed annotated tag (`a834ad82cc4c5e987eba122f542e9d3aee90d1b8`) that resolves to commit
+`fe3d0661d5262fb920fe44c481b73f1bd1c5df7d`. It was published on
+2026-12-04 at 23:30:55 UTC. Its Edge vocabulary provenance identifies published
+Edge v1.0.1 at `a2974b9f1594de32fec3722612f899946486a8ab`; the plugin catalog
 pins that source's `openapi.yaml` SHA-256 to
-`13c21d12d3028c8044ad2f467cbca6425d9bd2f3fce787d6fe7ae78316c21bee`.
-The ten fixtures carried over from the previous pin are unchanged.
+`f8f157402d2a01d3085e05e3d0be964ad66c4771616613b1c9804b6eeb8a5adf`.
+All 13 resource fixtures and the resource envelope schema are unchanged from the previous pin.
 
 Every plugin name, priority, retired and reserved name is unchanged, so the local catalog
-does not move. The catalog re-transcribes metadata GitForgeOps does not carry: the
-`http_logging`, `udp_logging`, `statsd_logging`, `loki_logging` and `ws_frame_logging`
-registration failure policies move from `optional_fail_open` to `keep_last_known_good`,
-five log sinks add the `on_ws_disconnect` phase, `request_transformer` and
-`response_transformer` add a body phase each, and `compression` names `zstd`. Operators
-should review the Edge
-[0.9.21 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/f9915358c8032214f4034a17c28cdf72d14006c3/docs/upgrade_guide.md#upgrading-to-0921)
-before rollout: v0.9.21 refuses many configurations v0.9.20 accepted, including removed
-plugin options and the removed `Proxy.pool_max_requests_per_connection`.
+does not move. This pin newly vendors `vocabularies/plugin-config-sensitivity.json` (82 built-in
+plugins, 125 sensitivity rules, and 32 `kafka_safe_producer_properties`), enforced by
+`local_plugin_config_sensitivity_matches_the_pinned_contract` in `tests/unit/contracts_tests.rs`.
+Operators should review the Edge
+[v1.0.1 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/a2974b9f1594de32fec3722612f899946486a8ab/docs/upgrade_guide.md#upgrading-to-101)
+and [v1.0.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/a2974b9f1594de32fec3722612f899946486a8ab/docs/upgrade_guide.md#upgrading-to-100)
+before rollout: upgrading from 0.9.x rebuilds the gateway database onto the frozen `V001`
+baseline, removes `health_checks.passive.gateway_error_codes` and
+`split_external_local_origin_errors`, and bumps ConfigSync to `1.0.1+configsync.r10`.
 Other new contract surfaces remain outside this repository's adopted scope.
 
-The previous pin was the published [contracts-edge-0.9.20 release](https://github.com/ferrum-edge/ferrum-contracts/releases/tag/contracts-edge-0.9.20),
-which resolves to `39da322083044c2e92617209e62983c92387f0ad`, with Edge v0.9.20 provenance
-at `e4a606a00352674daaef08636e3e359e6c48ba18`.
+The previous pin was the published [contracts-edge-0.9.21 release](https://github.com/ferrum-edge/ferrum-contracts/releases/tag/contracts-edge-0.9.21),
+which resolves to `92d8da5be93ea1ece9f47729b1f7aa10ae8a7c3f`, with Edge v0.9.21 provenance
+at `f9915358c8032214f4034a17c28cdf72d14006c3`.
 
 The attribution vocabulary keeps its values from the prior pin; its Edge release and
-source metadata now identify v0.9.21. Attribution still grants no ownership or
+source metadata now identify v1.0.1. Attribution still grants no ownership or
 authorization.
 
-This repository vendors only the resource schema, its fixtures and the two
+This repository vendors only the resource schema, its fixtures and the three
 vocabularies listed above. The canonical release's shared Alloy v1 status is
-EXISTING/implemented at its qualified owner, whose availability remains unreleased.
+EXISTING/implemented at its qualified owner.
 That metadata does not qualify production apply or publish Alloy. This pin update adds no
 deployment profiles, Alloy manifest consumption or diagnostic-report consumption here.
 GitForgeOps hosted conformance, exact-byte hosted gateway qualification and
@@ -85,14 +88,9 @@ fields GitForgeOps does carry: built-in names, priorities, retired names, and re
    `-text`, so checkouts never rewrite the bytes `PIN` hashes.
 5. Resolve drift through the owning implementation or the upstream contract, then re-vendor; do
    not patch a shared vendored file locally.
-6. When the new tag carries `vocabularies/plugin-config-sensitivity.json`
-   (ferrum-contracts#96, on contracts `main` and in no tag yet), vendor it and add a parity test
-   in `tests/unit/contracts_tests.rs`: every built-in plugin's sensitive config paths in the
-   vocabulary must equal the broker rules in `src/secrets/plugin_config.rs`
-   (`export_redacted_paths` and the per-plugin secret rules), in both directions, and a plugin
-   the vocabulary lists must not be missing from those rules. The same test compares
-   `KAFKA_SAFE_PROPERTIES` with the vocabulary's Kafka safe-property allowlist in both
-   directions: a change there reclassifies `kafka_logging` producer properties without
-   changing any rule path. Until then those rules are a transcription of Edge's sensitivity
-   schema that no test compares with Edge.
+6. Keep `vocabularies/plugin-config-sensitivity.json` vendored alongside the other adopted
+   vocabularies; `local_plugin_config_sensitivity_matches_the_pinned_contract` in
+   `tests/unit/contracts_tests.rs` checks every built-in plugin's sensitive config paths against
+   `src/secrets/plugin_config.rs` (`rules_for`, `export_only_rules_for`, `export_redacted_paths`)
+   and `KAFKA_SAFE_PROPERTIES` against `kafka_safe_producer_properties` in both directions.
 7. Open a PR and let the existing Rust CI run the contract test.
