@@ -1124,9 +1124,11 @@ verifying every nested Proxy/Upstream key it emits against Edge v1.0.1's
   `PUT` of the upstream without them is enough. For an upstream an API spec
   owns, remove both keys from the spec's `x-ferrum-upstream` extension and
   re-submit the spec with `PUT /api-specs/{id}`. A row `PUT` leaves the stored
-  spec document unchanged, and restore copies stored spec documents without
-  re-extracting them, so the old extension would fail on the next spec
-  submission to 1.0.1.
+  spec document unchanged, and Edge 1.0.1 runs strict extension admission
+  during `POST /restore`, rejecting any stored spec whose `x-ferrum-upstream`
+  still carries a removed key before deleting any configuration. Check each
+  `GET /backup` export offline with `ferrum-edge validate --backup <file>`
+  before cutover.
 - Edge 1.0.1 speaks ConfigSync revision 10 (`1.0.1+configsync.r10`) and refuses
   older peers, so CP and DP gateways in any test or acceptance setup must run
   the same 1.0.1 build.

@@ -33,8 +33,8 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     `CLAUDE.md`, `docs/`, and `tests/lifecycle/README.md` for `v1.0.0` / Edge
     `v1.0.1`.
 - Removed pre-1.0 backwards-compatibility shims and historical data ahead of
-  1.0.0 while keeping the current `v0.9.21` / `contracts-edge-0.9.21` pins
-  intact:
+  1.0.0 (initially keeping the prior `v0.9.21` / `contracts-edge-0.9.21` pins
+  before the `v1.0.1` / `contracts-edge-1.0.1` pin move above):
   - Dropped the legacy `Proxy` `backend_protocol` field alias, overlay alias
     canonicalization, and legacy `BackendScheme` wire value folding
     (`ws`/`wss`/`grpc`/`grpcs`/`h3`/`tcp_tls`).
@@ -52,8 +52,8 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     credential slot fallbacks from `src/secrets/resolver.rs` (retaining
     fail-closed URL userinfo checks in `src/secrets/url_userinfo.rs`).
   - Pruned historical pre-`v0.9.21` and `latest` entries from
-    `.github/ferrum-edge-checksums.txt`, retaining only the active `v0.9.21`
-    validator digest.
+    `.github/ferrum-edge-checksums.txt`, retaining the prior `v0.9.21`
+    validator digest (alongside the `v1.0.1` digest appended above).
 - The `Dockerfile` no longer installs its checksum-pinned `zlib1g`
   `1:1.3.dfsg+really1.3.1-1+deb13u1` (CVE-2026-76844, CVE-2026-85091) and
   `libc6`/`libc-bin` `2.41-12+deb13u5` updates. The pinned

@@ -318,7 +318,8 @@ fn rules_for(plugin_name: &str) -> Vec<Rule> {
     }
 }
 
-/// Sites the pinned Ferrum Edge v0.9.21 `plugin_config_projection` withholds
+/// Sites Ferrum Edge's `plugin_config_projection` (v0.9.21 and later,
+/// currently pinned at v1.0.1) withholds
 /// from `/config/export` that [`rules_for`] does not declare. They only extend
 /// [`export_redacted_paths`], so a fingerprint at one of them is substituted
 /// and counted as uncompared instead of reading as permanent drift; a gateway
