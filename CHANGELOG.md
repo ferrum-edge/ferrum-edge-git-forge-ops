@@ -5,6 +5,15 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `docs/quickstart.md` step 8 now shows the convergence line a successful
+  apply actually prints against the pinned Ferrum Edge release
+  (`convergence status unavailable: GET /cluster is fleet-global, …`) and
+  explains that the namespace-scoped apply token cannot read `GET /cluster`;
+  `docs/apply.md` names the real "unavailable" text instead of "unknown". A
+  quickstart unit test pins the sample line to the CLI's constant (#804).
+
 ## [1.0.1] - 2026-12-05
 
 ### Changed

@@ -443,10 +443,13 @@ that form. See also
 After an api-mode apply, GitForgeOps calls `GET /cluster` and prints a
 one-line summary: gateway mode, connected data-plane and mesh-node counts, the
 oldest `last_sync_at`, and a warning if any node reports `config_diverged`. It
-is advisory: an unanswered call prints "unknown" and never fails the apply.
-`GET /cluster` is fleet-global. Ferrum Edge v0.9.16 and later answer `403` to
-the run's namespace-scoped token, and the line then says that the cluster view
-is not served to a namespace-scoped token. See
+is advisory: an unanswered call prints `convergence status unavailable` and
+never fails the apply. `GET /cluster` is fleet-global. Ferrum Edge v0.9.16 and
+later answer `403` to the run's namespace-scoped token, so against those
+gateways every apply prints `convergence status unavailable: GET /cluster is
+fleet-global, and the gateway does not serve it to this run's namespace-scoped
+admin token` instead of the summary. Read the cluster view with a separate
+operator credential that carries no `ns` claim. See
 [Namespace-scoped admin tokens](reference.md#namespace-scoped-admin-tokens).
 
 ## Timeouts

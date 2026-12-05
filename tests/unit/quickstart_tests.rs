@@ -303,3 +303,21 @@ fn the_bootstrap_explicitly_protects_production_before_secrets_are_set() {
         "operators must verify the protected environment was reconciled before installing secrets"
     );
 }
+
+#[test]
+fn the_guides_sample_apply_output_shows_the_convergence_line_the_pinned_gateway_produces() {
+    // The apply mints a namespace-scoped admin token, and Ferrum Edge v0.9.16
+    // and later (the pinned release included) answer the fleet-global
+    // `GET /cluster` with 403 for it. The quickstart once showed a node-count
+    // summary that this pairing can never print, so a first-time operator saw
+    // a different line and suspected a failed convergence (issue #804).
+    let guide = guide_text();
+    assert!(
+        guide.contains(gitforgeops::http_client::CONVERGENCE_NAMESPACE_BOUNDED),
+        "the sample apply output must show the namespace-bounded convergence line"
+    );
+    assert!(
+        !guide.contains("convergence: mode="),
+        "the sample apply output must not promise a cluster summary the scoped token cannot read"
+    );
+}
