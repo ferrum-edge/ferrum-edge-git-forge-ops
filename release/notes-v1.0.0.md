@@ -43,9 +43,17 @@ for later fixes.
   after removing `health_checks.passive.gateway_error_codes` and
   `split_external_local_origin_errors` (GitForgeOps no longer models either
   field) and upgrade CP and DP peers together. Review the
-  [v1.0.1 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/a2974b9f1594de32fec3722612f899946486a8ab/docs/upgrade_guide.md#upgrading-to-101)
-  and [v1.0.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/a2974b9f1594de32fec3722612f899946486a8ab/docs/upgrade_guide.md#upgrading-to-100)
-  before rollout.
+  [v1.0.1 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/a2974b9f1594de32fec3722612f899946486a8ab/docs/upgrade_guide.md#upgrading-to-101),
+  the [v1.0.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/a2974b9f1594de32fec3722612f899946486a8ab/docs/upgrade_guide.md#upgrading-to-100),
+  and the [v1.0.1 backup and restore guide](https://github.com/ferrum-edge/ferrum-edge/blob/a2974b9f1594de32fec3722612f899946486a8ab/docs/admin_backup_restore.md#api-specs-are-included-in-backup-and-restore)
+  before rollout. Note that despite older prose in the `v1.0.0` upgrade guide
+  section, the published `v1.0.1` build runs strict extension admission during
+  `POST /restore` and rejects any stored API spec whose `x-ferrum-upstream`
+  still carries a removed passive-health key before deleting any configuration;
+  clear those keys on `0.9.21` and verify each export offline with
+  `FERRUM_NAMESPACE=<ns> ferrum-edge validate -m database --backup <file>` (or
+  `-m cp` for a control plane, with the destination deployment's environment
+  settings).
 - Removed pre-1.0 compatibility shims ahead of 1.0.0: dropped the legacy
   `Proxy.backend_protocol` alias and legacy `BackendScheme` wire folding,
   removed the pre-v0.9.21 PluginConfig `/backup` re-read workaround and

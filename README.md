@@ -1127,8 +1127,11 @@ verifying every nested Proxy/Upstream key it emits against Edge v1.0.1's
   spec document unchanged, and Edge 1.0.1 runs strict extension admission
   during `POST /restore`, rejecting any stored spec whose `x-ferrum-upstream`
   still carries a removed key before deleting any configuration. Check each
-  `GET /backup` export offline with `ferrum-edge validate --backup <file>`
-  before cutover.
+  `GET /backup` export offline before cutover with
+  `FERRUM_NAMESPACE=<ns> ferrum-edge validate -m database --backup <file>`
+  (or `-m cp` for a control plane), using the destination deployment's
+  environment settings and target `FERRUM_NAMESPACE` (see Edge's
+  [backup and restore guide](https://github.com/ferrum-edge/ferrum-edge/blob/a2974b9f1594de32fec3722612f899946486a8ab/docs/admin_backup_restore.md#checking-a-backup-offline--ferrum-edge-validate---backup)).
 - Edge 1.0.1 speaks ConfigSync revision 10 (`1.0.1+configsync.r10`) and refuses
   older peers, so CP and DP gateways in any test or acceptance setup must run
   the same 1.0.1 build.
