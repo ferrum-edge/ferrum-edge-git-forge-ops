@@ -1092,3 +1092,53 @@ fn a_label_holding_a_registered_secret_is_redacted_before_it_is_shortened() {
     assert!(!shown.contains("zq9-live"), "{shown}");
     assert!(!shown.contains("0123456789"), "{shown}");
 }
+
+#[test]
+fn a_label_holding_a_hazardous_registered_secret_is_withheld_in_every_report() {
+    // A registered value the sink cannot redact safely (here: it holds `#`)
+    // withholds the whole label. The deletion is still counted and warned.
+    gitforgeops::display::enable_display_scrubbing_on_this_thread();
+    let secret = "Zq9-label-canary#key-0123456789";
+    gitforgeops::display::register_values("test", [secret]).unwrap();
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![
+        labelled(proxy("row", "nexus"), |p| {
+            p.labels
+                .insert("provisioned-by".to_string(), secret.to_string());
+        }),
+        // Once a hazardous value is registered every peer label is withheld;
+        // the two withheld labels are counted as one entry, not two.
+        labelled(proxy("row2", "nexus"), |p| {
+            p.labels
+                .insert("provisioned-by".to_string(), "ferrum-nexus".to_string());
+        }),
+    ]);
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    let withheld = gitforgeops::apply::PROVISIONER_WITHHELD;
+    let counts = gitforgeops::apply::foreign_provisioned_deletion_counts(&result.diffs);
+    assert_eq!(counts.len(), 1, "{counts:?}");
+    assert_eq!(counts[0].tool, withheld);
+    assert_eq!(counts[0].count, 2);
+    let notice =
+        gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs).expect("warning");
+    let json = serde_json::to_string(&gitforgeops::apply::foreign_provisioned_deletions_json(
+        &result.diffs,
+    ))
+    .unwrap();
+    let review = gitforgeops::review::render_foreign_provisioned_deletions(&result.diffs);
+    assert!(notice.contains(&format!("\"{withheld}\" (2)")), "{notice}");
+    assert_eq!(notice.matches(withheld).count(), 1, "{notice}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+        serde_json::json!([{ "tool": withheld, "count": 2 }]),
+        "{json}"
+    );
+    assert!(review.contains(&format!("`{withheld}` (2)")), "{review}");
+    assert_eq!(review.matches(withheld).count(), 1, "{review}");
+    for text in [&notice, &json, &review] {
+        assert!(!text.contains("Zq9-label"), "{text}");
+        assert!(!text.contains("canary#key"), "{text}");
+        assert!(!text.contains("0123456789"), "{text}");
+    }
+    assert!(review.contains("2 deletion(s)"), "{review}");
+}

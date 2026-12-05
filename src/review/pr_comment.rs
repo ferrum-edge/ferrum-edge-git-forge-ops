@@ -946,20 +946,17 @@ pub fn render_probe_bindings(
 /// like it starting with a blank line so it is its own block) so the
 /// comment's size bounding, which trims from the end, cannot drop it.
 pub fn render_foreign_provisioned_deletions(diffs: &[ResourceDiff]) -> String {
-    let by_tool = crate::apply::foreign_provisioned_deletions(diffs);
+    let by_tool = crate::apply::foreign_provisioned_deletion_counts(diffs);
     if by_tool.is_empty() {
         return String::new();
     }
-    let total: usize = by_tool.values().sum();
+    let total: usize = by_tool.iter().map(|entry| entry.count).sum();
     // Bounded by rendered bytes, not by item count: escaping can more than
     // double a label, and the advice after the list must always fit.
     let mut tools = String::new();
     let mut listed = 0;
-    for (tool, count) in &by_tool {
-        let item = format!(
-            "{} ({count})",
-            bounded_inline_code(&crate::apply::display_provisioner(tool))
-        );
+    for entry in &by_tool {
+        let item = format!("{} ({})", bounded_inline_code(&entry.tool), entry.count);
         let separator = if listed == 0 { "" } else { ", " };
         if listed > 0 && tools.len() + separator.len() + item.len() > FOREIGN_DELETION_LIST_BYTES {
             break;

@@ -414,6 +414,11 @@ pub fn incremental_prune_notice(
 /// elided with `…`.
 pub const MAX_PROVISIONER_DISPLAY_CHARS: usize = 64;
 
+/// What [`display_provisioner`] shows for a label the output scrubber
+/// withholds whole (it holds a registered secret that cannot be redacted
+/// safely). The deletion is still counted and warned about.
+pub const PROVISIONER_WITHHELD: &str = "[label withheld]";
+
 /// A live `provisioned-by` label as one bounded, inert line of text.
 ///
 /// The label is untrusted gateway text. Every display of it (terminal, JSON,
@@ -425,6 +430,9 @@ pub const MAX_PROVISIONER_DISPLAY_CHARS: usize = 64;
 /// workflow-command introducer is neutralized. Decisions read the raw label.
 pub fn display_provisioner(tool: &str) -> String {
     let peer = crate::display::peer_text(tool);
+    if peer == crate::display::DISPLAY_WITHHELD {
+        return PROVISIONER_WITHHELD.to_string();
+    }
     let mut characters = peer.chars();
     let mut shown: String = characters
         .by_ref()
@@ -451,7 +459,10 @@ pub fn display_provisioner(tool: &str) -> String {
 /// delimiter, a quote, a backslash or edge whitespace prints in double quotes
 /// with `"` and `\` escaped, so a reader can always tell where it ends.
 pub fn terminal_provisioner(tool: &str) -> String {
-    let shown = display_provisioner(tool);
+    quote_for_terminal(display_provisioner(tool))
+}
+
+fn quote_for_terminal(shown: String) -> String {
     let plain = !shown.is_empty()
         && shown.trim() == shown
         && !shown
@@ -462,6 +473,38 @@ pub fn terminal_provisioner(tool: &str) -> String {
     } else {
         format!("\"{}\"", shown.replace('\\', "\\\\").replace('"', "\\\""))
     }
+}
+
+/// One entry of a foreign-deletion report: a label in its
+/// [`display_provisioner`] form and how many deletions carry it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForeignProvisionerCount {
+    pub tool: String,
+    pub count: usize,
+}
+
+/// The per-tool entries every foreign-deletion report lists: one per distinct
+/// raw label, in label order, except that every label the scrubber withholds
+/// is counted in one final [`PROVISIONER_WITHHELD`] entry (withheld labels
+/// would otherwise print as identical entries).
+pub fn foreign_provisioned_deletion_counts(diffs: &[ResourceDiff]) -> Vec<ForeignProvisionerCount> {
+    let mut entries = Vec::new();
+    let mut withheld = 0;
+    for (tool, count) in foreign_provisioned_deletions(diffs) {
+        let shown = display_provisioner(&tool);
+        if shown == PROVISIONER_WITHHELD {
+            withheld += count;
+        } else {
+            entries.push(ForeignProvisionerCount { tool: shown, count });
+        }
+    }
+    if withheld > 0 {
+        entries.push(ForeignProvisionerCount {
+            tool: PROVISIONER_WITHHELD.to_string(),
+            count: withheld,
+        });
+    }
+    entries
 }
 
 /// Tools other than GitForgeOps whose rows the previewed deletions remove,
@@ -475,17 +518,14 @@ pub fn foreign_provisioned_deletions(diffs: &[ResourceDiff]) -> BTreeMap<String,
     by_tool
 }
 
-/// [`foreign_provisioned_deletions`] as JSON: an array of
-/// `{"tool": …, "count": …}` objects, one per distinct label, with the label
-/// in its [`display_provisioner`] form. Tool names are values, never property
+/// [`foreign_provisioned_deletion_counts`] as JSON: an array of
+/// `{"tool": …, "count": …}` objects. Tool names are values, never property
 /// names, so output scrubbing treats them like any other live text.
 pub fn foreign_provisioned_deletions_json(diffs: &[ResourceDiff]) -> serde_json::Value {
     serde_json::Value::Array(
-        foreign_provisioned_deletions(diffs)
+        foreign_provisioned_deletion_counts(diffs)
             .into_iter()
-            .map(|(tool, count)| {
-                serde_json::json!({ "tool": display_provisioner(&tool), "count": count })
-            })
+            .map(|entry| serde_json::json!({ "tool": entry.tool, "count": entry.count }))
             .collect(),
     )
 }
@@ -499,15 +539,21 @@ pub fn foreign_provisioned_deletions_json(diffs: &[ResourceDiff]) -> serde_json:
 /// another tool can still switch to `shared` ownership. Tool names are in
 /// their [`terminal_provisioner`] form, so the result is one line.
 pub fn foreign_provisioned_deletion_notice(diffs: &[ResourceDiff]) -> Option<String> {
-    let by_tool = foreign_provisioned_deletions(diffs);
+    let by_tool = foreign_provisioned_deletion_counts(diffs);
     if by_tool.is_empty() {
         return None;
     }
-    let total: usize = by_tool.values().sum();
+    let total: usize = by_tool.iter().map(|entry| entry.count).sum();
     let mut tools = by_tool
         .iter()
         .take(FOREIGN_DELETION_TOOLS_LISTED)
-        .map(|(tool, count)| format!("{} ({count})", terminal_provisioner(tool)))
+        .map(|entry| {
+            format!(
+                "{} ({})",
+                quote_for_terminal(entry.tool.clone()),
+                entry.count
+            )
+        })
         .collect::<Vec<_>>()
         .join(", ");
     let omitted = by_tool.len().saturating_sub(FOREIGN_DELETION_TOOLS_LISTED);

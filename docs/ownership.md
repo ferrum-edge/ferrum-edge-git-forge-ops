@@ -98,7 +98,9 @@ the row in the Changes table and the warning to the environment banner. In
 one entry per distinct label. Labels are live gateway text, so every display
 shows at most 64 characters of one, with control, bidi and zero-width
 characters replaced (two long labels can therefore look alike), and redacts a
-registered secret. In terminal output, a label holding brackets, parentheses,
+registered secret. When a registered secret cannot be redacted safely, every
+label is withheld and the warning counts those rows together under
+`[label withheld]`. In terminal output, a label holding brackets, parentheses,
 commas, quotes, backslashes or edge spaces is printed in double quotes. A blank
 label names no tool. The warning never blocks an apply. If you see it and the other tool still
 manages those rows, do not apply.
@@ -133,23 +135,37 @@ To run GitForgeOps next to Nexus on one gateway:
    `provisioned-by: ferrum-nexus`). A declared row is reconciled to the
    repository's version, which overwrites what Nexus deployed.
 3. Before switching a namespace from `shared` to `exclusive`, run
-   `gitforgeops plan --env <env>` with the new setting and check that no
-   `DELETE` line carries `[provisioned-by: ferrum-nexus]` (or another tool).
+   `gitforgeops plan --env <env>` with the new setting against the gateway.
+   The plan counts only if it compared live state: its `=== Changes ===`
+   section must list changes or `None (in sync)`, not
+   `SKIPPED (no live config available)`, and it must carry no
+   `=== Live Data Provenance ===` warning. Then check every `DELETE` against
+   the live rows, not only the attributed ones: a `[provisioned-by: <tool>]`
+   suffix shows another tool's row, but a missing or withheld label does not
+   prove the row is yours.
 
 If an exclusive apply already deleted Nexus rows:
 
-1. Switch the environment to `shared` with `incremental` apply, as above, and
-   merge that first. Shared mode still deletes rows the ledger records as
-   applied or adopted by this repository and no longer declared, so before
-   restoring anything, check that `gitforgeops plan --env <env>` shows no
-   `DELETE` carrying `[provisioned-by: ferrum-nexus]` and that
-   `.state/<env>.json` records no Nexus row.
-2. If you have an Edge backup taken before the prune, restoring it brings the
-   consumers back with the credentials they held then. It is a point-in-time
-   rollback: keys revoked or rotated since come back too. Follow Nexus's
-   [backup and restore runbook](https://github.com/ferrum-edge/ferrum-nexus/blob/main/docs/operations.md#5-backup-and-restore),
-   which covers paired state and reapplying later revocations before
-   reopening.
+1. Stop the deletions before anything is restored. The bundled
+   `apply-on-merge.yml` applies as soon as the change merges, so check the
+   switch on its branch first. Set the environment to `shared` with
+   `incremental` apply, as above, run `gitforgeops plan --env <env>` against
+   the live gateway (with a live comparison, as in step 3), and read
+   `.state/<env>.json` on `main`. Shared mode still deletes a row the ledger
+   records as applied or adopted by this repository once it is no longer
+   declared. If the plan shows a `DELETE` of a Nexus row, or the ledger
+   records one, do not merge yet: remove that ledger entry in the same pull
+   request through the state override ([State file trust
+   model](#state-file-trust-model)), then merge.
+2. If you have an Edge backup taken before the prune, restoring it is a
+   point-in-time rollback of the whole namespace, not only of the Nexus rows:
+   rows any tool, GitForgeOps included, added since disappear, and keys revoked
+   or rotated since come back. Restore it only as Nexus's
+   [backup and restore runbook](https://github.com/ferrum-edge/ferrum-nexus/blob/main/docs/operations.md#5-backup-and-restore)
+   describes, with the matching Nexus backup and its preserved secrets. Then
+   account for every change made in the namespace since the snapshot (re-run
+   the GitForgeOps apply, reapply revocations and rotations) before reopening
+   traffic.
 3. Otherwise follow the Nexus recovery in its operations guide ("Retargeting
    or rebuilding Ferrum Edge": the gateway repair, then "Restore gateway
    deployment" per API). The repair revokes the credentials of every consumer

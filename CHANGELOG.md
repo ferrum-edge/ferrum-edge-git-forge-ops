@@ -17,7 +17,8 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   are untrusted live text: every display quotes them as peer text (registered
   secrets redacted), bounds each to 64 characters and replaces control, bidi
   and zero-width characters, terminal output double-quotes a label holding
-  delimiters, the review warning's tool list has a byte budget, and a blank
+  delimiters, the review warning's tool list has a byte budget, labels the
+  scrubber withholds are counted together as `[label withheld]`, and a blank
   label names no tool. Pruning is unchanged: exclusive mode still deletes every undeclared row in
   an owned namespace, and the warning does not block (#808).
 
@@ -29,8 +30,10 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   another tool) provisions into must use `shared` ownership with
   `incremental` apply, explain why the prune guard does not catch it, when
   deleted Nexus client consumers lose their credentials (repair) and what a
-  point-in-time Edge backup restore brings back, and how to recover (#808; Nexus side:
-  ferrum-edge/ferrum-nexus#790).
+  point-in-time Edge backup restore of the whole namespace brings back, how to
+  check a switch to exclusive against a live plan, and how to recover without
+  letting the post-merge apply delete what is being restored (#808; Nexus
+  side: ferrum-edge/ferrum-nexus#790).
 
 ## [1.0.1] - 2026-12-05
 
