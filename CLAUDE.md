@@ -1352,7 +1352,7 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
   rename needs both names valid; never URL userinfo (any URL starting in it,
   `embeds_url_userinfo`: a special scheme is the whole scheme run, or in a
   body path the part after a `.`; other schemes need `//`; scheme-less
-  `//user@host` network paths count) or a credential
+  `//user@host` network paths count where a reference starts) or a credential
   shape anywhere in it, `display::embeds_credential_shape`, which finds
   compact JOSE by decoding each part for an `alg` member name, escapes
   included, and `Bearer`/`Basic` only where the scheme starts a word). A rule name that is

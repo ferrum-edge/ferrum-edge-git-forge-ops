@@ -1399,9 +1399,14 @@ fn embeds_url_userinfo(text: &str, segments: bool) -> bool {
             return true;
         }
     }
-    // Network-path references (`//user:pass@host`, RFC 3986 §4.2): any run
-    // of two or more `/` or `\` that does not follow a scheme's colon (those
-    // are read above). A run holding a `\` only reads as one against a
+    // Network-path references (`//user:pass@host`, RFC 3986 §4.2): a run of
+    // two or more `/` or `\` where a reference starts: at the start of the
+    // text, after a character no URL continues with (not an RFC 3986
+    // `pchar`, `?` or `#`: a space, a quote, a bracket, a non-ASCII byte), or
+    // with `segments` at a body path segment start. A run after a scheme's
+    // colon is read above, and one inside a URL's path, query or fragment
+    // (`/profile//fields@v2`) is not an authority. A run holding a `\` only
+    // reads as one against a
     // special base, whose authority also ends at `\`; a run of `/` alone is
     // read with the other terminators, which find any `@` the special
     // reading would.
@@ -1416,7 +1421,11 @@ fn embeds_url_userinfo(text: &str, segments: bool) -> bool {
             continue;
         }
         let end = at + length;
-        if length >= 2 && (at == 0 || plain[at - 1] != b':') {
+        let reference_start = at == 0 || {
+            let before = plain[at - 1];
+            (segments && before == b'.') || !continues_url(before)
+        };
+        if length >= 2 && reference_start {
             let backslash = plain[at..end].contains(&b'\\');
             if authority_has_at(end, backslash) {
                 return true;
@@ -1425,6 +1434,12 @@ fn embeds_url_userinfo(text: &str, segments: bool) -> bool {
         at = end;
     }
     false
+}
+
+/// Whether a URL reference can go on past `c`: an RFC 3986 `pchar`
+/// (unreserved, `%`, sub-delims, `:` or `@`), `/`, `\`, `?` or `#`.
+fn continues_url(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || b"-._~%!$&'()*+,;=:@/\\?#".contains(&c)
 }
 
 /// Whether `keep` holds for every segment of a body rule path, split as the
@@ -2004,6 +2019,19 @@ mod tests {
         assert!(embeds_url_userinfo("//user:pass@host", false));
         assert!(embeds_url_userinfo("cfg.\\\\user@host", true));
         assert!(!embeds_url_userinfo("//cdn.example/profile/@id", false));
+        assert!(embeds_url_userinfo("see //user@host", false));
+        assert!(embeds_url_userinfo("<//user@host>", false));
+        // A double slash inside a URL's path, query or fragment, or a
+        // relative path, is not a new authority.
+        for text in [
+            "https://schema.example/profile//fields@v2",
+            "//cdn.example/profile//fields@v2",
+            "https://schema.example/p?next=//fields@v2",
+            "profile//fields@v2",
+        ] {
+            assert!(!embeds_url_userinfo(text, false), "{text}");
+            assert!(!embeds_url_userinfo(text, true), "{text}");
+        }
         assert!(!embeds_url_userinfo(
             "https://schema.example\\profile\\@id",
             false
@@ -2018,10 +2046,11 @@ mod tests {
             assert!(!embeds_url_userinfo(&long, true));
             assert!(!embeds_url_userinfo(&long, false));
         }
-        assert!(embeds_url_userinfo(
-            &format!("{}/u@h", "//a/".repeat(1 << 18)),
-            false
-        ));
+        // A reference after a long run of interior double slashes is found;
+        // the run itself is a path, not authorities.
+        let interior = "//a/".repeat(1 << 18);
+        assert!(!embeds_url_userinfo(&format!("{interior}/u@h"), false));
+        assert!(embeds_url_userinfo(&format!("{interior} //u@h"), false));
     }
 
     /// #801: transformer and mesh request-transform rule names are names,
@@ -2407,6 +2436,18 @@ mod tests {
             (
                 "request_transformer",
                 serde_json::json!({"operation": "remove", "target": "query", "key": "//cdn.example/profile/@id"}),
+                true,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "https://schema.example/profile//fields@v2"}),
+                true,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "//cdn.example/profile//fields@v2"}),
                 true,
                 true,
             ),

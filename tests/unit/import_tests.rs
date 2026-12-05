@@ -3605,7 +3605,9 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             // network-path reference's path.
             {"operation": "remove", "target": "query", "key": "pallbearer name"},
             {"operation": "remove", "target": "body", "key": "attendees.pallbearer name"},
-            {"operation": "remove", "target": "query", "key": "//cdn.example/profile/@id"}
+            {"operation": "remove", "target": "query", "key": "//cdn.example/profile/@id"},
+            {"operation": "remove", "target": "query", "key": "https://schema.example/profile//fields@v2"},
+            {"operation": "remove", "target": "query", "key": "//cdn.example/profile//fields@v2"}
         ]),
     ));
     std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();

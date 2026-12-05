@@ -772,7 +772,7 @@ unchanged. File-mode drift jobs still skip before receiving gateway credentials.
   and the fields that operation requires and none it forbids (`add` and
   `update` need a `value`, `rename` a `new_key` and no `value`, `remove`
   neither). A mesh request transform may omit `target`, which defaults to
-  `header`. These fields name the header, query parameter or body field the
+  `header`, and its `remove` may carry `value: null`. These fields name the header, query parameter or body field the
   rule acts on. Only a string that passes the local name checks is skipped: a
   valid header name, a query name without CR or LF (the empty name
   included), or a body field path with no empty segment and no array index
