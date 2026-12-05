@@ -1183,7 +1183,7 @@ fn a_label_that_reads_like_the_withheld_marker_is_an_ordinary_label() {
         "{notice}"
     );
     let review = gitforgeops::review::render_foreign_provisioned_deletions(&result.diffs);
-    assert!(review.contains(&format!("`{marker}` (1)")), "{review}");
+    assert!(review.contains(&format!("`\"{marker}\"` (1)")), "{review}");
     assert!(!review.contains("*label withheld*"), "{review}");
 }
 

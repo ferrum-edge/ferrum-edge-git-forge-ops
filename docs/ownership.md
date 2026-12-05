@@ -94,24 +94,26 @@ GitForgeOps does show it. When a `DELETE` would remove a row whose live
 `provisioned-by` label names a tool other than GitForgeOps, `diff`, `plan` and
 the interactive apply preview append `[provisioned-by: <tool>]` to that line
 and print a warning that counts the rows per tool. PR review adds the label to
-the row in the Changes table and the warning to the environment banner. In
+each such row it shows in the Changes table (the table lists at most 100
+changes, and size trimming can drop more) and the warning, which counts every
+such deletion, to the environment banner. In
 `--format json`, `diff` and `plan` report the same warning as
 `foreign_provisioned_deletion_notice` and the per-tool counts as
 `foreign_provisioned_deletions`, an array of
 `{"tool": …, "withheld": false, "count": …}` with one entry per distinct label.
 Labels are live gateway text, so every display shows at most 64 characters of
-one, with control, bidi and zero-width characters replaced (two long labels can
-therefore look alike), and redacts a registered secret. When a registered
+one (then `…`), with control, bidi and zero-width characters replaced (two long
+labels can therefore look alike), and redacts a registered secret. When a registered
 secret cannot be redacted safely, every label is withheld and the reports
 count those rows in one entry: bare `[label withheld]` in the terminal,
 `{"tool": null, "withheld": true, …}` in JSON, and *label withheld* in the
 review. The review shows a label only inside a code span, where Markdown is
 inert; if the output scrub run on the comment before it is posted would cut
 into that code span (a registered secret that spans its delimiter), the label
-is shown as *label withheld* instead. In
-terminal output, a label holding brackets, parentheses, commas, quotes,
-backslashes or edge spaces is printed in double quotes. A blank label names no
-tool. The warning never blocks an apply. If you see it and the other tool
+is shown as *label withheld* instead. In terminal output and in the review, a
+label holding brackets, parentheses, commas, quotes, backslashes or edge
+whitespace is shown in double quotes, with `"` and `\` escaped. A blank label
+names no tool. The warning never blocks an apply. If you see it and the other tool
 still manages those rows, do not apply.
 
 Deleting Nexus rows is not cleanly reversible. The published APIs answer
@@ -163,7 +165,8 @@ To run GitForgeOps next to Nexus on one gateway:
    checked it. So first drain the old configuration: wait until no
    `apply-on-merge.yml` run for the environment is running or queued, and
    merge nothing else that triggers an apply for it until the switch has
-   merged (or pause the workflow meanwhile). Then check all three on the
+   merged. Keep the workflow enabled: it runs only on pushes to `main`, so
+   the switch's merge must trigger it. Then check all three on the
    branch, against the current `main`, and merge:
    - **Ledger:** read `.state/<env>.json` on `main`. If it records a Nexus
      row, remove that entry in the same pull request through the state

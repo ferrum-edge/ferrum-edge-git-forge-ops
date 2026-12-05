@@ -7,17 +7,19 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- `diff`, `plan`, the interactive `apply` preview and PR review now attribute every
-  `DELETE` of a live row whose `provisioned-by` label names another tool
-  (`[provisioned-by: ferrum-nexus]` on the line; `provisioned-by: <tool>` in
-  the review's Changes table) and print a warning counting those rows per tool.
+- `diff`, `plan`, the interactive `apply` preview and PR review now attribute
+  each `DELETE` they list of a live row whose `provisioned-by` label names
+  another tool (`[provisioned-by: ferrum-nexus]` on the line;
+  `provisioned-by: <tool>` in the rows the review's Changes table shows) and
+  print a warning counting all those rows per tool.
   `diff --format json` and `plan --format json` report it as
   `foreign_provisioned_deletion_notice` and `foreign_provisioned_deletions`
   (an array of `{"tool", "withheld", "count"}` objects, one per distinct
   label). Labels are untrusted live text: every display quotes them as peer
-  text (registered secrets redacted), bounds each to 64 characters and
-  replaces control, bidi and zero-width characters, terminal output
-  double-quotes a label holding delimiters, the review shows a label only in
+  text (registered secrets redacted), shows at most 64 characters of each
+  (then `…`) and replaces control, bidi and zero-width characters, terminal
+  output and the review double-quote a label holding delimiters or edge
+  whitespace, the review shows a label only in
   a code span the final output scrub leaves intact (otherwise *label
   withheld*), the review warning's tool list has a byte budget, labels the
   scrubber withholds are counted together in one entry (`"tool": null,
@@ -42,6 +44,9 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   apply delete what is being restored, and that a restore brings back rows
   retired since the snapshot (#808; Nexus side:
   ferrum-edge/ferrum-nexus#790).
+- The terminal copy of the PR review (`review` stdout and the job log) now
+  leaves code span text as GitHub shows it instead of decoding Markdown
+  escapes inside it (#808).
 - PR review code spans in table cells no longer double a literal backslash:
   GFM removes only the backslash before an escaped `|`, so `north\south`
   showed as `north\\south` (#808).

@@ -604,7 +604,7 @@ pub fn markdown_comment_for_terminal(value: &str) -> String {
                 content.to_string()
             }
             (Some(_), _) => content.to_string(),
-            (None, _) => decode_markdown_escapes(content),
+            (None, _) => decode_markdown_escapes_outside_code_spans(content),
         };
         rendered.push_str(&crate::diagnostics::sanitize_line(&decoded));
         if line.ends_with('\n') {
@@ -622,6 +622,71 @@ fn markdown_fence_run(line: &str) -> Option<usize> {
         .take_while(|character| *character == '`')
         .count();
     (run >= 3).then_some(run)
+}
+
+/// [`decode_markdown_escapes`] for the prose of one line, leaving code spans
+/// as they are: their content was never escaped (GitHub shows it literally),
+/// except for the `\|` a table cell needs, which GFM removes and so is
+/// removed here too.
+fn decode_markdown_escapes_outside_code_spans(line: &str) -> String {
+    let in_table = line.trim_start().starts_with('|');
+    let bytes = line.as_bytes();
+    let mut rendered = String::with_capacity(line.len());
+    let mut prose_start = 0;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            // An escaped character, a backtick included, is prose.
+            b'\\' => index += 2,
+            b'`' => {
+                let open_start = index;
+                while index < bytes.len() && bytes[index] == b'`' {
+                    index += 1;
+                }
+                let run = index - open_start;
+                let Some((content_end, close_end)) = closing_backtick_run(bytes, index, run) else {
+                    // No closing run: the backticks are literal prose.
+                    continue;
+                };
+                rendered.push_str(&decode_markdown_escapes(&line[prose_start..open_start]));
+                let content = &line[index..content_end];
+                rendered.push_str(&line[open_start..index]);
+                if in_table {
+                    rendered.push_str(&content.replace("\\|", "|"));
+                } else {
+                    rendered.push_str(content);
+                }
+                rendered.push_str(&line[content_end..close_end]);
+                index = close_end;
+                prose_start = close_end;
+            }
+            _ => index += 1,
+        }
+    }
+    rendered.push_str(&decode_markdown_escapes(
+        &line[prose_start.min(line.len())..],
+    ));
+    rendered
+}
+
+/// The next backtick run of exactly `run` backticks at or after `from`, as
+/// (start, end) byte offsets.
+fn closing_backtick_run(bytes: &[u8], from: usize, run: usize) -> Option<(usize, usize)> {
+    let mut index = from;
+    while index < bytes.len() {
+        if bytes[index] == b'`' {
+            let start = index;
+            while index < bytes.len() && bytes[index] == b'`' {
+                index += 1;
+            }
+            if index - start == run {
+                return Some((start, index));
+            }
+        } else {
+            index += 1;
+        }
+    }
+    None
 }
 
 fn decode_markdown_escapes(value: &str) -> String {
@@ -1070,14 +1135,17 @@ fn survives_final_scrub(text: &str) -> bool {
 }
 
 /// A `provisioned-by` label in its [`crate::apply::display_provisioner`] form
-/// as review Markdown: a bounded code span, or plain *label withheld* for
+/// as review Markdown: a bounded code span holding the label quoted as the
+/// terminal quotes it ([`crate::apply::quote_provisioner`], so edge
+/// whitespace, which a code span would trim, stays visible), or plain
+/// *label withheld* for
 /// `None`. Callers check the composed line with [`survives_final_scrub`] and
 /// fall back to `None` when the code span would not survive.
 /// This form is for a table cell; [`review_provisioner_in_text`] is for
 /// running text such as the warning.
 pub fn review_provisioner(shown: Option<&str>) -> String {
     match shown {
-        Some(shown) => bounded_inline_code(shown),
+        Some(shown) => bounded_inline_code(&crate::apply::quote_provisioner(shown.to_string())),
         None => String::from("*label withheld*"),
     }
 }
@@ -1086,7 +1154,9 @@ pub fn review_provisioner(shown: Option<&str>) -> String {
 /// as `north|south` renders as itself.
 pub fn review_provisioner_in_text(shown: Option<&str>) -> String {
     match shown {
-        Some(shown) => bounded_plain_inline_code(shown),
+        Some(shown) => {
+            bounded_plain_inline_code(&crate::apply::quote_provisioner(shown.to_string()))
+        }
         None => String::from("*label withheld*"),
     }
 }

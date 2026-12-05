@@ -2263,7 +2263,8 @@ fn a_label_is_withheld_when_the_final_scrub_would_cut_its_code_span() {
     // there instead, and the published text keeps no part of it.
     gitforgeops::display::enable_display_scrubbing_on_this_thread();
     gitforgeops::display::register_values("test", ["`Zq9tail"]).unwrap();
-    let label = "Zq9tail_x_ www.e.example GH-12 @team [x](https://e.example)";
+    // No character that would make the review quote the label.
+    let label = "Zq9tail_x_ www.e.example GH-12 @team https://e.example";
     let diffs = vec![
         delete_of("row", Some(label)),
         delete_of("other", Some("ferrum-nexus")),
@@ -2275,9 +2276,7 @@ fn a_label_is_withheld_when_the_final_scrub_would_cut_its_code_span() {
         published, comment,
         "the final scrub must find nothing left to cut"
     );
-    for part in [
-        "Zq9tail", "_x_", "www.", "GH-12", "@team", "[x]", "https://",
-    ] {
+    for part in ["Zq9tail", "_x_", "www.", "GH-12", "@team", "https://"] {
         assert!(!published.contains(part), "{part}: {published}");
     }
     let row = published
@@ -2364,8 +2363,13 @@ fn a_label_with_a_backslash_reads_the_same_in_the_table_and_the_warning() {
     // GFM (cmark-gfm) removes only the backslash it needs before a table
     // pipe, so a literal backslash is not doubled in the table.
     for (label, cell, text) in [
-        (r"north\south", r"`north\south`", r"`north\south`"),
-        (r"north\|south", r"`north\\|south`", r"`north\|south`"),
+        // Quoted, as in the terminal; the table adds only its pipe escape.
+        (r"north\south", r#"`"north\\south"`"#, r#"`"north\\south"`"#),
+        (
+            r"north\|south",
+            r#"`"north\\\|south"`"#,
+            r#"`"north\\|south"`"#,
+        ),
     ] {
         let diffs = vec![delete_of("row", Some(label))];
         let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
@@ -2397,5 +2401,60 @@ fn a_label_with_a_pipe_reads_the_same_in_the_table_and_the_warning() {
     assert!(
         warning.contains("another tool: `north|south` (1)."),
         "{warning}"
+    );
+}
+
+#[test]
+fn review_labels_keep_edge_whitespace_distinguishable() {
+    use gitforgeops::review::render_foreign_provisioned_deletions;
+
+    // A code span trims edge spaces, so a padded label is quoted, as in the
+    // terminal, and never reads like the unpadded one.
+    let diffs = vec![
+        delete_of("a", Some("ferrum-nexus")),
+        delete_of("b", Some("ferrum-nexus ")),
+    ];
+    let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
+    assert!(
+        comment.contains("| `a` | provisioned-by: `ferrum-nexus` |"),
+        "{comment}"
+    );
+    assert!(
+        comment.contains("| `b` | provisioned-by: `\"ferrum-nexus \"` |"),
+        "{comment}"
+    );
+    let warning = render_foreign_provisioned_deletions(&diffs);
+    assert!(
+        warning.contains("another tool: `ferrum-nexus` (1), `\"ferrum-nexus \"` (1)."),
+        "{warning}"
+    );
+}
+
+#[test]
+fn the_terminal_review_keeps_code_span_text_literal() {
+    use gitforgeops::review::{
+        markdown_comment_for_terminal, render_foreign_provisioned_deletions,
+    };
+
+    let diffs = vec![
+        delete_of("a", Some("north&#46;south")),
+        delete_of("b", Some("east|west")),
+    ];
+    let mut comment = review_comment(true, "", &diffs, &[], &[], &[], None);
+    comment.push_str(&render_foreign_provisioned_deletions(&diffs));
+    let terminal = markdown_comment_for_terminal(&comment);
+    // Code span content is shown as GitHub shows it: literally, except the
+    // table's pipe escape, which GFM removes too.
+    assert!(
+        terminal.contains("| `a` | provisioned-by: `north&#46;south` |"),
+        "{terminal}"
+    );
+    assert!(
+        terminal.contains("| `b` | provisioned-by: `east|west` |"),
+        "{terminal}"
+    );
+    assert!(
+        terminal.contains("another tool: `east|west` (1), `north&#46;south` (1)."),
+        "{terminal}"
     );
 }

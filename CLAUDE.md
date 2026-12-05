@@ -1037,8 +1037,9 @@ and review print it per line and `apply::foreign_provisioned_deletion_notice`
 (review: `render_foreign_provisioned_deletions` in the environment banner) as a
 non-blocking warning. Labels are untrusted gateway text: render them only
 through `apply::display_provisioner` (peer text, bounded, one inert line;
-`None` when withheld, never a marker string; `terminal_provisioner` quotes it
-where delimiters surround it; review uses `pr_comment::review_provisioner`
+`None` when withheld, never a marker string; terminal and review quote it
+with `quote_provisioner` where delimiters surround it; review uses
+`pr_comment::review_provisioner` (tables) or `review_provisioner_in_text`
 and withholds the label when the final scrub of the composed line would cut
 its code span), and emit JSON counts as values
 (`foreign_provisioned_deletions_json`), never as property names, which the

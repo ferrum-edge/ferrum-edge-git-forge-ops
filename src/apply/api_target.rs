@@ -467,12 +467,17 @@ pub fn terminal_provisioner(tool: &str) -> String {
 
 fn terminal_shown(shown: Option<String>) -> String {
     match shown {
-        Some(shown) => quote_for_terminal(shown),
+        Some(shown) => quote_provisioner(shown),
         None => PROVISIONER_WITHHELD.to_string(),
     }
 }
 
-fn quote_for_terminal(shown: String) -> String {
+/// A shown label as is when it is made of ordinary name characters,
+/// otherwise in double quotes with `"` and `\` escaped: one that holds a
+/// bracket, parenthesis, comma, quote or backslash, or starts or ends with
+/// whitespace. Terminal output and PR review both use it, so a reader can
+/// always tell where a label ends and two labels never look alike.
+pub fn quote_provisioner(shown: String) -> String {
     let plain = !shown.is_empty()
         && shown.trim() == shown
         && !shown
