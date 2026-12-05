@@ -903,9 +903,17 @@ bundle.
    production:
      overlay: production
      apply_strategy: incremental
+     # namespace_filter: ferrum   # optional: this namespace only
      ownership:
        mode: shared
    ```
+
+   Preview the same namespaces CI will apply. Step 1 exported
+   `FERRUM_NAMESPACE` to scope the import. Left set, it narrows `plan` and
+   `diff` to that namespace, while CI applies every namespace the environment
+   declares or has managed before. So `unset FERRUM_NAMESPACE` first. If the
+   environment should only ever touch this namespace, set `namespace_filter`
+   in its config instead: that applies to the preview and to CI alike.
 
    Every placeholder must resolve. Run `plan` and `diff` in one shell with the
    bundle exported, so `diff` compares the resolved credentials instead of
@@ -914,6 +922,7 @@ bundle.
    instead of `GET /backup` with the admin key:
 
    ```bash
+   unset FERRUM_NAMESPACE
    export FERRUM_CREDS_JSON_FILE=/secure/scratch/credential-import.json
    gitforgeops plan --env production
    FERRUM_ADMIN_JWT_VIEWER_SECRET= gitforgeops diff --env production
@@ -935,8 +944,10 @@ bundle.
    other labels shows them on both sides, with `provisioned-by` added only on
    the right.
 
-   A row that already carries a `provisioned-by` label (any value) and
-   otherwise matches is listed as `ADOPT <Kind> <id>` instead.
+   A row that already carries a `provisioned-by` label (any value), otherwise
+   matches, and is not yet in the environment's ledger is listed as
+   `ADOPT <Kind> <id>` instead. A matching row the ledger already records
+   needs no change and is not listed.
 
    Judge the result only against a fresh live read. `plan` must list its
    changes under `=== Changes ===`, not `SKIPPED (no live config available)`,
@@ -955,22 +966,17 @@ bundle.
 
 The first apply, in that `shared` mode, writes the label onto each row without
 `provisioned-by`, which counts as an update
-(`Applied: 0 created, N updated, …`), and claims each matching row that
-already has one, printing
-`Adopted M already-matching resource(s) into the ledger`. Both end up in the ledger. Apply
-omits the `Adopted` line when M is 0, as it is when no imported row carried
-`provisioned-by`. Then confirm that every imported row is in the ledger: a row
-skipped as changed or spec-owned is not, and shared mode will not delete it
-later. If that apply changed only the imported rows (for example,
-`namespace_filter` limits the environment to the imported namespace and nothing
-else differed), `updated + adopted` equals the import total. Otherwise the
-totals can include other rows, because an unfiltered apply covers every
-namespace the environment declares or has managed before, so check instead that
-`resources` in `.state/production.json`, which CI commits to `main`, has a key
-ending in `<namespace>:<Kind>:<id>` (for example `…:legacy:Proxy:legacy-api`)
-for each imported row. A second apply should change nothing. Switch to
-`exclusive` only after a clean apply. More options: [Import
-details](docs/reference.md#import-details).
+(`Applied: 0 created, N updated, …`), and claims each `ADOPT` row, printing
+`Adopted M already-matching resource(s) into the ledger`. Both end up in the
+ledger. Apply omits the `Adopted` line when M is 0. Then confirm that every
+imported row is in the ledger: a row skipped as changed or spec-owned is not,
+and shared mode will not delete it later. Check that `resources` in
+`.state/production.json`, which CI commits to `main`, has a key ending in
+`<namespace>:<Kind>:<id>` (for example `…:legacy:Proxy:legacy-api`) for each
+imported row. When none of the imported rows was in the ledger before and the
+apply changed nothing else, `updated + adopted` also equals the import total.
+A second apply should change nothing. Switch to `exclusive` only after a clean
+apply. More options: [Import details](docs/reference.md#import-details).
 
 ## CLI
 
