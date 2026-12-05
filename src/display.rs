@@ -1080,7 +1080,7 @@ const GITHUB_TOKEN_PREFIXES: [&str; 6] = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"
 /// identifier such as
 /// `keyJSON.user.name` is not one. For callers that exempt a string from
 /// secret handling only when it carries none of these. Linear in the length
-/// of `text`, allocating two copies of it and one decode buffer.
+/// of `text`, allocating three copies of it and one decode buffer.
 pub(crate) fn embeds_credential_shape(text: &str) -> bool {
     let flat: String = text.chars().filter(|&c| c != '\\').collect();
     let github = GITHUB_TOKEN_PREFIXES.iter().any(|prefix| {
@@ -1095,12 +1095,26 @@ pub(crate) fn embeds_credential_shape(text: &str) -> bool {
     });
     // ASCII lowercasing keeps byte offsets.
     let lower = flat.to_ascii_lowercase();
-    let bearer = scheme_words(&lower, "bearer").any(|at| {
+    // Authentication schemes are looked for in the text as written too: a
+    // backslash the flat copy drops may be the boundary before the scheme
+    // (`x\Bearer token`), and Edge keeps it in a query name.
+    let written = text.to_ascii_lowercase();
+    github
+        || embeds_bearer_credential(&lower)
+        || embeds_bearer_credential(&written)
+        || embeds_basic_credential(&flat, &lower)
+        || embeds_basic_credential(text, &written)
+        || embeds_compact_jose(&flat)
+}
+
+/// Whether `lower` (ASCII-lowercased) holds `bearer` starting a word,
+/// blanks, then a word.
+fn embeds_bearer_credential(lower: &str) -> bool {
+    scheme_words(lower, "bearer").any(|at| {
         let rest = &lower[at + "bearer".len()..];
         let word = rest.trim_start_matches([' ', '\t']);
         word.len() < rest.len() && word.chars().next().is_some_and(|c| !c.is_whitespace())
-    });
-    github || bearer || embeds_basic_credential(&flat, &lower) || embeds_compact_jose(&flat)
+    })
 }
 
 /// Offsets of `scheme` in `lower` where it starts a word: at the start of the
@@ -1662,6 +1676,11 @@ mod tests {
             "auth.Basic dXNlcjpwYXNzd29yZA".to_string(),
             "auth.Basic dXNlcjpw\\YXNz".to_string(),
             "x-Bearer opaque".to_string(),
+            // A backslash before the scheme is its boundary, in a query name
+            // and before an ordinary character in a body path.
+            "x\\Bearer opaque".to_string(),
+            "x\\Basic dXNlcjpwYXNz".to_string(),
+            "user.x\\Bearer opaque".to_string(),
         ] {
             assert!(embeds_credential_shape(&text), "{text}");
         }

@@ -1660,7 +1660,7 @@ fn importing_a_viewer_export_never_treats_a_key_fingerprint_as_a_name() {
         .expect_err("a fingerprint at a rule name is never imported")
         .to_string();
         assert!(
-            error.contains("redacted on export")
+            error.contains("key fingerprints")
                 && error.contains("config.rules.[0].key")
                 && error.contains("unredacted backup"),
             "{error}"

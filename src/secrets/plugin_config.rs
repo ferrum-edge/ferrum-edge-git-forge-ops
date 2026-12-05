@@ -1218,58 +1218,43 @@ enum NameSyntax {
 /// Every syntax refuses URL userinfo and the credential shapes the display
 /// sink recognizes (a JWT or other compact JOSE value, a GitHub token, a word
 /// after `Bearer`, an HTTP Basic credential) wherever they appear in the
-/// string ([`crate::display::embeds_credential_shape`]). URL userinfo is
-/// checked for every URL starting anywhere in it, with one set of authority
-/// boundaries ([`embeds_url_userinfo`]; on a body path both as written and
-/// with its escapes decoded, and from each segment start, since a parent
-/// field prefix or a dot in the userinfo can hide it otherwise). A string
-/// that is the gateway's export redaction (a complete `hmac-sha256:`
-/// fingerprint or the `[REDACTED]` marker, as the whole value) is refused too: a viewer
-/// export fingerprints every `key`, and importing one must not turn the
-/// fingerprint into a name (import refuses those outright, see
-/// [`redacted_rule_name_paths`]).
-/// Those keep the heuristic's verdict. An unstructured credential pasted into
+/// string ([`crate::display::embeds_credential_shape`]). Query names and body
+/// paths, the syntaxes that can hold a URL, refuse URL userinfo in every URL
+/// starting anywhere in them ([`embeds_url_userinfo`]; a body path as the
+/// gateway reads it, [`segmented_body_path`], so each segment starts a
+/// reference, a literal `\.` stays inside one, and userinfo split by a
+/// segment dot is still found). Those keep the heuristic's verdict. The
+/// gateway's export redaction is not judged here: a literal `[REDACTED]` or
+/// fingerprint-shaped name from an authoritative source is a name, and
+/// import refuses the fingerprints a viewer export writes before
+/// classification ([`redacted_rule_name_paths`]). An unstructured credential pasted into
 /// a name field cannot be told from a name and is exempt like one.
 fn is_rule_name(text: &str, syntax: NameSyntax) -> bool {
-    let body = syntax == NameSyntax::BodyPath;
-    if embeds_url_userinfo(text, body)
-        || crate::display::embeds_credential_shape(text)
-        || is_export_redaction(text)
-    {
+    if crate::display::embeds_credential_shape(text) {
         return false;
     }
     match syntax {
         NameSyntax::Header => reqwest::header::HeaderName::from_bytes(text.as_bytes()).is_ok(),
-        NameSyntax::Query => !text.contains(['\r', '\n']),
+        NameSyntax::Query => !text.contains(['\r', '\n']) && !embeds_url_userinfo(text),
         NameSyntax::BodyPath => {
-            !embeds_url_userinfo(&decode_body_path(text), true)
+            !embeds_url_userinfo(&segmented_body_path(text))
                 && all_body_path_segments(text, |segment| !segment.is_empty())
         }
     }
 }
 
-/// Whether a rule-name field is what Ferrum Edge writes in its place when
-/// an export or backup redacts it: Edge's name projection replaces the whole
-/// field, with a complete `hmac-sha256:<64 lowercase hex>` fingerprint in a
-/// viewer export or the `[REDACTED]` marker otherwise. Only the whole value
-/// counts: a name that merely contains either (`labels[REDACTED]`,
-/// `labels[REDACTED_QUERY]`) is a literal name Edge would not emit at these
-/// paths, and an unredacted backup would hold it unchanged.
-fn is_export_redaction(text: &str) -> bool {
-    text == super::scrubber::REDACTION || crate::config_export::is_fingerprint(text)
-}
-
 /// Rule-name fields of a `request_transformer`, `response_transformer` or
-/// `mesh_route_dispatch` config that are the gateway's export redaction
-/// ([`is_export_redaction`]), rendered as `rules.[0].key`, whatever the
-/// rule's shape. A viewer export fingerprints every rule `key`: the original
-/// name cannot be recovered from it, and publishing the fingerprint would
-/// replace the name, so import refuses these outright, with or without
+/// `mesh_route_dispatch` config that hold a complete `hmac-sha256:`
+/// fingerprint ([`crate::config_export::is_fingerprint`]), rendered as
+/// `rules.[0].key`, whatever the rule's shape. A viewer `GET /config/export`
+/// fingerprints every rule `key` (and `new_key`): the original name cannot be
+/// recovered from it, and publishing the fingerprint would replace the name,
+/// so import refuses these in such an export, with or without
 /// `--allow-plaintext-plugin-config`.
 pub(crate) fn redacted_rule_name_paths(plugin_name: &str, config: &Value) -> Vec<String> {
     let mut found = Vec::new();
     let mut check = |rule: &Map<String, Value>, field: &str, at: String| {
-        if rule_text(rule, field).is_some_and(is_export_redaction) {
+        if rule_text(rule, field).is_some_and(crate::config_export::is_fingerprint) {
             found.push(format!("{at}.{field}"));
         }
     };
@@ -1297,10 +1282,12 @@ pub(crate) fn redacted_rule_name_paths(plugin_name: &str, config: &Value) -> Vec
     found
 }
 
-/// A body rule path with its escapes decoded as the gateway decodes them
-/// (`\.` a literal dot, `\\` a backslash, any other `\X` kept as written),
-/// its segment dots kept.
-fn decode_body_path(path: &str) -> String {
+/// A body rule path as the gateway reads it, in one string: escapes decoded
+/// (`\\.` a literal dot, `\\\\` a backslash, any other `\\X` kept as written)
+/// and each segment boundary (an unescaped `.`) written as [`SEGMENT_BREAK`],
+/// so a literal dot stays inside its segment and every segment starts a new
+/// reference for [`embeds_url_userinfo`].
+fn segmented_body_path(path: &str) -> String {
     let mut decoded = String::with_capacity(path.len());
     let mut escape = false;
     for character in path.chars() {
@@ -1312,6 +1299,8 @@ fn decode_body_path(path: &str) -> String {
             escape = false;
         } else if character == '\\' {
             escape = true;
+        } else if character == '.' {
+            decoded.push(char::from(SEGMENT_BREAK));
         } else {
             decoded.push(character);
         }
@@ -1322,6 +1311,12 @@ fn decode_body_path(path: &str) -> String {
     decoded
 }
 
+/// The segment boundary [`segmented_body_path`] writes: a byte that is not a
+/// scheme or path character, so a scheme and a reference start right after
+/// it, while an authority scan reads across it (userinfo split by a segment
+/// dot, `cfg.https:user.name:pass@host`, is still found).
+const SEGMENT_BREAK: u8 = 0;
+
 /// The WHATWG special schemes whose URLs carry userinfo. Their authority may
 /// follow any run of `/` and `\` after the colon, none included
 /// (`https:user:pass@host`), and `\` also ends it.
@@ -1330,21 +1325,19 @@ const USERINFO_SPECIAL_SCHEMES: [&str; 5] = ["http", "https", "ws", "wss", "ftp"
 /// Whether a URL with userinfo (an `@` in its authority, even with an empty
 /// user) starts anywhere in `text`, as a WHATWG URL parser would read it from
 /// that point: tabs and newlines dropped and schemes in any case. A scheme is
-/// the run of scheme characters before a `:`, read from the start of the run.
-/// A special scheme is that whole run; with `segments` (a body rule path,
-/// where the gateway reads each dot-separated segment on its own) it may also
-/// be the part of the run after a `.`, so a parent field prefix such as
-/// `cfg.` does not hide it. Its authority follows any run of `/` or `\` and
-/// ends at `/`, `\`, `?` or `#`. Any other scheme (`web+https`, `cfg.https`
-/// outside a body path, even an empty or numeric run) needs `//`, and its
-/// authority ends at `/`, `?` or `#`; `file` has no userinfo. A
-/// network-path reference (`//user:pass@host`, no scheme) counts too. So an
-/// `@` in a
-/// path, query or fragment is not userinfo, and a scheme read as special at
-/// a segment start is not also read as a custom one. Linear: authorities are
-/// scanned left to right, and a scan is reused while the next one starts
-/// inside it.
-fn embeds_url_userinfo(text: &str, segments: bool) -> bool {
+/// the whole run of scheme characters before a `:`. A special scheme's
+/// authority follows any run of `/` or `\` and ends at `/`, `\`, `?` or `#`.
+/// Any other scheme (`web+https`, `cfg.https`, even an empty or numeric run)
+/// needs `//`, and its authority ends at `/`, `?` or `#`; `file` has no
+/// userinfo. A network-path reference (`//user:pass@host`, no scheme) counts
+/// where a reference starts (see below). Every authority also ends where the
+/// reference does ([`ends_reference`]: whitespace, `<`, `"` and the like), so
+/// `https://example <contact@example>` has no userinfo. For a body path,
+/// pass [`segmented_body_path`]: each segment then starts a new reference,
+/// and an authority reads across segment breaks. So an `@` in a path, query
+/// or fragment is not userinfo. Linear: authorities are scanned left to
+/// right, and a scan is reused while the next one starts inside it.
+fn embeds_url_userinfo(text: &str) -> bool {
     let plain: Vec<u8> = text
         .bytes()
         .filter(|c| !matches!(c, b'\t' | b'\n' | b'\r'))
@@ -1361,7 +1354,9 @@ fn embeds_url_userinfo(text: &str, segments: bool) -> bool {
                 let stop = plain[start..]
                     .iter()
                     .position(|&c| {
-                        matches!(c, b'@' | b'/' | b'?' | b'#') || (special && c == b'\\')
+                        matches!(c, b'@' | b'/' | b'?' | b'#')
+                            || (special && c == b'\\')
+                            || (c != SEGMENT_BREAK && ends_reference(c))
                     })
                     .map_or(plain.len(), |offset| start + offset);
                 *cache = Some((start, stop));
@@ -1381,13 +1376,10 @@ fn embeds_url_userinfo(text: &str, segments: bool) -> bool {
         let run = &plain[run_start..colon];
         run_start = colon + 1;
         let after = &plain[colon + 1..];
-        let special = USERINFO_SPECIAL_SCHEMES.iter().any(|scheme| {
-            run.len() >= scheme.len()
-                && run.ends_with(scheme.as_bytes())
-                && (run.len() == scheme.len()
-                    || (segments && run[run.len() - scheme.len() - 1] == b'.'))
-        });
-        if special {
+        if USERINFO_SPECIAL_SCHEMES
+            .iter()
+            .any(|scheme| run == scheme.as_bytes())
+        {
             let slashes = after
                 .iter()
                 .take_while(|&&c| c == b'/' || c == b'\\')
@@ -1401,20 +1393,16 @@ fn embeds_url_userinfo(text: &str, segments: bool) -> bool {
     }
     // Network-path references (`//user:pass@host`, RFC 3986 §4.2): a run of
     // two or more `/` or `\` where a reference starts, outside any URL
-    // already open. A URL opens at a scheme's colon (whose authority is read
-    // above), at any slash, `?` or `#` (a relative reference's path, query or
-    // fragment: `profile//x@y`, `p?next=//x@y`), and stays open through every
-    // character a URL can hold ([`is_url_char`]: an IPv6 host's brackets, a
-    // path's parentheses and quotes, a query's `=`), so a double slash in its
-    // path, query or fragment (`https://[::1]//fields@v2`) is not an
-    // authority. A space, `"`, `<`, a non-ASCII byte and the like close it,
-    // and so does a body path segment start with `segments`. Outside a URL, a
-    // run starts a reference at the start of the text, at a segment start, or
-    // after anything but a path segment character (`(//u@h)`, `'//u@h'` and
-    // `x=//u@h` are references). A run holding a `\` only reads as one
-    // against a special base, whose authority also ends at `\`; a run of `/`
-    // alone is read with the other terminators, which find any `@` the
-    // special reading would.
+    // already open. A URL opens at a `:`, `?` or `#` or at any slash (a
+    // scheme's or a relative reference's path, query or fragment:
+    // `profile//x@y`, `p?next=//x@y`, `https://[::1]//x@y`) and stays open
+    // until the reference ends ([`ends_reference`]) or a body path segment
+    // starts. Outside a URL, a run starts a reference at the start of the
+    // text or after anything but a path segment character (`(//u@h)`,
+    // `'//u@h'` and `x=//u@h` are references). A run holding a `\` only reads
+    // as one against a special base, whose authority also ends at `\`; a run
+    // of `/` alone is read with the other terminators, which find any `@`
+    // the special reading would.
     let segment_char =
         |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.' | b'_' | b'~' | b'%');
     let mut open = false;
@@ -1422,7 +1410,7 @@ fn embeds_url_userinfo(text: &str, segments: bool) -> bool {
     while at < plain.len() {
         let c = plain[at];
         if c != b'/' && c != b'\\' {
-            if (segments && c == b'.') || !is_url_char(c) {
+            if ends_reference(c) {
                 open = false;
             } else if matches!(c, b':' | b'?' | b'#') {
                 open = true;
@@ -1435,17 +1423,9 @@ fn embeds_url_userinfo(text: &str, segments: bool) -> bool {
             .take_while(|&&c| c == b'/' || c == b'\\')
             .count();
         let end = at + length;
-        let reference_start = length >= 2
-            && !open
-            && (at == 0 || {
-                let before = plain[at - 1];
-                (segments && before == b'.') || !segment_char(before)
-            });
-        if reference_start {
-            let backslash = plain[at..end].contains(&b'\\');
-            if authority_has_at(end, backslash) {
-                return true;
-            }
+        let reference_start = length >= 2 && !open && (at == 0 || !segment_char(plain[at - 1]));
+        if reference_start && authority_has_at(end, plain[at..end].contains(&b'\\')) {
+            return true;
         }
         open = true;
         at = end;
@@ -1453,11 +1433,13 @@ fn embeds_url_userinfo(text: &str, segments: bool) -> bool {
     false
 }
 
-/// Whether a URL can hold `c`: an RFC 3986 `pchar` (unreserved, `%`,
-/// sub-delims, `:` or `@`), `/`, `\`, `?`, `#`, or an IP-literal's `[` and
-/// `]`.
-fn is_url_char(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || b"-._~%!$&'()*+,;=:@/\\?#[]".contains(&c)
+/// Whether a URL reference written in text ends at `c`: an ASCII control
+/// character (a [`SEGMENT_BREAK`] included), a space, or a character a URL
+/// never holds unencoded and prose uses around one (`"`, `<`, `>`, `` ` ``,
+/// `{`, `}`, `|`, `^`). Anything else, non-ASCII included, a URL parser
+/// keeps (percent-encoding it if need be).
+fn ends_reference(c: u8) -> bool {
+    c <= b' ' || c == 0x7f || b"\"<>`{}|^".contains(&c)
 }
 
 /// Whether `keep` holds for every segment of a body rule path, split as the
@@ -2034,11 +2016,15 @@ mod tests {
 
     #[test]
     fn url_userinfo_scan_is_linear_and_reads_network_paths() {
-        assert!(embeds_url_userinfo("//user:pass@host", false));
-        assert!(embeds_url_userinfo("cfg.\\\\user@host", true));
-        assert!(!embeds_url_userinfo("//cdn.example/profile/@id", false));
-        assert!(embeds_url_userinfo("see //user@host", false));
-        assert!(embeds_url_userinfo("<//user@host>", false));
+        let body = |path: &str| embeds_url_userinfo(&segmented_body_path(path));
+        assert!(embeds_url_userinfo("//user:pass@host"));
+        // A written `\\` is one escaped backslash; a network path needs two.
+        assert!(body("cfg.\\\\\\\\user@host"));
+        assert!(!body("cfg.\\\\user@host"));
+        assert!(body("cfg.https:user.name:pass@host"));
+        assert!(!embeds_url_userinfo("//cdn.example/profile/@id"));
+        assert!(embeds_url_userinfo("see //user@host"));
+        assert!(embeds_url_userinfo("<//user@host>"));
         // Delimited references outside a URL.
         for text in [
             "('//user:pass@host')",
@@ -2047,11 +2033,12 @@ mod tests {
             "(//user@host)",
             "https://example/ //user@host",
         ] {
-            assert!(embeds_url_userinfo(text, false), "{text}");
-            assert!(embeds_url_userinfo(text, true), "{text}");
+            assert!(embeds_url_userinfo(text), "{text}");
+            assert!(body(text), "{text}");
         }
         // A double slash inside a URL's path, query or fragment, or a
-        // relative path, is not a new authority.
+        // relative path, is not a new authority; nor is text after the
+        // reference ends.
         for text in [
             "https://schema.example/profile//fields@v2",
             "//cdn.example/profile//fields@v2",
@@ -2060,29 +2047,33 @@ mod tests {
             "https://[2001:db8::1]//fields@v2",
             "//[2001:db8::1]//fields@v2",
             "https://schema.example/p('//fields@v2')",
+            "//schema.example <contact@example.invalid>",
+            "https://schema.example <contact@example.invalid>",
+            "https://schema.example\t<contact@example.invalid>",
         ] {
-            assert!(!embeds_url_userinfo(text, false), "{text}");
-            assert!(!embeds_url_userinfo(text, true), "{text}");
+            assert!(!embeds_url_userinfo(text), "{text}");
+            assert!(!body(text), "{text}");
         }
-        assert!(!embeds_url_userinfo(
-            "https://schema.example\\profile\\@id",
-            false
-        ));
+        // A literal (escaped) dot stays inside its body path segment.
+        assert!(!body("https://schema\\.example\\.//fields@v2"));
+        assert!(body("https://schema.example.//user@host"));
+        assert!(!embeds_url_userinfo("https://schema.example\\profile\\@id"));
         // Long runs of slashes, schemes and authorities finish promptly.
         for long in [
             "/".repeat(1 << 20),
             "//a".repeat(1 << 19),
             "https://".repeat(1 << 18),
             "x://a/".repeat(1 << 18),
+            "a.".repeat(1 << 19),
         ] {
-            assert!(!embeds_url_userinfo(&long, true));
-            assert!(!embeds_url_userinfo(&long, false));
+            assert!(!embeds_url_userinfo(&long));
+            assert!(!body(&long));
         }
         // A reference after a long run of interior double slashes is found;
         // the run itself is a path, not authorities.
         let interior = "//a/".repeat(1 << 18);
-        assert!(!embeds_url_userinfo(&format!("{interior}/u@h"), false));
-        assert!(embeds_url_userinfo(&format!("{interior} //u@h"), false));
+        assert!(!embeds_url_userinfo(&format!("{interior}/u@h")));
+        assert!(embeds_url_userinfo(&format!("{interior} //u@h")));
     }
 
     /// #801: transformer and mesh request-transform rule names are names,
@@ -2534,16 +2525,56 @@ mod tests {
                 false,
                 true,
             ),
-            // The gateway's export redaction is never a name.
+            // Literal redaction-shaped names from an authoritative source are
+            // names; import refuses a redacted export's fingerprints itself.
             (
                 "request_transformer",
                 serde_json::json!({"operation": "remove", "target": "query", "key": "hmac-sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}),
-                false,
+                true,
                 true,
             ),
             (
                 "response_transformer",
                 serde_json::json!({"operation": "remove", "target": "body", "key": "[REDACTED]"}),
+                true,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "[REDACTED]"}),
+                true,
+                true,
+            ),
+            // A literal dot stays inside its body path segment; a reference
+            // ends where the surrounding text starts.
+            (
+                "response_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "https://schema\\.example\\.//fields@v2"}),
+                true,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "//schema.example <contact@example.invalid>"}),
+                true,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "https://schema.example <contact@example.invalid>"}),
+                true,
+                true,
+            ),
+            // A backslash before an authentication scheme is its boundary.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "x\\Bearer opaque-material-0801"}),
+                false,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "user.x\\Basic dXNlcjpwYXNz"}),
                 false,
                 true,
             ),

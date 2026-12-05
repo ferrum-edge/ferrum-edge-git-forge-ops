@@ -3825,22 +3825,67 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             "{rule}: {blockers:#?}"
         );
     }
-    // What a viewer export or backup writes in place of a redacted `key` (a
-    // fingerprint, or a marker) is refused before anything is staged, even
-    // with the plugin's plaintext allowance: the original name is gone.
+    // An authoritative source (no export `redaction` section) keeps literal
+    // names spelled like the gateway's redaction: a query parameter named
+    // `[REDACTED]` or a fingerprint-shaped name imports without an allowance
+    // and passes the plan/apply audit.
+    let fingerprint =
+        "hmac-sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let literal_rules = serde_json::json!([
+        {"operation": "remove", "target": "query", "key": "[REDACTED]"},
+        {"operation": "remove", "target": "query", "key": fingerprint},
+        {"operation": "rename", "target": "query", "key": "q", "new_key": "[REDACTED]"}
+    ]);
+    let mut config = make_test_config();
+    config.plugin_configs.push(plugin(
+        "literal",
+        "request_transformer",
+        literal_rules.clone(),
+    ));
+    std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
+    let output = destination.path().join("literal");
+    gitforgeops::import::from_file::import_from_file(
+        &backup_path,
+        &output,
+        None,
+        &strict_passthrough(),
+        &[],
+    )
+    .expect("literal names from an authoritative source import");
+    let written = std::fs::read_to_string(output.join("ferrum/plugins/literal.yaml")).unwrap();
+    assert!(
+        written.contains("[REDACTED]") && written.contains(fingerprint),
+        "{written}"
+    );
+    let findings = gitforgeops::diff::security::audit_security(&config);
+    let blockers = gitforgeops::diff::security::security_blockers(&findings);
+    assert!(
+        blockers
+            .iter()
+            .all(|finding| !finding.message.contains("Literal plugin-config secret")),
+        "{blockers:#?}"
+    );
+
+    // A redacted `GET /config/export` (its `redaction` section present)
+    // fingerprints every rule name: those are refused before anything is
+    // staged, even with the plugin's plaintext allowance.
+    let redacted_export = |config: &gitforgeops::config::schema::GatewayConfig| {
+        let mut document = serde_json::to_value(config).unwrap();
+        document["redaction"] = serde_json::json!({
+            "fingerprint_algorithm": "hmac-sha256",
+            "fingerprint_prefix": "hmac-sha256:",
+            "fingerprint_key_id": "0123456789abcdef",
+        });
+        serde_json::to_string(&document).unwrap()
+    };
     for (rule, path) in [
         (
-            serde_json::json!({"operation": "remove", "target": "query",
-                               "key": "hmac-sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}),
-            "config.rules.[0].key",
-        ),
-        (
-            serde_json::json!({"operation": "remove", "target": "query", "key": "[REDACTED]"}),
+            serde_json::json!({"operation": "remove", "target": "query", "key": fingerprint}),
             "config.rules.[0].key",
         ),
         (
             serde_json::json!({"operation": "rename", "target": "header", "key": "x-id",
-                               "new_key": "hmac-sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}),
+                               "new_key": fingerprint}),
             "config.rules.[0].new_key",
         ),
     ] {
@@ -3850,7 +3895,7 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             "request_transformer",
             serde_json::json!([rule]),
         ));
-        std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
+        std::fs::write(&backup_path, redacted_export(&config)).unwrap();
         for allowance in [vec![], vec!["request_transformer".to_string()]] {
             let output = destination.path().join("redacted");
             let bundle = destination.path().join("redacted-bundle.json");
@@ -3861,10 +3906,10 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
                 &strict_passthrough(),
                 &allowance,
             )
-            .expect_err("a redacted rule name is never imported")
+            .expect_err("a redacted export's rule name is never imported")
             .to_string();
             assert!(
-                error.contains("redacted on export")
+                error.contains("key fingerprints")
                     && error.contains(path)
                     && error.contains("unredacted backup"),
                 "{error}"
@@ -3873,9 +3918,7 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
         }
     }
     // The refusal is bounded: paths are capped per plugin with a count of
-    // the rest, and a backup-sourced ID is sanitized once, not copied raw.
-    let fingerprint =
-        "hmac-sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    // the rest, and a source ID is sanitized once, not copied raw.
     let rules: Vec<_> = (0..60)
         .map(|_| serde_json::json!({"operation": "remove", "target": "query", "key": fingerprint}))
         .collect();
@@ -3885,7 +3928,7 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
         "request_transformer",
         serde_json::json!(rules),
     ));
-    std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
+    std::fs::write(&backup_path, redacted_export(&config)).unwrap();
     let output = destination.path().join("bounded");
     let error = gitforgeops::import::from_file::import_from_file(
         &backup_path,

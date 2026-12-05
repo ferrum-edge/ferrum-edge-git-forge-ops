@@ -110,6 +110,10 @@ pub(crate) struct ImportInventory {
     /// declaration; see
     /// [`reject_live_marker_trigger_operands`].
     pub live_source: bool,
+    /// The source is a redacted `GET /config/export` document (it carries the
+    /// export's `redaction` section), whose rule names are key fingerprints;
+    /// see [`reject_import_redacted_rule_names`].
+    pub redacted_export: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -595,7 +599,9 @@ pub(crate) fn split_config_with_inventory(
     reject_import_unknown_credential_types(&safe_config)?;
     crate::config::schema::validate_credential_entry_shapes(&safe_config)?;
     reject_import_trigger_placeholders(&safe_config)?;
-    reject_import_redacted_rule_names(&safe_config)?;
+    if inventory.redacted_export {
+        reject_import_redacted_rule_names(&safe_config)?;
+    }
     if inventory.live_source {
         reject_live_marker_trigger_operands(&safe_config)?;
     }
@@ -957,12 +963,13 @@ fn reject_import_trigger_placeholders(config: &GatewayConfig) -> crate::error::R
     Ok(())
 }
 
-/// Refuse a transformer or mesh rule name that holds the gateway's export
-/// redaction: a viewer `GET /config/export` replaces every rule `key` with an
-/// `hmac-sha256:` fingerprint, and a backup may carry a `[REDACTED]` marker.
-/// The original name cannot be recovered from either, and publishing one
-/// would make the rule act on the fingerprint, so no plaintext allowance
-/// accepts it (#801). Names paths, never values.
+/// In a redacted `GET /config/export` document, refuse a transformer or mesh
+/// rule name that is a key fingerprint: the export replaces every rule `key`
+/// with an `hmac-sha256:` fingerprint, the original name cannot be recovered
+/// from it, and publishing it would make the rule act on the fingerprint, so
+/// no plaintext allowance accepts it (#801). An authoritative source (`GET
+/// /backup`, a repository export) keeps a literal name of any spelling.
+/// Names paths, never values.
 fn reject_import_redacted_rule_names(config: &GatewayConfig) -> crate::error::Result<()> {
     let mut message = String::new();
     let mut listed = 0usize;
@@ -1007,8 +1014,8 @@ fn reject_import_redacted_rule_names(config: &GatewayConfig) -> crate::error::Re
         message.push_str(&format!("\n  [{omitted} more PluginConfigs]"));
     }
     Err(crate::error::Error::Config(format!(
-        "refusing to import: these rule names are a value Ferrum Edge redacted on export \
-         (a key fingerprint or the [REDACTED] marker), not the name the rule acts on. \
+        "refusing to import: these rule names are key fingerprints a redacted Ferrum Edge \
+         `GET /config/export` wrote in place of the name the rule acts on. \
          The original names cannot be recovered from this input, and \
          --allow-plaintext-plugin-config does not accept them. Import from an unredacted \
          backup instead (`GET /backup` with the admin credential). Nothing has been written.\

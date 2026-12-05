@@ -1349,16 +1349,20 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
   ones absent) and a string in that target's name syntax (`is_rule_name`:
   `HeaderName::from_bytes` for headers; query names without CR/LF, empty
   included; body paths with no empty segment or, in a rename, an index; a
-  rename needs both names valid; never URL userinfo (any URL starting in it,
-  `embeds_url_userinfo`: a special scheme is the whole scheme run, or in a
-  body path the part after a `.`; other schemes need `//`; scheme-less
-  `//user@host` network paths count where a reference starts) or a credential
-  shape anywhere in it, `display::embeds_credential_shape`, which finds
-  compact JOSE by decoding each part for an `alg` member name, escapes
-  included, and `Bearer`/`Basic` only where the scheme starts a word). A rule name that is
-  wholly a `hmac-sha256:` fingerprint or `[REDACTED]` (Edge's name
-  projection replaces the whole field; `redacted_rule_name_paths`) is
-  refused by import before staging, with no allowance (#801); their sibling `value` is still judged. Shape checks only: Edge's own rule checks still run in `validate`.
+  rename needs both names valid; never URL userinfo in a query name or body
+  path (any URL starting in it, `embeds_url_userinfo`: a special scheme is
+  the whole scheme run; other schemes need `//`; scheme-less `//user@host`
+  network paths count where a reference starts, outside an open URL; an
+  authority ends where the reference does, `ends_reference`; body paths are
+  scanned as `segmented_body_path`, escapes decoded and each unescaped `.` a
+  segment break) or a credential shape anywhere in it,
+  `display::embeds_credential_shape`, which finds compact JOSE by decoding
+  each part for an `alg` member name, escapes included, and `Bearer`/`Basic`
+  only where the scheme starts a word, as written or with backslashes
+  dropped). Redaction-shaped literals are names; import refuses a rule name
+  that is a key fingerprint only in a redacted `/config/export` document
+  (`redaction` section; `redacted_rule_name_paths`), before staging, with no
+  allowance (#801); their sibling `value` is still judged. Shape checks only: Edge's own rule checks still run in `validate`.
   `export_redacted_paths` keeps each `key` there as a site, because Edge's
   `/config/export` name heuristic fingerprints any field spelled `key`.
 - Custom plugins: heuristic matches are brokered; unflagged strings need review.
