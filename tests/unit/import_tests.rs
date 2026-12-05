@@ -3589,8 +3589,10 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             {"operation": "remove", "target": "query", "key": ""},
             {"operation": "rename", "target": "query", "key": "q", "new_key": ""},
             {"operation": "remove", "target": "query", "key": "page\tsize"},
-            // An `@` in a URL path is not userinfo.
-            {"operation": "remove", "target": "query", "key": "https://schema.example/profile/@id"}
+            // An `@` in a URL path is not userinfo, and `sftp` is not `ftp`.
+            {"operation": "remove", "target": "query", "key": "https://schema.example/profile/@id"},
+            {"operation": "remove", "target": "query", "key": "https:\\schema.example\\profile\\@id"},
+            {"operation": "remove", "target": "query", "key": "sftp:owner@example.invalid"}
         ]),
     ));
     std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
@@ -3714,6 +3716,23 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
         (
             serde_json::json!({"operation": "remove", "target": "body",
                                "key": "cfg_data.redis:\t//synthetic.user:transformer-0801@example.invalid"}),
+            "rules.[0].key",
+        ),
+        // What a viewer export or backup writes in place of a redacted
+        // `key`: a fingerprint, or a placeholder.
+        (
+            serde_json::json!({"operation": "remove", "target": "query",
+                               "key": "hmac-sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}),
+            "rules.[0].key",
+        ),
+        (
+            serde_json::json!({"operation": "remove", "target": "body", "key": "user.[REDACTED]"}),
+            "rules.[0].key",
+        ),
+        // Userinfo whose dot a body path escapes.
+        (
+            serde_json::json!({"operation": "remove", "target": "body",
+                               "key": "cfg.https:synthetic\\.user:transformer-0801@example"}),
             "rules.[0].key",
         ),
         // A JWT whose `alg` member name is written with JSON escapes.

@@ -1353,7 +1353,8 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
   decoded body segment, or any URL embedded in it, `embeds_url_userinfo`) or
   a credential shape anywhere in it, `display::embeds_credential_shape`,
   which finds compact JOSE by decoding each part for an `alg` member name,
-  escapes included) (#801); their sibling `value` is still
+  escapes included; never an `hmac-sha256:` fingerprint or `[REDACTED…]`
+  placeholder, which a viewer export writes for each `key`) (#801); their sibling `value` is still
   judged. Shape checks only: Edge's own rule checks still run in `validate`.
   `export_redacted_paths` keeps each `key` there as a site, because Edge's
   `/config/export` name heuristic fingerprints any field spelled `key`.

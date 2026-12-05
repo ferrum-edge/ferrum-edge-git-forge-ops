@@ -780,8 +780,10 @@ unchanged. File-mode drift jobs still skip before receiving gateway credentials.
   including URL userinfo (also behind a parent field prefix, or split by a
   dot), a JWT or other compact JWS/JWE (recognized by the `alg` its
   protected header names), a GitHub token or a `Bearer …` value anywhere in a
-  name (split by body path `\.` escapes included), is judged like any other
-  secret-looking value. These checks
+  name (split by body path `\.` escapes included), or the gateway's export
+  redaction (an `hmac-sha256:` fingerprint or a `[REDACTED…]` placeholder,
+  which a viewer export writes for every rule `key`), is judged like any
+  other secret-looking value. These checks
   cover the rule's shape and name syntax only: the gateway's own rules, such
   as refusing a gateway-owned header destination, are applied when
   `validate` loads the config. A credential with no

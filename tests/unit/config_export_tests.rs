@@ -1620,3 +1620,44 @@ fn visible_trigger_predicates_are_excluded_from_the_generic_secret_scan() {
     assert_eq!(diffs[0].id, "partner");
     assert_eq!(diffs[0].details[0].field, "trigger");
 }
+
+/// #801: a viewer export fingerprints every transformer rule `key`, so an
+/// imported export must not turn the fingerprint into a rule name. The
+/// fingerprint stays secret-looking and import refuses it without the
+/// allowance, writing nothing.
+#[test]
+fn importing_a_viewer_export_never_treats_a_key_fingerprint_as_a_name() {
+    let plugins = json!([{
+        "id": "query-cleanup",
+        "plugin_name": "request_transformer",
+        "namespace": "ferrum",
+        "scope": "global",
+        "enabled": true,
+        "config": {"rules": [
+            {"operation": "remove", "target": "query", "key": fp('a')}
+        ]},
+    }]);
+    let source = tempfile::tempdir().unwrap();
+    let export_path = source.path().join("export.json");
+    std::fs::write(
+        &export_path,
+        serde_json::to_string(&document("ferrum", KEY_ID, json!([]), plugins)).unwrap(),
+    )
+    .unwrap();
+    let output = source.path().join("resources");
+    let error = gitforgeops::import::from_file::import_from_file(
+        &export_path,
+        &output,
+        None,
+        &gitforgeops::import::ImportPassthroughPolicy::strict(),
+        &[],
+    )
+    .expect_err("a fingerprint at a rule name needs the allowance")
+    .to_string();
+    assert!(
+        error.contains("refusing to import plaintext plugin config")
+            && error.contains("rules.[0].key"),
+        "{error}"
+    );
+    assert!(!output.exists());
+}

@@ -24,11 +24,13 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   dot splits it, as in `cfg.https:user.name:pass@host`) or a recognizable
   credential shape (a JWT or other compact JWS/JWE, found by the `alg` its
   protected header names; a GitHub token; a word after `Bearer`) anywhere in
-  it, including split by body path `\.` escapes, a rule that fails these local
-  shape checks, an invalid header name or a malformed body path still needs
-  the allowance and is still a literal-secret finding. The gateway's own
-  rules, such as refusing a gateway-owned header destination, are not repeated
-  here; `validate` applies them when it loads the config. A credential with no
+  it, including split by body path `\.` escapes, the gateway's export
+  redaction (an `hmac-sha256:` fingerprint or a `[REDACTED…]` placeholder, as
+  a viewer export writes for every `key`), a rule that fails these local shape
+  checks, an invalid header name or a malformed body path still needs the
+  allowance and is still a literal-secret finding. The gateway's own rules,
+  such as refusing a gateway-owned header destination, are not repeated here;
+  `validate` applies them when it loads the config. A credential with no
   recognizable shape pasted into a name field cannot be told from a name.
   Value handling is unchanged; only ordinary rule names stop requiring
   `--allow-plaintext-plugin-config` (another field of the same plugin still
