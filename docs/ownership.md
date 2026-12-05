@@ -94,15 +94,18 @@ and print a warning that counts the rows per tool. PR review adds the label to
 the row in the Changes table and the warning to the environment banner. In
 `--format json`, `diff` and `plan` report the same warning as
 `foreign_provisioned_deletion_notice` and the per-tool counts as
-`foreign_provisioned_deletions`, an array of `{"tool": …, "count": …}`. Labels
-are live gateway text, so every display shows at most 64 characters of one,
-with control, bidi and zero-width characters replaced. A blank label names no
-tool. The warning never blocks an apply. If you see it and the other tool still
+`foreign_provisioned_deletions`, an array of `{"tool": …, "count": …}` with
+one entry per distinct label. Labels are live gateway text, so every display
+shows at most 64 characters of one, with control, bidi and zero-width
+characters replaced (two long labels can therefore look alike), and redacts a
+registered secret. In terminal output, a label holding brackets, parentheses,
+commas, quotes, backslashes or edge spaces is printed in double quotes. A blank
+label names no tool. The warning never blocks an apply. If you see it and the other tool still
 manages those rows, do not apply.
 
 Deleting Nexus rows is not cleanly reversible. The published APIs answer
-`404`. Restoring an Edge backup taken before the prune keeps client
-credentials working. Without one, Nexus's repair
+`404`. Restoring an Edge backup taken before the prune brings the rows back
+with the credentials they held at that point. Without one, Nexus's repair
 (`POST /api/admin/gateway/repair`, then "Restore gateway deployment" per API)
 recreates each client consumer but revokes every credential it held, so every
 client must issue new keys. As long as the namespace stays exclusive, the next
@@ -141,8 +144,12 @@ If an exclusive apply already deleted Nexus rows:
    restoring anything, check that `gitforgeops plan --env <env>` shows no
    `DELETE` carrying `[provisioned-by: ferrum-nexus]` and that
    `.state/<env>.json` records no Nexus row.
-2. If you have an Edge backup taken before the prune, restore it: that keeps
-   client credentials working.
+2. If you have an Edge backup taken before the prune, restoring it brings the
+   consumers back with the credentials they held then. It is a point-in-time
+   rollback: keys revoked or rotated since come back too. Follow Nexus's
+   [backup and restore runbook](https://github.com/ferrum-edge/ferrum-nexus/blob/main/docs/operations.md#5-backup-and-restore),
+   which covers paired state and reapplying later revocations before
+   reopening.
 3. Otherwise follow the Nexus recovery in its operations guide ("Retargeting
    or rebuilding Ferrum Edge": the gateway repair, then "Restore gateway
    deployment" per API). The repair revokes the credentials of every consumer

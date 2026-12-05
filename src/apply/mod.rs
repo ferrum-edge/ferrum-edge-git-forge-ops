@@ -9,9 +9,9 @@ pub use api_target::{
     incremental_consumer_rename_notice, incremental_plugin_attach_notice, incremental_prune_notice,
     large_prune_exceeds_threshold, operation_rank, order_diffs, order_incremental_diffs,
     pending_create_assertion_diffs, preflight_api_apply, preserve_spec_owned_graph,
-    spec_owned_skip_messages, stale_view_block, validate_no_desired_spec_tags, AdoptionCandidate,
-    AppliedOp, ApplyOptions, ApplyResult, BlockedNamespaces, FOREIGN_DELETION_ADVICE,
-    MAX_PROVISIONER_DISPLAY_CHARS,
+    spec_owned_skip_messages, stale_view_block, terminal_provisioner,
+    validate_no_desired_spec_tags, AdoptionCandidate, AppliedOp, ApplyOptions, ApplyResult,
+    BlockedNamespaces, FOREIGN_DELETION_ADVICE, MAX_PROVISIONER_DISPLAY_CHARS,
 };
 pub use file_target::{
     apply_file, apply_mesh_file, ensure_distinct_publication_paths, plan_mesh_publication,

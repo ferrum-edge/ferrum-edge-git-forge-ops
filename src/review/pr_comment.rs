@@ -956,7 +956,10 @@ pub fn render_foreign_provisioned_deletions(diffs: &[ResourceDiff]) -> String {
     let mut tools = String::new();
     let mut listed = 0;
     for (tool, count) in &by_tool {
-        let item = format!("{} ({count})", bounded_inline_code(tool));
+        let item = format!(
+            "{} ({count})",
+            bounded_inline_code(&crate::apply::display_provisioner(tool))
+        );
         let separator = if listed == 0 { "" } else { ", " };
         if listed > 0 && tools.len() + separator.len() + item.len() > FOREIGN_DELETION_LIST_BYTES {
             break;

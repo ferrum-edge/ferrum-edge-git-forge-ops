@@ -1035,7 +1035,7 @@ fn print_security_findings(findings: &[diff::SecurityFinding]) {
 /// provisioned, so previews attribute every row a prune would remove.
 fn provisioner_suffix(d: &diff::ResourceDiff) -> String {
     d.foreign_provisioner()
-        .map(|tool| format!(" [provisioned-by: {}]", apply::display_provisioner(tool)))
+        .map(|tool| format!(" [provisioned-by: {}]", apply::terminal_provisioner(tool)))
         .unwrap_or_default()
 }
 

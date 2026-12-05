@@ -417,12 +417,15 @@ pub const MAX_PROVISIONER_DISPLAY_CHARS: usize = 64;
 /// A live `provisioned-by` label as one bounded, inert line of text.
 ///
 /// The label is untrusted gateway text. Every display of it (terminal, JSON,
-/// PR review) goes through here: it is cut to
-/// [`MAX_PROVISIONER_DISPLAY_CHARS`], controls, bidi overrides and isolates and
-/// zero-width characters become U+FFFD so the text can neither add a line nor
-/// reorder one, and a workflow-command introducer is neutralized.
+/// PR review) goes through here. It is first quoted as peer text
+/// ([`crate::display::peer_text`]: a registered secret is redacted, a
+/// hazardous one withheld), then cut to [`MAX_PROVISIONER_DISPLAY_CHARS`];
+/// controls, bidi overrides and isolates and zero-width characters become
+/// U+FFFD so the text can neither add a line nor reorder one, and a
+/// workflow-command introducer is neutralized. Decisions read the raw label.
 pub fn display_provisioner(tool: &str) -> String {
-    let mut characters = tool.chars();
+    let peer = crate::display::peer_text(tool);
+    let mut characters = peer.chars();
     let mut shown: String = characters
         .by_ref()
         .take(MAX_PROVISIONER_DISPLAY_CHARS)
@@ -441,25 +444,48 @@ pub fn display_provisioner(tool: &str) -> String {
     crate::diagnostics::sanitize(&shown)
 }
 
+/// [`display_provisioner`] for a terminal line that puts the label between
+/// its own delimiters (`[provisioned-by: …]`, `tool (count), …`).
+///
+/// A label made of ordinary name characters prints as is. One that holds a
+/// delimiter, a quote, a backslash or edge whitespace prints in double quotes
+/// with `"` and `\` escaped, so a reader can always tell where it ends.
+pub fn terminal_provisioner(tool: &str) -> String {
+    let shown = display_provisioner(tool);
+    let plain = !shown.is_empty()
+        && shown.trim() == shown
+        && !shown
+            .chars()
+            .any(|c| matches!(c, '[' | ']' | '(' | ')' | ',' | '"' | '\\'));
+    if plain {
+        shown
+    } else {
+        format!("\"{}\"", shown.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+}
+
 /// Tools other than GitForgeOps whose rows the previewed deletions remove,
-/// with how many rows each, keyed by the label's [`display_provisioner`]
-/// form.
+/// with how many rows each, keyed by the raw `provisioned-by` label. Render
+/// keys with [`display_provisioner`] or [`terminal_provisioner`].
 pub fn foreign_provisioned_deletions(diffs: &[ResourceDiff]) -> BTreeMap<String, usize> {
     let mut by_tool = BTreeMap::new();
     for tool in diffs.iter().filter_map(ResourceDiff::foreign_provisioner) {
-        *by_tool.entry(display_provisioner(tool)).or_insert(0) += 1;
+        *by_tool.entry(tool.to_string()).or_insert(0) += 1;
     }
     by_tool
 }
 
 /// [`foreign_provisioned_deletions`] as JSON: an array of
-/// `{"tool": …, "count": …}` objects. Tool names are values, never property
+/// `{"tool": …, "count": …}` objects, one per distinct label, with the label
+/// in its [`display_provisioner`] form. Tool names are values, never property
 /// names, so output scrubbing treats them like any other live text.
 pub fn foreign_provisioned_deletions_json(diffs: &[ResourceDiff]) -> serde_json::Value {
     serde_json::Value::Array(
         foreign_provisioned_deletions(diffs)
             .into_iter()
-            .map(|(tool, count)| serde_json::json!({ "tool": tool, "count": count }))
+            .map(|(tool, count)| {
+                serde_json::json!({ "tool": display_provisioner(&tool), "count": count })
+            })
             .collect(),
     )
 }
@@ -471,7 +497,7 @@ pub fn foreign_provisioned_deletions_json(diffs: &[ResourceDiff]) -> serde_json:
 /// namespace). The warning makes the attribution visible before the run, the
 /// one point where an operator sharing a namespace with Ferrum Nexus or
 /// another tool can still switch to `shared` ownership. Tool names are in
-/// their [`display_provisioner`] form, so the result is one line.
+/// their [`terminal_provisioner`] form, so the result is one line.
 pub fn foreign_provisioned_deletion_notice(diffs: &[ResourceDiff]) -> Option<String> {
     let by_tool = foreign_provisioned_deletions(diffs);
     if by_tool.is_empty() {
@@ -481,7 +507,7 @@ pub fn foreign_provisioned_deletion_notice(diffs: &[ResourceDiff]) -> Option<Str
     let mut tools = by_tool
         .iter()
         .take(FOREIGN_DELETION_TOOLS_LISTED)
-        .map(|(tool, count)| format!("{tool} ({count})"))
+        .map(|(tool, count)| format!("{} ({count})", terminal_provisioner(tool)))
         .collect::<Vec<_>>()
         .join(", ");
     let omitted = by_tool.len().saturating_sub(FOREIGN_DELETION_TOOLS_LISTED);
@@ -505,9 +531,10 @@ pub const FOREIGN_DELETION_ADVICE: &str = "The label is attribution, not ownersh
      repository. If that tool still manages them, do not apply: give an exclusive namespace \
      `shared` ownership with `incremental` apply, or restore the declarations a shared \
      repository removed. Recovering deleted rows can cost credentials: Ferrum Nexus's repair \
-     recreates a deleted client consumer but revokes the keys it held, while restoring a \
-     usable Edge backup keeps them. See docs/ownership.md, \"Sharing a namespace with other \
-     tools\".";
+     recreates a deleted client consumer but revokes the keys it held, while restoring an Edge \
+     backup taken before the prune brings the rows back as they were then (follow Nexus's \
+     backup and restore runbook for later revocations and rotations). See docs/ownership.md, \
+     \"Sharing a namespace with other tools\".";
 
 /// Everything `apply_api` materializes before its first write.
 #[derive(Default)]

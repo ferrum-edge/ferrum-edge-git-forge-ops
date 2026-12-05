@@ -1013,9 +1013,82 @@ fn json_tool_counts_are_values_the_output_scrubber_redacts() {
             gitforgeops::apply::foreign_provisioned_deletions_json(&result.diffs),
     }))
     .unwrap();
-    assert!(document.contains(canary), "{document}");
+    // Already redacted where the label is rendered (peer text), and a value
+    // the sink scrubs again rather than a property name it would copy.
+    assert!(!document.contains(canary), "{document}");
+    assert!(document.contains(r#""tool": "#), "{document}");
     let shown = gitforgeops::display::scrub_json_text(&document);
     assert!(!shown.contains(canary), "{shown}");
     let parsed: serde_json::Value = serde_json::from_str(&shown).unwrap();
     assert_eq!(parsed["foreign_provisioned_deletions"][0]["count"], 1);
+}
+
+#[test]
+fn terminal_labels_with_delimiters_are_quoted_and_ordinary_ones_are_not() {
+    use gitforgeops::apply::terminal_provisioner;
+
+    assert_eq!(terminal_provisioner("ferrum-nexus"), "ferrum-nexus");
+    assert_eq!(terminal_provisioner("Ferrum Foundry"), "Ferrum Foundry");
+    for (label, shown) in [
+        ("x] fake", r#""x] fake""#),
+        ("a (9), b", r#""a (9), b""#),
+        (r#"q"uo\te"#, r#""q\"uo\\te""#),
+        (" padded", r#"" padded""#),
+    ] {
+        assert_eq!(terminal_provisioner(label), shown, "{label}");
+    }
+
+    // The warning keeps each label's own delimiters inside its quotes.
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![
+        labelled(proxy("a", "nexus"), |p| {
+            p.labels
+                .insert("provisioned-by".to_string(), "x (9), y".to_string());
+        }),
+        labelled(proxy("b", "nexus"), |p| {
+            p.labels
+                .insert("provisioned-by".to_string(), "ferrum-nexus".to_string());
+        }),
+    ]);
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    let notice =
+        gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs).expect("warning");
+    assert!(
+        notice.contains(r#"ferrum-nexus (1), "x (9), y" (1)."#),
+        "{notice}"
+    );
+}
+
+#[test]
+fn counts_are_per_raw_label_even_when_displays_collide() {
+    let prefix = "t".repeat(gitforgeops::apply::MAX_PROVISIONER_DISPLAY_CHARS);
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![
+        labelled(proxy("a", "nexus"), |p| {
+            p.labels
+                .insert("provisioned-by".to_string(), format!("{prefix}-one"));
+        }),
+        labelled(proxy("b", "nexus"), |p| {
+            p.labels
+                .insert("provisioned-by".to_string(), format!("{prefix}-two"));
+        }),
+    ]);
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    let json = gitforgeops::apply::foreign_provisioned_deletions_json(&result.diffs);
+    let entries = json.as_array().unwrap();
+    assert_eq!(entries.len(), 2, "{json}");
+    assert!(entries.iter().all(|e| e["count"] == 1), "{json}");
+}
+
+#[test]
+fn a_label_holding_a_registered_secret_is_redacted_before_it_is_shortened() {
+    // Truncation must not cut a registered value into a fragment the sink no
+    // longer recognizes: the label is quoted as peer text first.
+    gitforgeops::display::enable_display_scrubbing_on_this_thread();
+    let secret = "zq9-live-consumer-key-0123456789abcdef";
+    gitforgeops::display::register_values("test", [secret]).unwrap();
+    let label = format!("{}{secret}", "p".repeat(40));
+    let shown = gitforgeops::apply::display_provisioner(&label);
+    assert!(!shown.contains("zq9-live"), "{shown}");
+    assert!(!shown.contains("0123456789"), "{shown}");
 }

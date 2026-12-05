@@ -13,10 +13,12 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the review's Changes table) and print a warning counting those rows per tool.
   `diff --format json` and `plan --format json` report it as
   `foreign_provisioned_deletion_notice` and `foreign_provisioned_deletions`
-  (an array of `{"tool", "count"}` objects). Labels are untrusted live text:
-  every display bounds each to 64 characters and replaces control, bidi and
-  zero-width characters, the review warning's tool list has a byte budget,
-  and a blank label names no tool. Pruning is unchanged: exclusive mode still deletes every undeclared row in
+  (an array of `{"tool", "count"}` objects, one per distinct label). Labels
+  are untrusted live text: every display quotes them as peer text (registered
+  secrets redacted), bounds each to 64 characters and replaces control, bidi
+  and zero-width characters, terminal output double-quotes a label holding
+  delimiters, the review warning's tool list has a byte budget, and a blank
+  label names no tool. Pruning is unchanged: exclusive mode still deletes every undeclared row in
   an owned namespace, and the warning does not block (#808).
 
 ### Changed
@@ -26,8 +28,8 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `.gitforgeops/config.example.yaml` state that a namespace Ferrum Nexus (or
   another tool) provisions into must use `shared` ownership with
   `incremental` apply, explain why the prune guard does not catch it, when
-  deleted Nexus client consumers lose their credentials (repair) and when they
-  keep them (an Edge backup restore), and how to recover (#808; Nexus side:
+  deleted Nexus client consumers lose their credentials (repair) and what a
+  point-in-time Edge backup restore brings back, and how to recover (#808; Nexus side:
   ferrum-edge/ferrum-nexus#790).
 
 ## [1.0.1] - 2026-12-05
