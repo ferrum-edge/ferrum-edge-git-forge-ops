@@ -5,6 +5,19 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Credential-recipient SSH-key discovery (`GET /users/{login}/keys`, used by
+  `apply` allocation, `rotate` and `export --encrypt-to`) now authenticates
+  with the read-only `GITHUB_TOKEN` when one is set, instead of always using
+  GitHub's anonymous quota of 60 requests per hour shared by every process
+  behind the runner's egress IP. The provisioner token is still never sent
+  there. Without a token, or when GitHub rejects it (401), discovery stays
+  anonymous. An exhausted rate limit (429, or 403 with
+  `x-ratelimit-remaining: 0` or `retry-after`) is reported as such, with when
+  to retry. `rotate.yml` and `materialize-file.yml` now bind the read-only
+  `GITHUB_TOKEN` to the step that delivers (#806).
+
 ## [1.0.1] - 2026-12-05
 
 ### Changed

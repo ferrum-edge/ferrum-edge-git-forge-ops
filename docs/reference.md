@@ -367,7 +367,7 @@ case-insensitive), malformed numbers, zero for the timeout and TTL settings
 | `FERRUM_GITHUB_CONNECT_TIMEOUT_SECS` | `10` | GitHub API connect timeout. |
 | `FERRUM_GITHUB_REQUEST_TIMEOUT_SECS` | `30` | GitHub API request timeout. |
 | `FERRUM_GATEWAY_MAX_RETRIES` | `3` | Admin API retries; `0` disables. See [Retries](apply.md#retries). |
-| `GITHUB_TOKEN`, `GITHUB_REPOSITORY` | — | GitHub API access for reviews, overrides and allocation. |
+| `GITHUB_TOKEN`, `GITHUB_REPOSITORY` | — | GitHub API access for reviews, overrides and allocation. `GITHUB_TOKEN` also authenticates the credential recipient's SSH-key lookup (`apply`, `rotate`, `export --encrypt-to`); without it that lookup is anonymous. |
 | `GITFORGEOPS_PR_NUMBER` | — | PR whose override `plan` and `apply` evaluate, and where allocated credentials are posted (set by the bundled apply workflow; `review` takes `--pr`). |
 | `GITFORGEOPS_ACTOR` | — | Credential recipient during `apply`. |
 | `GITFORGEOPS_ALLOCATION_REVISION` | checked-out commit | Revision allocation records are bound to. |

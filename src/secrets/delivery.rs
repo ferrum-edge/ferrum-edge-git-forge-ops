@@ -83,7 +83,7 @@ pub fn encrypt_for_ssh_recipient(
 
 /// A recipient's first age-compatible SSH public key, discovered once.
 ///
-/// Discovery is an unauthenticated GitHub request walk, so a batch that
+/// Discovery is a rate-limited GitHub request walk, so a batch that
 /// delivers several credentials to one recipient resolves this snapshot once
 /// and encrypts each value locally with [`DeliveryRecipient::encrypt`]. The
 /// snapshot holds only public key material.
@@ -120,11 +120,24 @@ impl DeliveryRecipient {
 /// Returns `Ok(None)` only after all public-key pages were searched without a
 /// usable recipient. Callers refuse credential publication when delivery is
 /// required; incomplete discovery returns an error instead of "no usable keys".
+///
+/// `token` is the read-only workflow token (`GITHUB_TOKEN`), never the
+/// provisioner token: with it the walk spends the token's quota instead of
+/// the anonymous 60-per-hour budget shared by every process behind the same
+/// egress IP. `None` (or a blank token) discovers anonymously. See
+/// [`fetch_ssh_recipient`].
 pub async fn discover_recipient(
     client: &Client,
     login: &str,
+    token: Option<&str>,
 ) -> crate::error::Result<Option<DeliveryRecipient>> {
-    discover_recipient_at(client, crate::secrets::DEFAULT_GITHUB_API_BASE, login).await
+    discover_recipient_at(
+        client,
+        crate::secrets::DEFAULT_GITHUB_API_BASE,
+        login,
+        token,
+    )
+    .await
 }
 
 /// [`discover_recipient`] against an explicit GitHub API origin.
@@ -140,10 +153,11 @@ pub async fn discover_recipient_at(
     client: &Client,
     api_base: &str,
     login: &str,
+    token: Option<&str>,
 ) -> crate::error::Result<Option<DeliveryRecipient>> {
     check_recipient_login(login)?;
     let url = format!("{}/users/{login}/keys", api_base.trim_end_matches('/'));
-    let Some((recipient, fingerprint)) = fetch_ssh_recipient(client, &url).await? else {
+    let Some((recipient, fingerprint)) = fetch_ssh_recipient(client, &url, token).await? else {
         return Ok(None);
     };
     Ok(Some(DeliveryRecipient {
@@ -188,13 +202,15 @@ pub fn is_valid_github_login(login: &str) -> bool {
 ///
 /// For a single value only. Callers delivering several values to one
 /// recipient use [`discover_recipient`] once and [`DeliveryRecipient::encrypt`]
-/// per value. `Ok(None)` has the same meaning as for [`discover_recipient`].
+/// per value. `Ok(None)` and `token` mean what they do for
+/// [`discover_recipient`].
 pub async fn deliver_to_author(
     client: &Client,
     login: &str,
     value: &[u8],
+    token: Option<&str>,
 ) -> crate::error::Result<Option<DeliveryResult>> {
-    match discover_recipient(client, login).await? {
+    match discover_recipient(client, login, token).await? {
         Some(recipient) => recipient.encrypt(value).map(Some),
         None => Ok(None),
     }
@@ -206,30 +222,56 @@ pub const MAX_SSH_KEY_PAGES: usize = 20;
 /// Discover the first age-compatible public recipient from a GitHub-style key
 /// endpoint. Pagination stays on that endpoint and stops at a bounded page cap.
 /// No credential plaintext is passed to key discovery.
+///
+/// With a non-blank `token` every page is requested with
+/// `Authorization: Bearer <token>`, so the walk uses that token's rate limit.
+/// The token only ever reaches the original key endpoint: the pagination
+/// check below runs before a page is requested, and the client follows no
+/// redirects. Anonymous discovery stays the fallback: without a token, and
+/// for the rest of the walk after GitHub answers 401 to the token (an expired
+/// or revoked `GITHUB_TOKEN` must not break a lookup that needs none).
+///
+/// An exhausted rate limit (429, or 403 with `x-ratelimit-remaining: 0` or a
+/// `retry-after`) is reported as such, with when to retry.
 pub async fn fetch_ssh_recipient(
     client: &Client,
     keys_url: &str,
+    token: Option<&str>,
 ) -> crate::error::Result<Option<(SshRecipient, String)>> {
     let mut first_url = reqwest::Url::parse(keys_url)
         .map_err(|e| crate::error::Error::Config(format!("SSH keys endpoint: {e}")))?;
     first_url.query_pairs_mut().append_pair("per_page", "100");
     let mut url = first_url.clone();
+    let mut token = token.map(str::trim).filter(|token| !token.is_empty());
     for page in 0..MAX_SSH_KEY_PAGES {
-        let resp = client
-            .get(url.clone())
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", super::github_api::GITHUB_API_USER_AGENT)
-            .send()
-            .await
-            .map_err(|e| crate::error::Error::HttpClient(e.to_string()))?;
+        let mut resp = send_key_page(client, &url, token).await?;
+        if token.is_some() && resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+            crate::eoutln!(
+                "warning: GitHub rejected GITHUB_TOKEN (401) for SSH key discovery; \
+                 continuing unauthenticated, under the anonymous rate limit"
+            );
+            token = None;
+            resp = send_key_page(client, &url, token).await?;
+        }
 
         let status = resp.status().as_u16();
         if !(200..300).contains(&status) {
+            let rate_limit = rate_limit_exhausted(status, resp.headers());
             let body = crate::http_client::read_error_body(resp).await;
-            return Err(crate::error::Error::ApiError {
-                status,
-                message: body,
-            });
+            let message = match rate_limit {
+                Some(retry) => format!(
+                    "GitHub API rate limit exhausted during SSH key discovery ({}); {retry}. \
+                     GitHub said: {body}",
+                    if token.is_some() {
+                        "authenticated with GITHUB_TOKEN"
+                    } else {
+                        "unauthenticated request: set GITHUB_TOKEN to use a token's quota \
+                         instead of the anonymous 60 requests per hour shared by this egress IP"
+                    }
+                ),
+                None => body,
+            };
+            return Err(crate::error::Error::ApiError { status, message });
         }
         // Decided now, refused only if this page holds no compatible key: a
         // key already found does not depend on the pagination header.
@@ -271,6 +313,58 @@ pub async fn fetch_ssh_recipient(
     Err(crate::error::Error::Config(
         "SSH key discovery did not complete".into(),
     ))
+}
+
+async fn send_key_page(
+    client: &Client,
+    url: &reqwest::Url,
+    token: Option<&str>,
+) -> crate::error::Result<reqwest::Response> {
+    let mut request = client
+        .get(url.clone())
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", super::github_api::GITHUB_API_USER_AGENT);
+    if let Some(token) = token {
+        request = request
+            .bearer_auth(token)
+            .header("X-GitHub-Api-Version", "2022-11-28");
+    }
+    request
+        .send()
+        .await
+        .map_err(|e| crate::error::Error::HttpClient(e.to_string()))
+}
+
+/// When to retry, if `status` and `headers` say GitHub's rate limit is
+/// exhausted: a 429, or a 403 carrying `x-ratelimit-remaining: 0` or a
+/// `retry-after` (GitHub's primary and secondary limits). `None` for any
+/// other failure.
+pub fn rate_limit_exhausted(status: u16, headers: &reqwest::header::HeaderMap) -> Option<String> {
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+    };
+    let retry_after = header("retry-after").and_then(|value| value.parse::<u64>().ok());
+    let remaining_zero = header("x-ratelimit-remaining") == Some("0");
+    if status != 429 && !(status == 403 && (remaining_zero || retry_after.is_some())) {
+        return None;
+    }
+    if let Some(seconds) = retry_after {
+        return Some(format!("retry after {seconds} second(s)"));
+    }
+    if let Some(reset) = header("x-ratelimit-reset").and_then(|value| value.parse::<u64>().ok()) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs())
+            .unwrap_or(0);
+        return Some(format!(
+            "retry after the quota resets at unix time {reset} (in {} second(s))",
+            reset.saturating_sub(now)
+        ));
+    }
+    Some("retry later".to_string())
 }
 
 /// The next key page announced across every `Link` header of a response.

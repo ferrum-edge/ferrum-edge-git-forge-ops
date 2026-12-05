@@ -570,6 +570,7 @@ async fn allocate_and_deliver_puts_the_sealed_bundle_for_a_new_slot() {
         ENVIRONMENT,
         TOKEN,
         None,
+        None,
         &report,
         &mut shards,
         &mut shard_count,
@@ -633,6 +634,7 @@ async fn allocate_and_deliver_refuses_to_generate_a_plugin_endpoint_before_githu
         ENVIRONMENT,
         TOKEN,
         None,
+        None,
         &report,
         &mut shards,
         &mut shard_count,
@@ -668,6 +670,7 @@ async fn allocate_and_deliver_maps_a_forbidden_public_key_fetch() {
         ENVIRONMENT,
         TOKEN,
         None,
+        None,
         &report,
         &mut shards,
         &mut shard_count,
@@ -691,6 +694,7 @@ async fn rotate_and_deliver_puts_the_rotated_slot() {
         REPO,
         ENVIRONMENT,
         TOKEN,
+        None,
         None,
         &slot,
         32,
@@ -735,6 +739,7 @@ async fn rotate_and_deliver_maps_a_put_validation_error() {
         REPO,
         ENVIRONMENT,
         TOKEN,
+        None,
         None,
         &slot,
         32,
@@ -806,6 +811,7 @@ async fn a_same_job_first_allocation_reaches_the_traffic_check_through_the_hando
         REPO,
         ENVIRONMENT,
         TOKEN,
+        None,
         None,
         &allocation_report(),
         &mut shards,
@@ -1009,6 +1015,7 @@ async fn a_partially_committed_allocation_is_journaled_and_its_retry_resumes() {
         ENVIRONMENT,
         TOKEN,
         None,
+        None,
         &first,
         &mut shards,
         &mut shard_count,
@@ -1069,6 +1076,7 @@ async fn a_partially_committed_allocation_is_journaled_and_its_retry_resumes() {
         REPO,
         ENVIRONMENT,
         TOKEN,
+        None,
         None,
         &retry,
         &mut shards,
@@ -1361,6 +1369,7 @@ async fn a_batch_discovers_the_recipient_key_once_for_every_slot() {
         ENVIRONMENT,
         TOKEN,
         Some(RECIPIENT),
+        None,
         &report,
         &mut shards,
         &mut shard_count,
@@ -1438,6 +1447,7 @@ async fn a_failed_batch_discovery_writes_nothing() {
             ENVIRONMENT,
             TOKEN,
             Some(RECIPIENT),
+            None,
             &report,
             &mut shards,
             &mut shard_count,
@@ -1545,6 +1555,7 @@ async fn finalize_allocation_surfaces_delivered_ciphertexts_when_second_resolve_
         ENVIRONMENT,
         TOKEN,
         Some(RECIPIENT),
+        None,
         &first,
         &mut shards,
         &mut shard_count,
@@ -1655,6 +1666,7 @@ async fn finalize_allocation_covers_success_journal_error_and_partial_failure() 
         ENVIRONMENT,
         TOKEN,
         Some(RECIPIENT),
+        None,
         &first,
         &mut shards,
         &mut shard_count,
@@ -1807,6 +1819,7 @@ async fn rotate_and_deliver_discovers_the_recipient_against_the_api_base() {
         ENVIRONMENT,
         TOKEN,
         Some(RECIPIENT),
+        None,
         &slot,
         32,
         &mut shards,
@@ -1870,6 +1883,7 @@ async fn a_two_page_key_listing_is_walked_once_per_batch() {
         ENVIRONMENT,
         TOKEN,
         Some(RECIPIENT),
+        None,
         &report,
         &mut shards,
         &mut shard_count,
@@ -1897,7 +1911,7 @@ async fn a_discovered_recipient_reports_its_login_and_fingerprint() {
     let (public_key, _) = recipient_keypair();
     let keys_body = serde_json::json!([{"key": public_key}]).to_string();
     let (api_base, _) = spawn_github_stub(vec![(keys_path(), 200, keys_body)]);
-    let recipient = discover_recipient_at(&test_client(), &api_base, RECIPIENT)
+    let recipient = discover_recipient_at(&test_client(), &api_base, RECIPIENT, None)
         .await
         .expect("discovery")
         .expect("a compatible key");
@@ -1951,7 +1965,7 @@ async fn an_invalid_recipient_login_is_refused_before_any_request() {
         let mut routes = vec![(String::from("GET /"), 200, "[]".to_string())];
         routes.extend(success_routes(204));
         let (api_base, requests) = spawn_github_stub(routes);
-        let error = discover_recipient_at(&test_client(), &api_base, login)
+        let error = discover_recipient_at(&test_client(), &api_base, login, None)
             .await
             .expect_err("invalid login is refused");
         assert!(
@@ -1969,6 +1983,7 @@ async fn an_invalid_recipient_login_is_refused_before_any_request() {
             ENVIRONMENT,
             TOKEN,
             Some(login),
+            None,
             &report,
             &mut shards,
             &mut shard_count,
@@ -2797,7 +2812,7 @@ async fn ssh_key_discovery_refuses_an_ambiguous_link_header() {
             ),
         ),
     ]);
-    let error = discover_recipient_at(&test_client(), &api_base, RECIPIENT)
+    let error = discover_recipient_at(&test_client(), &api_base, RECIPIENT, None)
         .await
         .expect_err("ambiguous pagination is refused");
     assert!(
@@ -2859,7 +2874,7 @@ async fn ssh_key_discovery_uses_a_found_key_despite_an_ambiguous_link_header() {
         serde_json::json!([{"key": public_key}]).to_string(),
         "Link: garbage\r\n".to_string(),
     )]);
-    let recipient = discover_recipient_at(&test_client(), &api_base, RECIPIENT)
+    let recipient = discover_recipient_at(&test_client(), &api_base, RECIPIENT, None)
         .await
         .expect("discovery")
         .expect("the compatible key on page 1");
@@ -2897,7 +2912,7 @@ async fn ssh_key_discovery_reads_every_link_header() {
     let (api_base, requests) = spawn_github_stub_with_headers(routes(format!(
         "Link: <{{base}}/users/{RECIPIENT}/keys?per_page=100&page=2>; rel=\"next\"\r\n"
     )));
-    let recipient = discover_recipient_at(&test_client(), &api_base, RECIPIENT)
+    let recipient = discover_recipient_at(&test_client(), &api_base, RECIPIENT, None)
         .await
         .expect("discovery")
         .expect("the key on page 2");
@@ -2907,7 +2922,7 @@ async fn ssh_key_discovery_reads_every_link_header() {
     let (api_base, requests) = spawn_github_stub_with_headers(routes(format!(
         "Link: <{{base}}/users/{RECIPIENT}/keys?per_page=100&page=2>; rel=\"prev,next\"\r\n"
     )));
-    let error = discover_recipient_at(&test_client(), &api_base, RECIPIENT)
+    let error = discover_recipient_at(&test_client(), &api_base, RECIPIENT, None)
         .await
         .expect_err("an ambiguous second header is refused");
     assert!(
@@ -3168,4 +3183,231 @@ fn the_no_pr_note_keeps_the_documented_text_and_adds_the_reason() {
     let note = no_pr_override_note("GITHUB_SHA is not set, so there is no commit to look up");
     assert!(note.starts_with(NO_PR_OVERRIDE_NOTE), "{note}");
     assert!(note.ends_with("(GITHUB_SHA is not set, so there is no commit to look up)"));
+}
+
+// --- Authenticated key discovery (#806) ---------------------------------------
+
+const WORKFLOW_TOKEN: &str = "synthetic-read-only-workflow-token";
+
+fn discovery_requests(requests: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
+    requests
+        .lock()
+        .expect("recorded")
+        .iter()
+        .filter(|request| request.starts_with(&keys_path()))
+        .cloned()
+        .collect()
+}
+
+/// #806: with the read-only workflow token, every key page is requested with
+/// it, so discovery spends that token's quota instead of the anonymous
+/// 60-per-hour budget of the egress IP. Pagination keeps the token on the
+/// original key endpoint.
+#[tokio::test]
+async fn key_discovery_authenticates_every_page_with_the_workflow_token() {
+    use gitforgeops::secrets::discover_recipient_at;
+    let first_page = format!("GET /users/{RECIPIENT}/keys?per_page=100 ");
+    let second_page = format!("GET /users/{RECIPIENT}/keys?per_page=100&page=2 ");
+    let (public_key, _) = recipient_keypair();
+    let (api_base, requests) = spawn_github_stub_with_headers(vec![
+        (
+            second_page.clone(),
+            200,
+            serde_json::json!([{"key": public_key}]).to_string(),
+            String::new(),
+        ),
+        (
+            first_page.clone(),
+            200,
+            "[{\"key\":\"unsupported-public-key\"}]".to_string(),
+            format!(
+                "Link: <{{base}}/users/{RECIPIENT}/keys?per_page=100&page=2>; rel=\"next\"\r\n"
+            ),
+        ),
+    ]);
+    let recipient =
+        discover_recipient_at(&test_client(), &api_base, RECIPIENT, Some(WORKFLOW_TOKEN))
+            .await
+            .expect("discovery")
+            .expect("a compatible key on page 2");
+    assert_eq!(recipient.login(), RECIPIENT);
+    let discovery = discovery_requests(&requests);
+    assert_eq!(discovery.len(), 2, "{discovery:?}");
+    for request in &discovery {
+        assert_eq!(
+            header_value(request, "Authorization"),
+            Some(format!("Bearer {WORKFLOW_TOKEN}")),
+            "{request}"
+        );
+    }
+}
+
+/// #806: no token (or a blank one) keeps the anonymous lookup.
+#[tokio::test]
+async fn key_discovery_without_a_token_stays_anonymous() {
+    use gitforgeops::secrets::discover_recipient_at;
+    let (public_key, _) = recipient_keypair();
+    let keys_body = serde_json::json!([{"key": public_key}]).to_string();
+    for token in [None, Some(""), Some("  ")] {
+        let (api_base, requests) = spawn_github_stub(vec![(keys_path(), 200, keys_body.clone())]);
+        discover_recipient_at(&test_client(), &api_base, RECIPIENT, token)
+            .await
+            .expect("discovery")
+            .expect("a compatible key");
+        let discovery = discovery_requests(&requests);
+        assert_eq!(discovery.len(), 1);
+        assert_eq!(
+            header_value(&discovery[0], "Authorization"),
+            None,
+            "{token:?}"
+        );
+    }
+}
+
+/// #806: allocation and rotation authenticate discovery with the workflow
+/// token, and still never send the provisioner token there.
+#[tokio::test]
+async fn allocation_and_rotation_discover_with_the_workflow_token_not_the_provisioner_token() {
+    let (public_key, _) = recipient_keypair();
+    let keys_body = serde_json::json!([{"key": public_key}]).to_string();
+
+    let mut routes = vec![(keys_path(), 200, keys_body.clone())];
+    routes.extend(success_routes(204));
+    let (api_base, requests) = spawn_github_stub(routes);
+    let report = many_slot_report(2);
+    let mut shards = BTreeMap::new();
+    let mut shard_count = 1;
+    allocate_and_deliver_at(
+        &test_client(),
+        &api_base,
+        REPO,
+        ENVIRONMENT,
+        TOKEN,
+        Some(RECIPIENT),
+        Some(WORKFLOW_TOKEN),
+        &report,
+        &mut shards,
+        &mut shard_count,
+    )
+    .await
+    .expect("allocate against stub");
+    let discovery = discovery_requests(&requests);
+    assert_eq!(discovery.len(), 1);
+    assert_eq!(
+        header_value(&discovery[0], "Authorization"),
+        Some(format!("Bearer {WORKFLOW_TOKEN}"))
+    );
+
+    let mut routes = vec![(keys_path(), 200, keys_body)];
+    routes.extend(success_routes(204));
+    let (api_base, requests) = spawn_github_stub(routes);
+    let mut shards = BTreeMap::new();
+    let mut shard_count = 1;
+    rotate_and_deliver_at(
+        &test_client(),
+        &api_base,
+        REPO,
+        ENVIRONMENT,
+        TOKEN,
+        Some(RECIPIENT),
+        Some(WORKFLOW_TOKEN),
+        &slot_path("ferrum", "app", "keyauth/key"),
+        32,
+        &mut shards,
+        &mut shard_count,
+    )
+    .await
+    .expect("rotate against stub");
+    let discovery = discovery_requests(&requests);
+    assert_eq!(discovery.len(), 1);
+    assert_eq!(
+        header_value(&discovery[0], "Authorization"),
+        Some(format!("Bearer {WORKFLOW_TOKEN}"))
+    );
+}
+
+/// #806: a token GitHub rejects (401: expired, revoked) does not break a
+/// lookup that needs no token: the page is retried anonymously.
+#[tokio::test]
+async fn a_rejected_workflow_token_falls_back_to_anonymous_discovery() {
+    use gitforgeops::secrets::discover_recipient_at;
+    let (public_key, _) = recipient_keypair();
+    let (api_base, requests) = spawn_github_stub(vec![
+        (
+            format!("authorization: Bearer {WORKFLOW_TOKEN}"),
+            401,
+            "{\"message\":\"Bad credentials\"}".to_string(),
+        ),
+        (
+            keys_path(),
+            200,
+            serde_json::json!([{"key": public_key}]).to_string(),
+        ),
+    ]);
+    discover_recipient_at(&test_client(), &api_base, RECIPIENT, Some(WORKFLOW_TOKEN))
+        .await
+        .expect("anonymous fallback")
+        .expect("a compatible key");
+    let discovery = discovery_requests(&requests);
+    assert_eq!(discovery.len(), 2, "{discovery:?}");
+    assert!(header_value(&discovery[0], "Authorization").is_some());
+    assert_eq!(header_value(&discovery[1], "Authorization"), None);
+}
+
+/// #806: an exhausted rate limit is named as such, with when to retry and,
+/// for an anonymous lookup, how to get a token's quota.
+#[tokio::test]
+async fn an_exhausted_rate_limit_says_when_to_retry() {
+    use gitforgeops::secrets::discover_recipient_at;
+    let body = "{\"message\":\"API rate limit exceeded for 192.0.2.1.\"}".to_string();
+    let cases = [
+        (
+            403,
+            "x-ratelimit-remaining: 0\r\nx-ratelimit-reset: 4102444800\r\n",
+            None,
+            "quota resets at unix time 4102444800",
+        ),
+        (403, "retry-after: 60\r\n", None, "retry after 60 second(s)"),
+        (429, "", Some(WORKFLOW_TOKEN), "retry later"),
+    ];
+    for (status, headers, token, when) in cases {
+        let (api_base, _) = spawn_github_stub_with_headers(vec![(
+            keys_path(),
+            status,
+            body.clone(),
+            headers.to_string(),
+        )]);
+        let error = discover_recipient_at(&test_client(), &api_base, RECIPIENT, token)
+            .await
+            .expect_err("rate limited");
+        assert_api_error(
+            &error,
+            status,
+            "rate limit exhausted during SSH key discovery",
+        );
+        assert_api_error(&error, status, when);
+        assert_api_error(&error, status, "API rate limit exceeded");
+        if token.is_some() {
+            assert_api_error(&error, status, "authenticated with GITHUB_TOKEN");
+        } else {
+            assert_api_error(&error, status, "set GITHUB_TOKEN");
+        }
+    }
+}
+
+/// #806: other refusals keep GitHub's message and are not called rate limits.
+#[tokio::test]
+async fn a_plain_forbidden_key_lookup_is_not_reported_as_a_rate_limit() {
+    use gitforgeops::secrets::discover_recipient_at;
+    let (api_base, _) = spawn_github_stub_with_headers(vec![(
+        keys_path(),
+        403,
+        "{\"message\":\"Forbidden\"}".to_string(),
+        "x-ratelimit-remaining: 42\r\n".to_string(),
+    )]);
+    let error = discover_recipient_at(&test_client(), &api_base, RECIPIENT, None)
+        .await
+        .expect_err("forbidden");
+    assert_api_error(&error, 403, "Forbidden");
+    assert!(!error.to_string().contains("rate limit"), "{error}");
 }
