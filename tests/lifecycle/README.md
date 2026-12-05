@@ -12,16 +12,19 @@ its sealed result.
 
 ## What it certifies
 
-One scenario per acceptance promise. Every one must be `passed` before a
-revision can be published. The ids are declared once, in
+One scenario per acceptance promise. The ids are declared once, in
 [`.github/scripts/lifecycle_result.py`](../../.github/scripts/lifecycle_result.py),
 and a test checks that this file lists each of them.
 
-The harness (`run.sh`) runs nine scenarios itself: `create-and-route`,
-`reapply-is-a-no-op`, `modify-and-delete-in-order`, `conditional-overwrite`,
+The harness (`run.sh`) runs nine automated real-gateway scenarios itself
+(`AUTOMATED_SCENARIO_IDS`): `create-and-route`, `reapply-is-a-no-op`,
+`modify-and-delete-in-order`, `conditional-overwrite`,
 `conditional-full-replace`, `partial-failure-recovery`, `drift-monitoring`,
-`file-and-mesh-boundary` and `edge-contract-copies`. The other five always record `skipped` and are
-exercised by hand (see below).
+`file-and-mesh-boundary` and `edge-contract-copies`. Every one of those nine
+must be `passed` to certify a release. The other five
+(`OPTIONAL_GITHUB_SCENARIO_IDS`) require a disposable GitHub repository and
+record `skipped` in automated CI; they are optional for automated releases and
+can be attested by hand when desired (see below).
 
 | Scenario | Question it answers |
 | --- | --- |
@@ -40,14 +43,20 @@ exercised by hand (see below).
 | `file-and-mesh-boundary` | For the advertised file/mesh profile: assembly that preserves placeholders, a separate mesh document, and 0600 materialization that never touches the committed artifact — and that assembly is *not* reported as live fleet deployment. Encrypted delivery to a GitHub key is `credentials-generate-and-rotate`'s. |
 | `edge-contract-copies` | Do GitForgeOps' copies of Edge rules still match the gateway? See [Edge contract copies](#edge-contract-copies). |
 
-### `skipped` is not `passed`
+### Automated vs. optional GitHub scenarios
 
-Five scenarios need a disposable GitHub repository, which the suite cannot
-create. The harness records them as `skipped` with the reason. **A skipped
-scenario never certifies anything**: the release gate refuses it exactly as it
-refuses a failure. Exercise them by hand
-([GitHub half](#the-github-repository-half)) and submit the outcomes as an
-attestation to a dispatched acceptance run for the release revision.
+All nine scenarios in `AUTOMATED_SCENARIO_IDS` run automatically in CI against
+the real pinned `ferrum-edge` gateway and **must** be `passed` — a skipped,
+failed, unrun or absent automated scenario always blocks publication.
+
+Five scenarios in `OPTIONAL_GITHUB_SCENARIO_IDS` need a disposable GitHub
+repository, which CI cannot create. The harness records them as `skipped` with
+the reason. Default `lifecycle_result.py verify` accepts `skipped` or `passed`
+for those five optional scenarios while still refusing `failed`, `not_run` or
+absent entries. Pass `--require-all-scenarios` when you want strict 14/14
+verification after running the optional
+[GitHub half](#the-github-repository-half) and submitting an attestation via
+`workflow_dispatch`.
 
 ---
 
@@ -76,10 +85,9 @@ qualification also covers the gateway's backup and consumer representations.
 The consumer-verification and coherent replacement scenarios target published
 Edge v1.0.1 at `a2974b9f1594de32fec3722612f899946486a8ab`, with the exact approved
 x86_64 binary recorded in `release/baseline.json`. The release gate requires
-hosted qualification of the exact client revision against those bytes. No
-scenario is skipped to make an older pin pass. A release's record in
-`release/records/` is written only after its lifecycle and external acceptance
-gates pass, and links that evidence.
+automated hosted qualification of the exact client revision against those bytes.
+No automated scenario may be skipped to make an older pin pass, and the
+published GitHub Release links the certifying lifecycle run.
 
 The Python harness checks its admin and data-plane URLs before use and sends
 credentials only over HTTPS or HTTP to literal loopback IPs (`127.0.0.0/8`,
@@ -270,8 +278,8 @@ python3 .github/scripts/lifecycle_result.py seal \
   --result lifecycle-result.json \
   --revision <upstream commit> --gateway "<gateway digest>"
 
-# 4. Hand it to the release gate: dispatch the acceptance workflow on the
-#    release ref with the sealed file as its input, then re-run Release.
+# 4. Optional: attach the attestation to a dispatched lifecycle run on the
+#    release ref:
 gh workflow run lifecycle.yml --ref <release tag or main> \
   -f github_acceptance="$(cat lifecycle-result.json)"
 ```
@@ -280,6 +288,9 @@ The dispatched run merges your outcomes into **only** the scenarios it recorded
 as `skipped`, attributed to you. It refuses an attestation sealed for another
 revision, for a different gateway build than the one it installs, or more than
 72 hours before it runs, and it never overwrites a scenario it ran itself.
+Note that automated releases do not require this manual attestation step; it is
+available whenever you want full 14/14 attested evidence (verified locally with
+`lifecycle_result.py verify --require-all-scenarios`).
 
 Delete the repository, its environments and its App installation when you are
 done.

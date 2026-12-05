@@ -1,23 +1,31 @@
-# First supported baseline: GitForgeOps v1.0.0
+# Release baseline: GitForgeOps v1.0.1
 
-Two kinds of record live here. [`baseline.json`](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/blob/main/release/baseline.json)
-describes the release being prepared; its `status` is `pending` until that
-release is published. Each published release then keeps a finalized, immutable
-support record in [`records/<tag>.json`](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/tree/main/release/records/)
-with `status` `supported` and its three release fields
-(`gitforgeops.source_sha`, `gitforgeops.image_digest`, `lifecycle.run_url`)
-filled. **A GitForgeOps release is supported only when its record exists in
-`release/records/` on upstream `main`.** A Cargo version, a `main` image or a
-successful development run is not a published baseline, and preparing the
-next release never changes an existing record.
+[`baseline.json`](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/blob/main/release/baseline.json)
+pins the GitForgeOps version and paired Ferrum Edge validator and gateway
+digests. Pushing tag `vX.Y.Z` after merging the release PR to `main` runs the
+complete automated release pipeline in
+[`release.yml`](../.github/workflows/release.yml):
 
-A tag's own source archive cannot contain its finalized record, because the
-image digest can only be committed after the image is published. Read the
-records on upstream `main` when adopting a tag. The
-[release notes](notes-v1.0.0.md) are committed here so the pairing stays
-discoverable after Actions artifacts expire.
+1. Verifies the merged pull request passed every required check on `main`.
+2. Verifies `release/baseline.json`, `Cargo.toml`, `Dockerfile`, the validator
+   allowlist, and `contracts/ferrum-contracts/PIN` agree with the pushed tag.
+3. Verifies a fresh, sealed automated real-gateway lifecycle acceptance run
+   (`lifecycle.yml`) passed all 9 real-gateway scenarios for the exact tagged
+   commit SHA and exact pinned Ferrum Edge binary SHA-256.
+4. Builds and pushes the multi-arch (`linux/amd64`, `linux/arm64`) container
+   image to GHCR and Docker Hub and publishes signed SLSA build provenance
+   attestations for both registry names.
+5. Automatically publishes the
+   [GitHub Release](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases)
+   with the committed [release notes](notes-v1.0.1.md), exact source SHA,
+   multi-arch OCI image digest, lifecycle acceptance run URL, and
+   `gh attestation verify` commands.
 
-The intended first pairing is GitForgeOps v1.0.0 with Ferrum Edge v1.0.1:
+No manual acceptance ceremony, manual `gh release create`, or post-release
+record-only commit is required.
+
+The current 1.0 pairing is GitForgeOps v1.0.1 with Ferrum Edge v1.0.1
+(superseding source-only GitForgeOps tag `v1.0.0` at `5956cdcd23`):
 
 | Artifact | Digest |
 | --- | --- |
@@ -64,38 +72,42 @@ does not claim conformance or acceptance against the new gateway.
 
 | Combination or profile | Initial support boundary |
 | --- | --- |
-| GitForgeOps v1.0.0 source/template with Ferrum Edge v1.0.1 | Intended first pairing; supported only after the record is finalized against passing exact-revision lifecycle evidence. The validator is the checked-in v1.0.1 x86_64 asset. |
-| GitForgeOps container | Linux AMD64 and ARM64 image at the recorded immutable GitForgeOps digest. The bundled gateway comes from the v1.0.1 OCI index above. The x86_64 standalone validator pin describes GitHub's Linux x86_64 runners, not an ARM64 binary checksum. |
+| GitForgeOps v1.0.1 source/template with Ferrum Edge v1.0.1 | Published 1.0 pairing, gated on required PR checks and automated exact-revision real-gateway lifecycle acceptance. The validator is the checked-in v1.0.1 x86_64 asset. |
+| GitForgeOps container | Linux AMD64 and ARM64 image at the immutable GitForgeOps digest published on the GitHub Release. The bundled gateway comes from the v1.0.1 OCI index above. The x86_64 standalone validator pin describes GitHub's Linux x86_64 runners, not an ARM64 binary checksum. |
 | Earlier or later Ferrum Edge versions | Not a supported pair. v0.9.4 and earlier cannot accept the resource labels GitForgeOps emits. A newer validator added to the checksum allowlist is not automatically a new supported pairing. Upstream v0.9.6, v0.9.16, v0.9.18 and v1.0.0 have no published binary/container distribution. The checked-in checksum allowlist carries the active v1.0.1 validator entry (retaining v0.9.21 for in-flight PRs). |
 | API mode, one namespace, shared ownership, incremental apply | The first customer deployment profile. It includes PR validation/review, human-approved apply, credential delivery, traffic verification, and ownership ledger publication. See the [quickstart](../docs/quickstart.md). |
 | File mode and mesh | Supported as assembly, validation, placeholder-preserving publication, and separate encrypted materialization. File output and mesh documents are **not** delivered to nodes by the bundled workflows; mesh has no admin API. Live fleet rollout and file-mode drift monitoring need an external delivery/observation system. Set `live_review: false` for file-only environments. |
 | Multiple environments | Independent matrix jobs can run in parallel, each with its own GitHub Environment approval, concurrency group, and ledger. For ordering, set `promotion.requires: staging` and declare traffic checks in `.gitforgeops/smoke.yaml`; promotion waits for successful staging apply and verify for the same eligible revision. Parallel jobs alone provide no promotion gate. |
 | Drift monitoring | By default, the scheduled API diff uses the approval-gated deployment environment. Until approved, it reports `Not completed`, never `In sync`. `monitoring.unattended: true` binds a separate `<env>-monitor` environment limited to the exact default branch and GitHub-side read inputs. The workflow binds the distinct viewer-capped `FERRUM_ADMIN_JWT_VIEWER_SECRET` for `GET /config/export`; provision it per [Scheduled monitoring](../docs/reference.md#scheduled-monitoring). Unverified secrets never certify an in-sync result. See [launch controls §3.1](../docs/github-launch-controls.md#31-unattended-drift-monitoring). |
 
-The lifecycle suite's file/mesh scenario certifies the assembly boundary, not
-production fleet delivery. Its GitHub acceptance scenarios cover environment
-approvals, scheduling, attribution and the state-writer App. A skipped or stale
-scenario cannot authorize publication: the
-[release workflow](../.github/workflows/release.yml) requires a sealed result
-for the **exact source SHA**. Record that run's URL in `lifecycle.run_url` when
-publishing.
+The lifecycle suite's 9 automated real-gateway scenarios run automatically on
+`main` and certify routing, idempotent reapply, ordered modify/delete,
+conditional overwrite, conditional full replace, partial-failure recovery,
+drift monitoring, file/mesh assembly boundaries, and Edge contract copies
+against the pinned gateway build. The
+[release workflow](../.github/workflows/release.yml) requires a fresh, sealed
+result for the **exact source SHA** and pinned gateway digest with all 9
+automated scenarios `passed` and no scenario `failed` or `not_run`, and links
+that run on the published GitHub Release. Optional 5-scenario GitHub
+control-plane attestation remains available via
+[`tests/lifecycle/github_acceptance.md`](../tests/lifecycle/github_acceptance.md).
 
 ## Adopt the immutable source/template revision
 
-Pick the release to adopt from its finalized record,
-`release/records/<tag>.json` on upstream `main` (`status` `supported`). Copy its
-`gitforgeops.tag` into `GFO_TAG` and its `gitforgeops.source_sha` into
-`GFO_SHA`, and check that the protected tag resolves to that commit. GitHub's
-**Use this template** button always copies the current default branch, so
-start a clean repository from the verified source archive instead. Choose
-repository visibility and GitHub plan with the
+Pick a published release from
+[GitHub Releases](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases).
+Copy its tag into `GFO_TAG` and its published source commit SHA into `GFO_SHA`,
+and check that the tag resolves to that commit. GitHub's **Use this template**
+button always copies the current default branch, so start a clean repository
+from the verified source archive instead. Choose repository visibility and
+GitHub plan with the
 [quickstart prerequisites](../docs/quickstart.md#0-before-you-start) first:
 environments on a private repository need Pro, Team or Enterprise, and required
 reviewers on one need Enterprise.
 
 ```bash
-GFO_TAG='PASTE_TAG_FROM_RELEASE_RECORD'   # gitforgeops.tag, for example v1.0.0
-GFO_SHA='PASTE_40_HEX_SOURCE_SHA_FROM_RELEASE_RECORD'
+GFO_TAG='PASTE_TAG_FROM_GITHUB_RELEASE'   # for example v1.0.1
+GFO_SHA='PASTE_40_HEX_SOURCE_SHA_FROM_GITHUB_RELEASE'
 git clone --no-checkout https://github.com/ferrum-edge/ferrum-edge-git-forge-ops.git gitforgeops-upstream
 test "$(git -C gitforgeops-upstream rev-parse "${GFO_TAG}^{commit}")" = "$GFO_SHA"
 mkdir gateway-config
@@ -124,14 +136,15 @@ to this pairing.
 
 ## Verify the distributed image and provenance
 
-After publication, take `GFO_TAG`, `GFO_SHA` and `IMAGE_DIGEST` from the same record,
+After publication, take `GFO_TAG`, `GFO_SHA` and `IMAGE_DIGEST` from the
+published [GitHub Release](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases),
 and authenticate `gh` and the OCI registry. The release workflow attests the
 same image digest under both registry names. For GHCR, verify the GitHub-signed
 SLSA provenance, restricted to this repository, signer workflow, source commit
 and release tag:
 
 ```bash
-IMAGE_DIGEST='PASTE_SHA256_IMAGE_DIGEST_FROM_RELEASE_RECORD'
+IMAGE_DIGEST='PASTE_SHA256_IMAGE_DIGEST_FROM_GITHUB_RELEASE'
 gh attestation verify \
   "oci://ghcr.io/ferrum-edge/ferrum-edge-git-forge-ops@${IMAGE_DIGEST}" \
   --repo ferrum-edge/ferrum-edge-git-forge-ops \
@@ -143,33 +156,37 @@ For Docker Hub, run the same flags against
 `oci://docker.io/ferrumedge/ferrum-edge-git-forge-ops@${IMAGE_DIGEST}`.
 
 As a cross-check, the publishing run's `supply-chain-inputs-<source SHA>`
-artifact should show `published_image_digest` equal to `IMAGE_DIGEST` and
-`source_sha` equal to `GFO_SHA`. That artifact expires after 90 days, so it is **not** the release
-record; the committed record and release notes are.
+artifact records `published_image_digest` equal to `IMAGE_DIGEST` and
+`source_sha` equal to `GFO_SHA`, and the GitHub Release preserves the digest,
+source SHA, lifecycle run URL and release notes permanently after Actions
+artifacts expire.
 
 ## Publishing and later changes
 
-The protected `release.yml` is the only packaging path. Before building, it
-checks the merged PR's required checks and a sealed lifecycle result for the
-exact commit, and `check_release_baseline.py` refuses a pushed tag that is not
-exactly `baseline.json`'s `gitforgeops.tag` (`v` + the Cargo version). Its `docker` job binds the `release` GitHub Environment, which
-holds `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` as environment secrets and
-admits only the default branch and `v*` tags, so a workflow on any other
-branch cannot read the push token. They must never be repository or
-organization secrets; see
+The protected `release.yml` is the only packaging path. To publish a release:
+
+1. Merge the release PR updating `Cargo.toml`, `Cargo.lock`,
+   `release/baseline.json`, `release/notes-vX.Y.Z.md`, `CHANGELOG.md`, and
+   docs to `main`.
+2. Wait for the post-merge `GitForgeOps Lifecycle Acceptance` (`lifecycle.yml`)
+   workflow on `main` to pass and seal the 9 automated real-gateway scenarios
+   for that commit SHA (or tag immediately — `release.yml` waits up to 20
+   minutes for it to finish).
+3. Create and push the annotated tag `vX.Y.Z` on the merged `main` commit.
+
+`release.yml` then verifies the merged PR's required checks, checks
+`release/baseline.json` matches the tag and `Cargo.toml`, verifies the sealed
+exact-revision lifecycle result against the pinned gateway binary, builds and
+pushes multi-arch images to GHCR and Docker Hub, attests SLSA provenance under
+both registry names, uploads the `supply-chain-inputs` artifact, and
+automatically publishes the GitHub Release. Its `docker` job binds the
+`release` GitHub Environment, which holds `DOCKERHUB_USERNAME` and
+`DOCKERHUB_TOKEN` as environment secrets and admits only the default branch
+and `v*` tags, so a workflow on any other branch cannot read the push token.
+They must never be repository or organization secrets; see
 [GitHub launch controls](../docs/github-launch-controls.md) for the setting
-and the migration of an existing install. It then publishes to both registries, attests provenance under
-each name, and uploads the `supply-chain-inputs` artifact with the resulting
-digest. **After** the image exists, finalize the release in one record-only
-commit: fill `baseline.json` with that digest, the exact source SHA and the
-lifecycle run URL, set `status` to `supported`, and add an identical copy as
-`release/records/<tag>.json`. `check_release_baseline.py` requires the two to
-match, and the protected supply-chain check refuses any later change that
-rewrites or deletes a record. `release.yml` publishes only on `v*` tags, so the
-record-only commit does not republish the image or move `latest`. Publish
-the GitHub release with the committed notes and link to the record. To prepare
-the next release, move `baseline.json` (and `Cargo.toml`) to the new version
-with `status` `pending`; the published release's record stays as it is.
+and the migration of an existing install. No post-release record-only commit
+is required.
 
 After the first supported baseline, announce each fix in a versioned release
 note with the affected versions, replacement source SHA, image digest, gateway
@@ -206,20 +223,20 @@ test and does not change the conditional API implementation. See the
 [contracts guide](../docs/contracts.md) for the adoption scope and authority
 limits.
 
-Hosted qualification must exercise complete consumer verification, hidden
+Hosted qualification exercises complete consumer verification, hidden
 credential conflicts, rotation conflicts before and after broker delivery, and
 the required `conditional-full-replace` lifecycle scenario against these exact
-released bytes; that scenario must not be made green by skipping it. The
-release gate refuses to publish without that passing lifecycle evidence for the
-exact revision; the release's record in `release/records/` names it.
+released bytes; none of the 9 automated scenarios may be skipped. The release
+gate refuses to publish without passing automated lifecycle evidence for the
+exact revision and pinned gateway build, and links that run on the published
+GitHub Release.
 
-Qualification must cover original-token restore, spec-owned graph and verbatim
+Qualification covers original-token restore, spec-owned graph and verbatim
 documents, trust preservation, ABA, empty namespaces and confirmed spec deletion;
 exact-token/body precommit retry; and no replay after ambiguous commit, audit or
-fence refusal, unsupported topology or `applied:false`. Seal the exact client SHA
-and released server bytes. Source/parser evidence alone is not enforcement.
-The first-release acceptance (#266) requires a second human reviewer, the
-state-writer GitHub App, a disposable customer template repository and an HTTPS
-gateway acceptance run. That disposable repository is also where viewer-capped
-drift monitoring (#440) is provisioned and exercised, because the upstream
-template has no gateway environment.
+fence refusal, unsupported topology or `applied:false`. The automated suite
+seals the exact client SHA and released server bytes. Optional GitHub
+control-plane acceptance (`tests/lifecycle/github_acceptance.md`) remains
+available for manual attestation via `lifecycle.yml` `workflow_dispatch` when
+exercising a disposable customer template repository with a second reviewer,
+the state-writer GitHub App, and viewer-capped drift monitoring (#440).

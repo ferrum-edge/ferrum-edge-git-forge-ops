@@ -18,12 +18,13 @@ on:
       - 'assembled/**'
   schedule:
     - cron: '0 3 * * *'
-  # Dispatch on the revision you are releasing (a tag or `main`) with the
+  # Automated pushes to `main` seal and certify all 9 loopback real-gateway
+  # scenarios for `release.yml`. Dispatch on a tag or `main` with the optional
   # sealed result from tests/lifecycle/github_acceptance.md pasted into
-  # `github_acceptance`. It is the only way the scenarios CI cannot run —
-  # environment approvals, the state-writer App, protected-branch ledger writes
-  # — reach the release gate, and it can only fill the scenarios this run
-  # records as `skipped`.
+  # `github_acceptance` whenever you also want to attach attested outcomes for
+  # the 5 optional GitHub-repository scenarios (environment approvals,
+  # state-writer App, protected-branch ledger writes). It can only fill the
+  # scenarios this run records as `skipped`.
   workflow_dispatch:
     inputs:
       github_acceptance:

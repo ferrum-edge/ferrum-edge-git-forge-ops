@@ -1,14 +1,12 @@
 # Quickstart: one gateway, one namespace, one environment
 
-Release baseline: [v1.0.0](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/blob/main/release/records/v1.0.0.json)
-(see the [release guide](../release/README.md)). Treat this setup as a
-supported pairing only when that release's finalized record exists in
-[`release/records/`](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/tree/main/release/records/)
-on upstream `main`, where its `status` is `supported`. The record gives the
-exact source revision and the validator/gateway pairing. Start your repository at that revision with the
+Release baseline: [v1.0.1](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases/tag/v1.0.1)
+(see the [release guide](../release/README.md)). Use the exact source revision,
+OCI image digest, and validator/gateway pairing published on that GitHub
+Release. Start your repository at that revision with the
 [immutable adoption commands](../release/README.md#adopt-the-immutable-sourcetemplate-revision).
 GitHub's **Use this template** button copies the current default branch, which
-may be ahead of the supported baseline.
+may be ahead of the latest published release.
 
 This is the smallest setup that actually deploys: one API-mode gateway, one
 namespace, shared ownership, one deployment environment, and the security

@@ -10,22 +10,27 @@ gateway stage, the vendored contracts PIN, the release notes and the release
 README), so moving the pin is one reviewed
 change that cannot leave a stale copy behind.
 
-`release/baseline.json` describes the release under preparation (the
-candidate, whose version is `Cargo.toml`'s). Each published release keeps a
-finalized support record in `release/records/<tag>.json`: status
-`supported`, every evidence field filled, and its release notes committed.
-Records are immutable once on the protected branch (`check_supply_chain.py`
-compares them with the base tree). A finalized candidate must equal its
-record, a `pending` candidate may not reuse a finalized tag, and the README's
-"First supported baseline" names the lowest recorded release (the candidate
-before any release is recorded).
+`release/baseline.json` describes the release under preparation (whose version
+is `Cargo.toml`'s). Pushing tag `vMAJOR.MINOR.PATCH` triggers `release.yml`,
+which verifies the merged PR checks, validates this baseline, verifies a fresh
+sealed real-gateway lifecycle acceptance result for the exact revision and
+pinned gateway build, publishes multi-arch images with signed SLSA provenance
+to GHCR and Docker Hub, and automatically creates the GitHub Release carrying
+the source SHA, image digest and verification commands. No post-release
+record-only commit is required.
+
+Any optional finalized records committed under `release/records/<tag>.json`
+remain validated here and immutable on the protected branch
+(`check_supply_chain.py` compares them with the base tree).
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
+import shlex
 import sys
 import tomllib
 from pathlib import Path
@@ -173,9 +178,141 @@ def pin_edge_version(pin: str) -> str | None:
     return None
 
 
-UPSTREAM_RECORDS = (
-    "https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/blob/main/release/records"
+UPSTREAM_RELEASES = (
+    "https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases"
 )
+
+
+def _parse_workflow(text: str) -> dict | None:
+    """Parse a workflow with the repository's strict supply-chain YAML reader."""
+    checker_path = Path(__file__).with_name("check_supply_chain.py")
+    spec = importlib.util.spec_from_file_location("_gfo_supply_chain_parser", checker_path)
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    try:
+        return module.parse_workflow(text)
+    except Exception:
+        return None
+
+
+def _strip_bash_comment(line: str) -> str:
+    """Strip an unquoted Bash comment (`#` at the start of a new shell word)."""
+    in_single = False
+    in_double = False
+    escaped = False
+    at_word_start = True
+    for index, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            at_word_start = False
+            continue
+        if in_single:
+            if ch == "'":
+                in_single = False
+            at_word_start = False
+            continue
+        if ch == "\\":
+            escaped = True
+            at_word_start = False
+            continue
+        if in_double:
+            if ch == '"':
+                in_double = False
+            at_word_start = False
+            continue
+        if ch == "'":
+            in_single = True
+            at_word_start = False
+        elif ch == '"':
+            in_double = True
+            at_word_start = False
+        elif ch == "#" and at_word_start:
+            return line[:index]
+        elif ch.isspace() or ch in ";|&()":
+            at_word_start = True
+        else:
+            at_word_start = False
+    return line
+
+
+def _active_shell_commands(script: str) -> list[list[str]]:
+    """Non-comment logical commands (joining backslash continuations) split with shlex."""
+    logical: list[str] = []
+    current = ""
+    for raw_line in script.splitlines():
+        stripped = raw_line.strip()
+        if not current and (not stripped or stripped.startswith("#")):
+            continue
+        if stripped.endswith("\\"):
+            current += " " + stripped[:-1].rstrip()
+        else:
+            current = (current + " " + stripped).strip()
+            if current:
+                logical.append(current)
+            current = ""
+    if current:
+        logical.append(current.strip())
+    commands: list[list[str]] = []
+    for line in logical:
+        uncommented = _strip_bash_comment(line).strip()
+        if not uncommented:
+            continue
+        try:
+            tokens = shlex.split(uncommented, comments=False)
+        except ValueError:
+            tokens = uncommented.split()
+        if tokens:
+            commands.append(tokens)
+    return commands
+
+
+def _is_draft_flag(token: str, *, allow_false: bool = False) -> bool:
+    if allow_false and token in ("--draft=false", "-d=false"):
+        return False
+    return (
+        token in ("-d", "--draft")
+        or token.startswith("-d=")
+        or token.startswith("--draft=")
+    )
+
+
+def _has_valid_create_release_job(workflow: str) -> bool:
+    """Structurally verify release.yml publishes the GitHub Release automatically."""
+    document = _parse_workflow(workflow)
+    if not isinstance(document, dict):
+        return False
+    jobs = document.get("jobs")
+    job = jobs.get("create-release") if isinstance(jobs, dict) else None
+    if not isinstance(job, dict):
+        return False
+    if any(str(key).casefold() == "if" for key in job):
+        return False
+    if job.get("needs") != ["authorize-release", "docker"]:
+        return False
+    steps = job.get("steps")
+    if not isinstance(steps, list):
+        return False
+    found_create = False
+    found_edit = False
+    for step in steps:
+        if not isinstance(step, dict) or not isinstance(step.get("run"), str):
+            continue
+        if any(str(key).casefold() == "if" for key in step):
+            continue
+        for tokens in _active_shell_commands(step["run"]):
+            if tokens[:3] == ["gh", "release", "create"]:
+                if any(_is_draft_flag(tok, allow_false=True) for tok in tokens[3:]):
+                    return False
+                found_create = True
+            elif tokens[:3] == ["gh", "release", "edit"]:
+                if "--draft=false" not in tokens[3:] or any(
+                    _is_draft_flag(tok, allow_false=True) for tok in tokens[3:]
+                ):
+                    return False
+                found_edit = True
+    return found_create and found_edit
 
 
 def check(root: Path, release_ref: str | None = None) -> list[str]:
@@ -216,19 +353,14 @@ def check(root: Path, release_ref: str | None = None) -> list[str]:
         issues.append("GitForgeOps release version and tag must match Cargo.toml")
     records, record_issues = load_records(root, policy)
     issues.extend(record_issues)
-    # The first supported baseline is a milestone, not the candidate: once a
-    # release is recorded it stays the lowest recorded version.
-    first = min(records, key=version_key) if records else f"v{version}"
-    if f"First supported baseline: [{first}](release/README.md)" not in readme:
+    if f"Release baseline: [v{version}](release/README.md)" not in readme:
         issues.append(
-            f"README Development status must link to the first supported baseline {first}"
+            f"README Development status must link to the release baseline v{version}"
         )
-    if RECORDS_DIR + "/" not in readme:
-        issues.append("README Development status must point to the finalized release records")
-    # The quickstart describes the release being prepared, so it names and
-    # links that release's own record (which exists once it is published).
-    if f"Release baseline: [v{version}]({UPSTREAM_RECORDS}/v{version}.json)" not in quickstart:
-        issues.append("quickstart must name and link the record of the release it describes")
+    if UPSTREAM_RELEASES not in readme:
+        issues.append("README Development status must link to GitHub Releases")
+    if f"Release baseline: [v{version}]({UPSTREAM_RELEASES}/tag/v{version})" not in quickstart:
+        issues.append("quickstart must name and link the GitHub Release it describes")
     if release_ref is not None and (
         release_ref != engine.get("tag") or release_ref != f"v{version}"
     ):
@@ -236,10 +368,10 @@ def check(root: Path, release_ref: str | None = None) -> list[str]:
             f"the pushed tag {release_ref} must equal release/baseline.json's "
             f"gitforgeops.tag {engine.get('tag')} and v + the Cargo version v{version}"
         )
-    if f"# GitForgeOps v{version} release notes" not in notes:
+    if f"# GitForgeOps v{version} release notes" not in notes.splitlines():
         issues.append("release notes must name the recorded version")
-    if "`status` is `supported`" not in " ".join(quickstart.split()):
-        issues.append("quickstart must require a supported release record")
+    if f"# Release baseline: GitForgeOps v{version}" not in release_readme.splitlines():
+        issues.append("release/README.md must name the recorded GitForgeOps version")
 
     pin = validator.get("sha256")
     gateway_binary = gateway.get("binary_sha256")
@@ -328,13 +460,12 @@ def check(root: Path, release_ref: str | None = None) -> list[str]:
     else:
         issues.append("release status must be pending or supported")
 
-    # Only a release tag publishes, so the record-only commit that fills the
-    # image digest after publication cannot publish again.
+    # Only a release tag publishes (`v*`).
     push = re.search(r"^  push:[ \t]*\n(?P<body>(?:(?:    .*)?\n)*)", workflow, re.MULTILINE)
     if push is None or "tags: ['v*']" not in push.group("body"):
         issues.append("release.yml must publish on release tags")
     elif re.search(r"^\s+branches(?:-ignore)?\s*:", push.group("body"), re.MULTILINE | re.IGNORECASE):
-        issues.append("record-only finalization must not trigger another image publication")
+        issues.append("release.yml must not publish on branch pushes")
     if workflow.count("python3 -I .github/scripts/check_release_baseline.py") != 2:
         issues.append("both release jobs must check the baseline")
     exact_gateway_arg = (
@@ -343,6 +474,8 @@ def check(root: Path, release_ref: str | None = None) -> list[str]:
     )
     if exact_gateway_arg not in workflow:
         issues.append("release lifecycle gate must use the exact tested gateway binary")
+    if not _has_valid_create_release_job(workflow):
+        issues.append("release.yml must publish the GitHub Release automatically")
     return issues
 
 

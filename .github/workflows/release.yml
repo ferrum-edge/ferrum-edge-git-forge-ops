@@ -1,10 +1,11 @@
 name: Release
 
 on:
-  # Only a release tag publishes. A push to `main` used to publish `:latest`
-  # and `:main-<sha>` too, but `authorize-release` requires a lifecycle result
-  # that only an operator-dispatched, attested run can produce, so every merge
-  # ended in a failed Release run (#700).
+  # Only a release tag publishes (`v*`). Pushing a release tag runs the full
+  # automated release pipeline: PR required-check verification, baseline pin
+  # validation, exact-revision real-gateway lifecycle acceptance verification,
+  # multi-arch Docker Hub + GHCR publication with signed SLSA provenance, and
+  # automatic GitHub Release creation.
   push:
     tags: ['v*']
 
@@ -34,6 +35,8 @@ jobs:
     # Fifteen minutes for PR checks, then the existing twenty-minute lifecycle
     # wait and artifact verification. Individual API calls share the PR budget.
     timeout-minutes: 45
+    outputs:
+      lifecycle_run_id: ${{ steps.lifecycle.outputs.run_id }}
     permissions:
       contents: read
       checks: read
@@ -72,9 +75,11 @@ jobs:
       # So publication verifies it directly, bound to the exact revision being
       # published. Every way of NOT having a result — never ran, ran for
       # another revision, ran against another gateway build, was cancelled
-      # mid-run, skipped a scenario — fails here, because a release gate that
-      # can be satisfied by an absence is not a gate.
+      # mid-run, skipped an automated scenario, or failed any scenario — fails
+      # here, because a release gate that can be satisfied by an absence is not
+      # a gate.
       - name: Require a lifecycle acceptance result for this revision
+        id: lifecycle
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -84,29 +89,31 @@ jobs:
           runs_file=$(mktemp)
           trap 'rm -f "$runs_file"' EXIT
 
-          # The operator usually tags while the attested lifecycle run for
-          # the revision is still finishing, so a single sample can be too
-          # early. Wait for the lifecycle run for THIS revision to finish,
-          # bounded, and say which outcome happened.
+          # The operator may tag shortly after merging to `main` while the
+          # post-merge lifecycle run for this revision is still finishing, so a
+          # single sample can be too early. Wait for the lifecycle run for THIS
+          # revision to finish, bounded, and say which outcome happened.
           run_ids=
           for attempt in $(seq 1 40); do
-            gh api "repos/${REPO}/actions/workflows/lifecycle.yml/runs?head_sha=${RELEASE_SHA}&per_page=20" \
+            gh api "repos/${REPO}/actions/workflows/lifecycle.yml/runs?head_sha=${RELEASE_SHA}&per_page=100" \
+              --paginate --slurp \
               > "$runs_file" || {
               echo "::error::The lifecycle acceptance workflow's run history could not be read."
               exit 1
             }
-            # Every successful run, newest first. A newer run is not
-            # necessarily a certifying one: a push-triggered run records the
-            # GitHub-repository scenarios as `skipped`, and it must not hide an
-            # older dispatched run that carries the operator's attestation.
+            # Every successful run across all pages, newest first. A newer run
+            # without an artifact or against a different gateway build must not
+            # hide an older certifying run for the same revision.
             run_ids=$(jq -r '
-              [.workflow_runs[]? | select(.conclusion == "success")]
+              (if type == "array" then [.[].workflow_runs[]?] else [.workflow_runs[]?] end)
+              | [.[] | select(.conclusion == "success")]
               | sort_by(.updated_at) | reverse | .[].id | tostring
             ' "$runs_file")
             [ -n "$run_ids" ] && break
 
             pending=$(jq -r '
-              [.workflow_runs[]? | select(.status != "completed")] | length
+              (if type == "array" then [.[].workflow_runs[]?] else [.workflow_runs[]?] end)
+              | [.[] | select(.status != "completed")] | length
             ' "$runs_file")
             if [ "$pending" -gt 0 ]; then
               echo "Lifecycle acceptance is still running for ${RELEASE_SHA} (attempt ${attempt}/40)."
@@ -119,14 +126,19 @@ jobs:
             # or the nightly run superseded it) or skipped proved nothing
             # either way, so it counts as not run yet.
             failed=$(jq -r '
-              [.workflow_runs[]? | select(.conclusion == "failure" or .conclusion == "timed_out")]
+              (if type == "array" then [.[].workflow_runs[]?] else [.workflow_runs[]?] end)
+              | [.[] | select(.conclusion == "failure" or .conclusion == "timed_out")]
               | length
             ' "$runs_file")
             if [ "$failed" -gt 0 ]; then
               echo "::error::Lifecycle acceptance ran for ${RELEASE_SHA} and did not pass. Fix the scenarios it reported, not the gate."
               exit 1
             fi
-            if [ "$(jq -r '.total_count // 0' "$runs_file")" -gt 0 ]; then
+            total_runs=$(jq -r '
+              (if type == "array" then [.[].workflow_runs[]?] else [.workflow_runs[]?] end)
+              | length
+            ' "$runs_file")
+            if [ "$total_runs" -gt 0 ]; then
               echo "Every lifecycle acceptance run for ${RELEASE_SHA} was cancelled or skipped before it finished; dispatch the workflow for this commit (attempt ${attempt}/40)."
             else
               echo "Lifecycle acceptance has not started for ${RELEASE_SHA} yet (attempt ${attempt}/40)."
@@ -148,6 +160,62 @@ jobs:
             gateway_args=(--gateway-allowlist .github/ferrum-edge-checksums.txt)
           fi
 
+          # Every successful run, newest first. Also check whether the newest
+          # completed run (ignoring cancelled/skipped) failed or timed out: a
+          # newer failure for this revision must not be masked by an older pass.
+          latest_failed=$(jq -r '
+            (if type == "array" then [.[].workflow_runs[]?] else [.workflow_runs[]?] end)
+            | [.[] | select(.status == "completed" and (.conclusion == "success" or .conclusion == "failure" or .conclusion == "timed_out"))]
+            | sort_by(.updated_at) | reverse | .[0].conclusion // ""
+          ' "$runs_file")
+          if [ "$latest_failed" = "failure" ] || [ "$latest_failed" = "timed_out" ]; then
+            echo "::error::The latest completed lifecycle acceptance run for ${RELEASE_SHA} concluded ${latest_failed}. Fix the scenarios it reported instead of publishing on an older run."
+            exit 1
+          fi
+
+          # First inspect every successful run's artifact for any recorded
+          # failed scenario (including an attested failure merged via
+          # workflow_dispatch), so no recorded failure on this SHA can be
+          # bypassed by another passing run. Query the run's artifacts list via
+          # the API so a genuinely absent/expired artifact is distinguished from
+          # an API/download error or an incomplete artifact (which fail closed).
+          for run_id in $run_ids; do
+            dir="acceptance/${run_id}"
+            artifacts=$(gh api "repos/${REPO}/actions/runs/${run_id}/artifacts?per_page=100" \
+              --paginate --slurp) || {
+              echo "::error::Failed to list artifacts for lifecycle run ${run_id}; refusing to skip an unreadable candidate."
+              exit 1
+            }
+            artifact_count=$(jq -r --arg name "lifecycle-result-${RELEASE_SHA}" '
+              (if type == "array" then [.[].artifacts[]?] else [.artifacts[]?] end)
+              | [.[] | select(.name == $name and (.expired != true))]
+              | length
+            ' <<< "$artifacts")
+            if [ "$artifact_count" -eq 0 ]; then
+              continue
+            fi
+            if ! gh run download "$run_id" --repo "$REPO" \
+              --name "lifecycle-result-${RELEASE_SHA}" --dir "$dir"; then
+              echo "::error::Failed to download lifecycle artifact for run ${run_id}; refusing to skip an unreadable candidate."
+              exit 1
+            fi
+            if [ ! -f "${dir}/lifecycle-result.json" ]; then
+              echo "::error::Lifecycle artifact for run ${run_id} did not contain lifecycle-result.json."
+              exit 1
+            fi
+            if jq -e '[.scenarios[]? | select(.status == "failed")] | length > 0' \
+              "${dir}/lifecycle-result.json" >/dev/null 2>&1; then
+              echo "### Lifecycle run ${run_id}" >> "$GITHUB_STEP_SUMMARY"
+              python3 -I .github/scripts/lifecycle_result.py verify \
+                --result "${dir}/lifecycle-result.json" \
+                --revision "$RELEASE_SHA" \
+                "${gateway_args[@]}" \
+                --summary "$GITHUB_STEP_SUMMARY" || true
+              echo "::error::Lifecycle run ${run_id} recorded a failed scenario for ${RELEASE_SHA}. Fix the failure instead of falling back to another run."
+              exit 1
+            fi
+          done
+
           # Accept the newest successful run whose own result certifies this
           # revision. Every candidate is verified with the same arguments; a
           # run without an artifact, or whose result does not certify, only
@@ -156,8 +224,7 @@ jobs:
           for run_id in $run_ids; do
             dir="acceptance/${run_id}"
             echo "### Lifecycle run ${run_id}" >> "$GITHUB_STEP_SUMMARY"
-            if ! gh run download "$run_id" --repo "$REPO" \
-              --name "lifecycle-result-${RELEASE_SHA}" --dir "$dir"; then
+            if [ ! -f "${dir}/lifecycle-result.json" ]; then
               echo "Lifecycle run ${run_id} published no result artifact for ${RELEASE_SHA}; trying the next older successful run."
               echo "No result artifact." >> "$GITHUB_STEP_SUMMARY"
               continue
@@ -173,10 +240,11 @@ jobs:
             echo "Lifecycle run ${run_id} does not certify ${RELEASE_SHA}; trying the next older successful run."
           done
           [ -n "$certified" ] || {
-            echo "::error::No successful GitForgeOps Lifecycle Acceptance run for ${RELEASE_SHA} published a result that certifies it; every candidate is listed in the step summary. Dispatch the workflow for this commit with the GitHub-repository attestation and re-run the release."
+            echo "::error::No successful GitForgeOps Lifecycle Acceptance run for ${RELEASE_SHA} published a result that certifies it; every candidate is listed in the step summary. Dispatch the workflow for this commit and re-run the release."
             exit 1
           }
           echo "Lifecycle run ${certified} certifies ${RELEASE_SHA}."
+          echo "run_id=${certified}" >> "$GITHUB_OUTPUT"
 
   docker:
     name: Build and push Docker image
@@ -201,6 +269,8 @@ jobs:
     environment: release
     runs-on: ubuntu-26.04
     timeout-minutes: 120
+    outputs:
+      image_digest: ${{ steps.build.outputs.digest }}
     permissions:
       contents: read
       packages: write
@@ -224,6 +294,25 @@ jobs:
           git fetch --no-tags origin "$DEFAULT_BRANCH"
           if ! git merge-base --is-ancestor "$GITHUB_SHA" "origin/$DEFAULT_BRANCH"; then
             echo "Release tag must point to a commit reachable from the default branch." >&2
+            exit 1
+          fi
+
+      # Prevent a full workflow rerun on an already-published tag from
+      # rebuilding with a new timestamp and mutating the registry tags before
+      # create-release checks the published digest.
+      - name: Refuse to overwrite an already-published release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          tag="${RELEASE_REF#refs/tags/}"
+          published_count=$(gh api "repos/${REPO}/releases?per_page=100" --paginate --slurp \
+            | jq -r --arg tag "$tag" '[.[][] | select(.tag_name == $tag and (.draft | not))] | length')
+          if [ "$published_count" -gt 0 ]; then
+            echo "::error::Release ${tag} is already published. Refusing to rebuild and overwrite immutable release tags; cut a new patch version instead."
             exit 1
           fi
 
@@ -333,3 +422,134 @@ jobs:
           path: supply-chain-inputs.json
           if-no-files-found: error
           retention-days: 90
+
+  create-release:
+    name: Create GitHub Release
+    # Runs only after both `authorize-release` and `docker` succeed (and is
+    # automatically skipped whenever they are skipped, such as on a template
+    # copy without GITFORGEOPS_RELEASE_ENABLED=true).
+    needs: [authorize-release, docker]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_REF: ${{ github.ref }}
+          IMAGE_DIGEST: ${{ needs.docker.outputs.image_digest }}
+          DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE || 'ferrumedge/ferrum-edge-git-forge-ops' }}
+          LIFECYCLE_RUN_ID: ${{ needs.authorize-release.outputs.lifecycle_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_REF" == refs/tags/v* ]] || {
+            echo "::error::Expected a v* release tag ref, got ${RELEASE_REF}."
+            exit 1
+          }
+          tag="${RELEASE_REF#refs/tags/}"
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+            echo "::error::Expected an immutable image digest from the docker job, got ${IMAGE_DIGEST}."
+            exit 1
+          }
+
+          ghcr_repo=$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')
+          notes_file="${RUNNER_TEMP}/release-notes-${tag}.md"
+
+          if [ -f "release/notes-${tag}.md" ]; then
+            cat "release/notes-${tag}.md" > "$notes_file"
+            printf '\n\n' >> "$notes_file"
+          else
+            printf '# GitForgeOps %s\n\n' "$tag" > "$notes_file"
+          fi
+
+          {
+            echo "## Published artifacts & verification"
+            echo ""
+            echo "- **Source commit:** \`${RELEASE_SHA}\`"
+            echo "- **Multi-arch OCI image digest (\`linux/amd64\`, \`linux/arm64\`):** \`${IMAGE_DIGEST}\`"
+            echo "- **GHCR:** \`ghcr.io/${ghcr_repo}:${tag}\` (\`ghcr.io/${ghcr_repo}@${IMAGE_DIGEST}\`)"
+            echo "- **Docker Hub:** \`docker.io/${DOCKERHUB_IMAGE}:${tag}\` (\`docker.io/${DOCKERHUB_IMAGE}@${IMAGE_DIGEST}\`)"
+            if [ -n "$LIFECYCLE_RUN_ID" ]; then
+              echo "- **Automated real-gateway lifecycle acceptance run:** https://github.com/${REPO}/actions/runs/${LIFECYCLE_RUN_ID}"
+            fi
+            if [ -f release/baseline.json ]; then
+              edge_version=$(jq -r '.validator.version // empty' release/baseline.json)
+              edge_bin_sha=$(jq -r '.validator.sha256 // empty' release/baseline.json)
+              edge_img_digest=$(jq -r '.tested_gateway.image_digest // empty' release/baseline.json)
+              if [ -n "$edge_version" ]; then
+                echo "- **Pinned Ferrum Edge gateway:** \`${edge_version}\` (x86_64 validator SHA-256: \`${edge_bin_sha}\`, multi-arch index: \`${edge_img_digest}\`)"
+              fi
+            fi
+            echo ""
+            echo "### Verify signed SLSA build provenance"
+            echo ""
+            echo '```bash'
+            echo "gh attestation verify \\"
+            echo "  \"oci://ghcr.io/${ghcr_repo}@${IMAGE_DIGEST}\" \\"
+            echo "  --repo ${REPO} \\"
+            echo "  --signer-workflow ${REPO}/.github/workflows/release.yml \\"
+            echo "  --source-digest ${RELEASE_SHA} \\"
+            echo "  --source-ref refs/tags/${tag}"
+            echo ""
+            echo "gh attestation verify \\"
+            echo "  \"oci://docker.io/${DOCKERHUB_IMAGE}@${IMAGE_DIGEST}\" \\"
+            echo "  --repo ${REPO} \\"
+            echo "  --signer-workflow ${REPO}/.github/workflows/release.yml \\"
+            echo "  --source-digest ${RELEASE_SHA} \\"
+            echo "  --source-ref refs/tags/${tag}"
+            echo '```'
+          } >> "$notes_file"
+
+          create_prerelease_args=()
+          edit_prerelease_args=(--prerelease=false)
+          if [[ "$tag" == *-* ]]; then
+            create_prerelease_args+=(--prerelease)
+            edit_prerelease_args=(--prerelease)
+          fi
+
+          # Query the releases list (which includes drafts) so existing drafts
+          # are updated and published rather than duplicated, transient API
+          # errors fail closed, and an already-published release can only be
+          # edited when its recorded OCI image digest is confirmed identical.
+          existing=$(gh api "repos/${REPO}/releases?per_page=100" --paginate --slurp \
+            | jq -c --arg tag "$tag" '[.[][] | select(.tag_name == $tag)]')
+          existing_count=$(jq -r 'length' <<< "$existing")
+
+          if [ "$existing_count" -eq 0 ]; then
+            gh release create "$tag" \
+              --repo "$REPO" \
+              --title "GitForgeOps ${tag}" \
+              --notes-file "$notes_file" \
+              --verify-tag \
+              "${create_prerelease_args[@]+"${create_prerelease_args[@]}"}"
+          elif [ "$existing_count" -eq 1 ]; then
+            is_draft=$(jq -r '.[0].draft' <<< "$existing")
+            if [ "$is_draft" != "true" ]; then
+              recorded_digest=$(jq -r '
+                (.[0].body // "") | gsub("\r"; "") | split("\n")
+                | map(select(test("^- \\*\\*Multi-arch OCI image digest \\(`linux/amd64`, `linux/arm64`\\):\\*\\* `sha256:[0-9a-f]{64}`$")))
+                | map(capture("`(?<d>sha256:[0-9a-f]{64})`$") | .d)
+                | if length == 1 then .[0] else "" end
+              ' <<< "$existing")
+              if [ -z "$recorded_digest" ] || [ "$recorded_digest" != "$IMAGE_DIGEST" ]; then
+                echo "::error::Refusing to overwrite published release ${tag}: existing digest ${recorded_digest:-<missing or ambiguous>} does not match ${IMAGE_DIGEST}."
+                exit 1
+              fi
+            fi
+            gh release edit "$tag" \
+              --repo "$REPO" \
+              --title "GitForgeOps ${tag}" \
+              --notes-file "$notes_file" \
+              --draft=false \
+              "${edit_prerelease_args[@]}"
+          else
+            echo "::error::Found ${existing_count} existing releases or drafts for tag ${tag}; resolve the duplicate before publishing."
+            exit 1
+          fi

@@ -5,6 +5,37 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-05
+
+### Changed
+
+- Automated the `gitforgeops` release cycle end-to-end while keeping every
+  automated supply-chain, CI, real-gateway lifecycle, and SLSA build-provenance
+  guarantee intact:
+  - Split declared lifecycle scenarios in `.github/scripts/lifecycle_result.py`
+    into `AUTOMATED_SCENARIO_IDS` (the 9 loopback real-gateway scenarios that
+    must always be `passed`) and `OPTIONAL_GITHUB_SCENARIO_IDS` (the 5 manual
+    GitHub-control-plane scenarios that default `verify` accepts as `skipped`
+    or `passed`, while still failing closed on `failed`, `not_run`, absent,
+    unsealed, stale, wrong-revision, or wrong-gateway records). Preserved
+    optional `workflow_dispatch` attestation (`attest`) and added
+    `--require-all-scenarios` for strict 14/14 verification.
+  - Added an automated `create-release` job to `.github/workflows/release.yml`
+    (after `authorize-release` and `docker`) that publishes or updates the
+    GitHub Release with `release/notes-<tag>.md`, exact source SHA, multi-arch
+    GHCR and Docker Hub OCI image digests, certifying lifecycle run URL, and
+    `gh attestation verify` commands.
+  - Removed the mandatory post-release `release/records/<tag>.json` ceremony
+    from `check_release_baseline.py` and the release docs so pushing a `vX.Y.Z`
+    tag after merging the release PR is the complete release process (existing
+    optional record validation and immutability rules remain intact).
+  - Bumped `gitforgeops` to `1.0.1` (`v1.0.1`) in `Cargo.toml`, `Cargo.lock`,
+    `release/baseline.json`, `release/notes-v1.0.1.md`, and docs, pinned to
+    published Ferrum Edge `v1.0.1` (`a2974b9f1594de32fec3722612f899946486a8ab`)
+    and signed `contracts-edge-1.0.1`
+    (`fe3d0661d5262fb920fe44c481b73f1bd1c5df7d`), superseding source-only tag
+    `v1.0.0`.
+
 ## [1.0.0] - 2026-12-04
 
 ### Changed

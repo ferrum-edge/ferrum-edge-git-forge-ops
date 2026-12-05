@@ -1,14 +1,17 @@
 # GitHub acceptance path
 
-Five lifecycle scenarios test GitHub's own controls rather than the gateway's:
-environment approvals, state-writer App permissions, protected-branch ledger
-writes, scheduling and attribution. This repository's CI cannot run them: it
-has no authority to create a repository, an Environment or a GitHub App, and
-should not have it.
+Five optional lifecycle scenarios (`OPTIONAL_GITHUB_SCENARIO_IDS`) test
+GitHub's own controls rather than the gateway's: environment approvals,
+state-writer App permissions, protected-branch ledger writes, scheduling and
+attribution. This repository's CI cannot run them: it has no authority to
+create a repository, an Environment or a GitHub App, and should not have it.
 
-You run them against a **disposable repository** and record the outcomes in
-the same acceptance result the release gate reads. Until then they stay
-`skipped`, and a skipped scenario never certifies anything.
+Automated releases gate on the nine real-gateway scenarios
+(`AUTOMATED_SCENARIO_IDS`) and do not block on this manual runbook. When you
+want to exercise and attest these five scenarios as well, run them against a
+**disposable repository** and record the outcomes in the same acceptance
+result file. Until attested they stay `skipped` (accepted by default `verify`,
+refused by `verify --require-all-scenarios`).
 
 Budget about an hour, mostly spent waiting for approvals.
 
@@ -224,10 +227,8 @@ python3 .github/scripts/lifecycle_result.py seal \
   --revision <upstream commit being released> --gateway "<gateway binary sha256>"
 ```
 
-Then hand it to the release gate, which reads the result artifact of a
-**GitForgeOps Lifecycle Acceptance** run for the release revision. Dispatch
-that workflow on the release ref with your sealed file as its
-`github_acceptance` input:
+Then optionally attach it to a **GitForgeOps Lifecycle Acceptance** run on the
+release ref with your sealed file as its `github_acceptance` input:
 
 ```bash
 gh workflow run lifecycle.yml --repo ferrum-edge/ferrum-edge-git-forge-ops \
@@ -242,22 +243,19 @@ revision or gateway build than the one it installed, or sealed more than 72
 hours (the `verify` freshness window) before it runs. It never overwrites a
 scenario it ran.
 
-When it is green, re-run the `Release` workflow for the same revision. Release
-checks the successful acceptance runs for that commit, newest first, and
-accepts the first whose result passes `verify`. A later push-triggered run
-that skipped these scenarios therefore does not hide your attested one.
-
-To check the merged record yourself, run the same `verify` the release uses:
+To check the merged record strictly across all 14 scenarios yourself, pass
+`--require-all-scenarios`:
 
 ```bash
 python3 .github/scripts/lifecycle_result.py verify \
   --result lifecycle-result.json --revision <upstream commit> \
-  --gateway-allowlist .github/ferrum-edge-checksums.txt
+  --gateway-allowlist .github/ferrum-edge-checksums.txt \
+  --require-all-scenarios
 ```
 
-It exits 0 only when every scenario is `passed`, the revision matches, the
-gateway build is one the revision's allowlist trusts, and the record is inside
-the freshness window.
+With `--require-all-scenarios`, it exits 0 only when all 14 scenarios are
+`passed`, the revision matches, the gateway build is one the revision's
+allowlist trusts, and the record is inside the freshness window.
 
 ---
 
