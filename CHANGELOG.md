@@ -20,10 +20,11 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and no `value`), and a valid header name, a query name without CR or LF, or
   a body field path with no empty segment; a rename needs both of its names
   valid. A mesh request transform may omit `target`, which defaults to
-  `header`. A name holding URL userinfo (also when a parent field prefix or a
-  dot splits a body path, as in `cfg.https:user.name:pass@host`) or a
-  recognizable credential shape (a JWT or other compact JWS/JWE, found by the
-  `alg` its protected header names; a GitHub token; a word after `Bearer`; an
+  `header`. A name holding URL userinfo (also with no scheme, as in
+  `//user:pass@host`, or when a parent field prefix or a dot splits a body
+  path, as in `cfg.https:user.name:pass@host`) or a recognizable credential
+  shape (a JWT or other compact JWS/JWE, found by the `alg` its protected
+  header names; a GitHub token; a word after a `Bearer` that starts a word; an
   HTTP `Basic` credential) anywhere in it, including split by body path `\.`
   escapes, a rule that fails these local shape checks, an invalid header name
   or a malformed body path still needs the allowance and is still a

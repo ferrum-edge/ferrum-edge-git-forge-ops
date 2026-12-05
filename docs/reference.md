@@ -777,10 +777,11 @@ unchanged. File-mode drift jobs still skip before receiving gateway credentials.
   valid header name, a query name without CR or LF (the empty name
   included), or a body field path with no empty segment and no array index
   in a `rename`; a `rename` needs both names valid. Anything else there,
-  including URL userinfo (also behind a parent field prefix in a body path,
-  or split by a dot), a JWT or other compact JWS/JWE (recognized by the
+  including URL userinfo (also with no scheme, as in `//user:pass@host`,
+  behind a parent field prefix in a body path, or split by a dot), a JWT or other compact JWS/JWE (recognized by the
   `alg` its protected header names), a GitHub token, a `Bearer …` value or an
-  HTTP `Basic` credential anywhere in a name (split by body path `\.` escapes
+  HTTP `Basic` credential (the scheme starting a word, so `pallbearer` is a
+  name) anywhere in a name (split by body path `\.` escapes
   included), is judged like any other secret-looking value. A rule name
   that is wholly the gateway's export redaction (a complete `hmac-sha256:`
   fingerprint, which a viewer export writes for every rule `key`, or the

@@ -1095,12 +1095,26 @@ pub(crate) fn embeds_credential_shape(text: &str) -> bool {
     });
     // ASCII lowercasing keeps byte offsets.
     let lower = flat.to_ascii_lowercase();
-    let bearer = lower.match_indices("bearer").any(|(at, _)| {
+    let bearer = scheme_words(&lower, "bearer").any(|at| {
         let rest = &lower[at + "bearer".len()..];
         let word = rest.trim_start_matches([' ', '\t']);
         word.len() < rest.len() && word.chars().next().is_some_and(|c| !c.is_whitespace())
     });
     github || bearer || embeds_basic_credential(&flat, &lower) || embeds_compact_jose(&flat)
+}
+
+/// Offsets of `scheme` in `lower` where it starts a word: at the start of the
+/// text or after a character that is not an ASCII letter or digit (a space,
+/// a body path `.`, a `-`), so `pallbearer` holds no `bearer`.
+fn scheme_words<'a>(lower: &'a str, scheme: &'a str) -> impl Iterator<Item = usize> + 'a {
+    lower
+        .match_indices(scheme)
+        .map(|(at, _)| at)
+        .filter(move |&at| {
+            lower.as_bytes()[..at]
+                .last()
+                .is_none_or(|c| !c.is_ascii_alphanumeric())
+        })
 }
 
 /// Whether `text` holds an HTTP Basic credential: the `basic` scheme in any
@@ -1114,7 +1128,7 @@ fn embeds_basic_credential(text: &str, lower: &str) -> bool {
         &base64::alphabet::STANDARD,
         GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
     );
-    lower.match_indices("basic").any(|(at, _)| {
+    scheme_words(lower, "basic").any(|at| {
         let rest = &text[at + "basic".len()..];
         let token = rest.trim_start_matches([' ', '\t']);
         if token.len() == rest.len() {
@@ -1647,6 +1661,7 @@ mod tests {
             "x.BASIC  dXNlcjpwYXNzd29yZA==".to_string(),
             "auth.Basic dXNlcjpwYXNzd29yZA".to_string(),
             "auth.Basic dXNlcjpw\\YXNz".to_string(),
+            "x-Bearer opaque".to_string(),
         ] {
             assert!(embeds_credential_shape(&text), "{text}");
         }
@@ -1665,6 +1680,10 @@ mod tests {
             "Basic realm",
             "basic dXNlcg",
             "basic",
+            // The scheme inside a word is not one.
+            "pallbearer name",
+            "attendees.pallbearer name",
+            "xbasic dXNlcjpwYXNz",
         ] {
             assert!(!embeds_credential_shape(text), "{text}");
         }

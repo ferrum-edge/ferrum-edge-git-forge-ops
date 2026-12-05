@@ -1337,7 +1337,9 @@ const USERINFO_SPECIAL_SCHEMES: [&str; 5] = ["http", "https", "ws", "wss", "ftp"
 /// `cfg.` does not hide it. Its authority follows any run of `/` or `\` and
 /// ends at `/`, `\`, `?` or `#`. Any other scheme (`web+https`, `cfg.https`
 /// outside a body path, even an empty or numeric run) needs `//`, and its
-/// authority ends at `/`, `?` or `#`; `file` has no userinfo. So an `@` in a
+/// authority ends at `/`, `?` or `#`; `file` has no userinfo. A
+/// network-path reference (`//user:pass@host`, no scheme) counts too. So an
+/// `@` in a
 /// path, query or fragment is not userinfo, and a scheme read as special at
 /// a segment start is not also read as a custom one. Linear: authorities are
 /// scanned left to right, and a scan is reused while the next one starts
@@ -1396,6 +1398,31 @@ fn embeds_url_userinfo(text: &str, segments: bool) -> bool {
         } else if run != b"file" && after.starts_with(b"//") && authority_has_at(colon + 3, false) {
             return true;
         }
+    }
+    // Network-path references (`//user:pass@host`, RFC 3986 §4.2): any run
+    // of two or more `/` or `\` that does not follow a scheme's colon (those
+    // are read above). A run holding a `\` only reads as one against a
+    // special base, whose authority also ends at `\`; a run of `/` alone is
+    // read with the other terminators, which find any `@` the special
+    // reading would.
+    let mut at = 0;
+    while at < plain.len() {
+        let length = plain[at..]
+            .iter()
+            .take_while(|&&c| c == b'/' || c == b'\\')
+            .count();
+        if length == 0 {
+            at += 1;
+            continue;
+        }
+        let end = at + length;
+        if length >= 2 && (at == 0 || plain[at - 1] != b':') {
+            let backslash = plain[at..end].contains(&b'\\');
+            if authority_has_at(end, backslash) {
+                return true;
+            }
+        }
+        at = end;
     }
     false
 }
@@ -1972,6 +1999,31 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn url_userinfo_scan_is_linear_and_reads_network_paths() {
+        assert!(embeds_url_userinfo("//user:pass@host", false));
+        assert!(embeds_url_userinfo("cfg.\\\\user@host", true));
+        assert!(!embeds_url_userinfo("//cdn.example/profile/@id", false));
+        assert!(!embeds_url_userinfo(
+            "https://schema.example\\profile\\@id",
+            false
+        ));
+        // Long runs of slashes, schemes and authorities finish promptly.
+        for long in [
+            "/".repeat(1 << 20),
+            "//a".repeat(1 << 19),
+            "https://".repeat(1 << 18),
+            "x://a/".repeat(1 << 18),
+        ] {
+            assert!(!embeds_url_userinfo(&long, true));
+            assert!(!embeds_url_userinfo(&long, false));
+        }
+        assert!(embeds_url_userinfo(
+            &format!("{}/u@h", "//a/".repeat(1 << 18)),
+            false
+        ));
+    }
+
     /// #801: transformer and mesh request-transform rule names are names,
     /// not secrets, whatever they are called; the sibling `value` is still
     /// judged, and a name carrying URL userinfo is still flagged.
@@ -2329,6 +2381,45 @@ mod tests {
             (
                 "request_transformer",
                 serde_json::json!({"operation": "remove", "target": "query", "key": "sftp:owner@example.invalid"}),
+                true,
+                true,
+            ),
+            // A network-path reference's userinfo, with no scheme, is not a
+            // name either; an `@` in its path is.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "//opaque:material-0801@example.invalid"}),
+                false,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "cfg.//opaque:material-0801@example"}),
+                false,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "\\\\opaque:material-0801@example.invalid"}),
+                false,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "//cdn.example/profile/@id"}),
+                true,
+                true,
+            ),
+            // An authentication scheme inside a word is not one.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "pallbearer name"}),
+                true,
+                true,
+            ),
+            (
+                "response_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "attendees.pallbearer name"}),
                 true,
                 true,
             ),

@@ -3600,7 +3600,12 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             // redaction marker: Edge redacts these fields whole.
             {"operation": "remove", "target": "query", "key": "labels[REDACTED_COUNT]"},
             {"operation": "remove", "target": "query", "key": "labels[REDACTED_QUERY]"},
-            {"operation": "remove", "target": "query", "key": "user.[REDACTED]"}
+            {"operation": "remove", "target": "query", "key": "user.[REDACTED]"},
+            // An authentication scheme inside a word, and an `@` in a
+            // network-path reference's path.
+            {"operation": "remove", "target": "query", "key": "pallbearer name"},
+            {"operation": "remove", "target": "body", "key": "attendees.pallbearer name"},
+            {"operation": "remove", "target": "query", "key": "//cdn.example/profile/@id"}
         ]),
     ));
     std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
@@ -3724,6 +3729,12 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
         (
             serde_json::json!({"operation": "remove", "target": "body",
                                "key": "cfg_data.redis:\t//synthetic.user:transformer-0801@example.invalid"}),
+            "rules.[0].key",
+        ),
+        // Userinfo in a network-path reference, with no scheme.
+        (
+            serde_json::json!({"operation": "remove", "target": "query",
+                               "key": "//synthetic:transformer-0801@example.invalid"}),
             "rules.[0].key",
         ),
         // An HTTP Basic credential in a query name or body path.
