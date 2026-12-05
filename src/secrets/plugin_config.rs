@@ -1039,13 +1039,15 @@ const ENUMERATED_SELECTORS: &[(&str, &[&str], &[&str])] = &[
 /// the sibling `value` field, which the schema rules and
 /// [`SIBLING_NAMED_VALUES`] still judge by this name.
 ///
-/// Matched only in the shape the gateway parses: the exact field spellings,
-/// `rules` (and a dispatch rule's `request_transform`) an array of rule
-/// objects, the name a string. A normalized lookalike (`KEY`, `new-key`), a
-/// `new_key` outside a `rename` rule, or the same field under another
-/// container keeps the heuristic's verdict, since file import publishes
-/// opaque config before the gateway validates it. A name carrying URL
-/// userinfo is left to the heuristics, which flag that shape anywhere.
+/// Matched only where the gateway would read the field as a name: the exact
+/// field spellings, `rules` (and a dispatch rule's `request_transform`) an
+/// array of rule objects, a `target` and `operation` that plugin accepts, and
+/// a string in that target's name syntax ([`is_rule_name`]). Anything else
+/// (a lookalike spelling such as `KEY` or `new-key`, a `new_key` outside a
+/// `rename` rule, another container, an unknown target or operation, or a
+/// string the gateway would refuse as a name, such as a header "name" holding
+/// `Bearer …`) keeps the heuristic's verdict, since file import publishes
+/// opaque config before the gateway validates it.
 fn name_field_paths(plugin_name: &str, config: &Value) -> BTreeSet<Vec<ConfigPathComponent>> {
     let mut found = BTreeSet::new();
     let rule_objects = |value: &Value, field: &str| -> Vec<(usize, Map<String, Value>)> {
@@ -1061,16 +1063,24 @@ fn name_field_paths(plugin_name: &str, config: &Value) -> BTreeSet<Vec<ConfigPat
             })
             .unwrap_or_default()
     };
-    let mut name = |rule: &Map<String, Value>, field: &str, path: Vec<ConfigPathComponent>| {
-        if let Some(Value::String(text)) = rule.get(field) {
-            if !super::url_userinfo::url_has_userinfo(text) {
-                found.insert(path);
-            }
-        }
+    let text = |rule: &Map<String, Value>, field: &str| -> Option<String> {
+        rule.get(field).and_then(Value::as_str).map(str::to_string)
     };
     match plugin_name {
         "request_transformer" | "response_transformer" => {
             for (index, rule) in rule_objects(config, "rules") {
+                let syntax = match (plugin_name, text(&rule, "target").as_deref()) {
+                    (_, Some("header")) => NameSyntax::Header,
+                    ("request_transformer", Some("query")) => NameSyntax::Query,
+                    (_, Some("body")) => NameSyntax::BodyPath,
+                    _ => continue,
+                };
+                let operation = text(&rule, "operation");
+                let rename = match operation.as_deref() {
+                    Some("add" | "update" | "remove") => false,
+                    Some("rename") => true,
+                    _ => continue,
+                };
                 let at = |field: &str| {
                     vec![
                         ConfigPathComponent::Key("rules".to_string()),
@@ -1078,9 +1088,19 @@ fn name_field_paths(plugin_name: &str, config: &Value) -> BTreeSet<Vec<ConfigPat
                         ConfigPathComponent::Key(field.to_string()),
                     ]
                 };
-                name(&rule, "key", at("key"));
-                if rule.get("operation").and_then(Value::as_str) == Some("rename") {
-                    name(&rule, "new_key", at("new_key"));
+                let key = text(&rule, "key");
+                let new_key = text(&rule, "new_key");
+                // The gateway refuses array indices in a body rename's paths.
+                let renamable = |name: &str| {
+                    !(rename && syntax == NameSyntax::BodyPath && body_path_has_index(name))
+                };
+                if key.is_some_and(|key| is_rule_name(&key, syntax) && renamable(&key)) {
+                    found.insert(at("key"));
+                }
+                if rename
+                    && new_key.is_some_and(|name| is_rule_name(&name, syntax) && renamable(&name))
+                {
+                    found.insert(at("new_key"));
                 }
             }
         }
@@ -1088,23 +1108,130 @@ fn name_field_paths(plugin_name: &str, config: &Value) -> BTreeSet<Vec<ConfigPat
             for (index, rule) in rule_objects(config, "rules") {
                 let rule = Value::Object(rule);
                 for (step, transform) in rule_objects(&rule, "request_transform") {
-                    name(
-                        &transform,
-                        "key",
-                        vec![
+                    // A route transform is a header rule (`target` defaults to
+                    // `header`) with no `rename`.
+                    let header = match transform.get("target") {
+                        None => true,
+                        Some(target) => target.as_str() == Some("header"),
+                    };
+                    let operation = matches!(
+                        text(&transform, "operation").as_deref(),
+                        Some("add" | "update" | "remove")
+                    );
+                    if header
+                        && operation
+                        && text(&transform, "key")
+                            .is_some_and(|key| is_rule_name(&key, NameSyntax::Header))
+                    {
+                        found.insert(vec![
                             ConfigPathComponent::Key("rules".to_string()),
                             ConfigPathComponent::Index(index),
                             ConfigPathComponent::Key("request_transform".to_string()),
                             ConfigPathComponent::Index(step),
                             ConfigPathComponent::Key("key".to_string()),
-                        ],
-                    );
+                        ]);
+                    }
                 }
             }
         }
         _ => {}
     }
     found
+}
+
+/// The name syntax of a transformer rule's target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NameSyntax {
+    /// An HTTP header name: one or more RFC 9110 token characters.
+    Header,
+    /// A query parameter name.
+    Query,
+    /// A dot-separated body field path (`\.` escapes a literal dot).
+    BodyPath,
+}
+
+/// Whether `text` reads as a rule name in `syntax`, so the gateway would take
+/// it as one. Every syntax also refuses whitespace and control characters
+/// (which the gateway refuses in a header name and a pasted credential such
+/// as `Bearer …` carries), and URL userinfo, which the heuristics flag
+/// anywhere. That is stricter than the gateway for a query name (it refuses
+/// only CR and LF) or a body field with a space: such a name keeps the
+/// heuristic's verdict, as before #801.
+fn is_rule_name(text: &str, syntax: NameSyntax) -> bool {
+    if text.is_empty()
+        || text
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
+        || super::url_userinfo::url_has_userinfo(text)
+    {
+        return false;
+    }
+    match syntax {
+        NameSyntax::Header => text.bytes().all(is_header_token_byte),
+        NameSyntax::Query => true,
+        NameSyntax::BodyPath => body_path_segments(text)
+            .iter()
+            .all(|segment| !segment.is_empty()),
+    }
+}
+
+/// RFC 9110 `tchar`, the bytes the gateway's header-name parser accepts.
+fn is_header_token_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric()
+        || matches!(
+            byte,
+            b'!' | b'#'
+                | b'$'
+                | b'%'
+                | b'&'
+                | b'\''
+                | b'*'
+                | b'+'
+                | b'-'
+                | b'.'
+                | b'^'
+                | b'_'
+                | b'`'
+                | b'|'
+                | b'~'
+        )
+}
+
+/// A body rule path's segments as the gateway splits them: on every `.` not
+/// escaped as `\.`, with `\\` a literal backslash and any other `\X` kept
+/// as written.
+fn body_path_segments(path: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut segment = String::new();
+    let mut escape = false;
+    for character in path.chars() {
+        if escape {
+            if character != '.' && character != '\\' {
+                segment.push('\\');
+            }
+            segment.push(character);
+            escape = false;
+        } else if character == '\\' {
+            escape = true;
+        } else if character == '.' {
+            segments.push(std::mem::take(&mut segment));
+        } else {
+            segment.push(character);
+        }
+    }
+    if escape {
+        segment.push('\\');
+    }
+    segments.push(segment);
+    segments
+}
+
+/// Whether a body path has an array-index segment, which the gateway refuses
+/// in a `rename`.
+fn body_path_has_index(path: &str) -> bool {
+    body_path_segments(path)
+        .iter()
+        .any(|segment| segment.parse::<usize>().is_ok())
 }
 
 /// [`ENUMERATED_SELECTORS`] leaves of this plugin that hold an accepted value.
@@ -1750,6 +1877,191 @@ mod tests {
             unbrokered.contains(&"rules.[0].request_transform.a.key".to_string()),
             "{unbrokered:?}"
         );
+
+        // Only where the gateway reads a name: a target and operation the
+        // plugin accepts, and a string in that target's name syntax. A
+        // pasted credential, an invalid header name or a malformed body path
+        // keeps the heuristic verdict.
+        let names = |plugin_name: &str, rule: serde_json::Value| {
+            let config = serde_json::json!({"rules": [rule]});
+            let unbrokered = dotted(classify_plugin_config(plugin_name, &config).unbrokered);
+            (
+                !unbrokered.contains(&"rules.[0].key".to_string()),
+                !unbrokered.contains(&"rules.[0].new_key".to_string()),
+            )
+        };
+        for (plugin_name, rule, key_is_name, new_key_is_name) in [
+            // Valid names in each target, including body renames.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "add", "target": "query", "key": "page[size]", "value": "10"}),
+                true,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "user.api\\.key"}),
+                true,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "rename", "target": "body", "key": "user.token", "new_key": "user.session_id"}),
+                true,
+                true,
+            ),
+            (
+                "response_transformer",
+                serde_json::json!({"operation": "rename", "target": "body", "key": "auth.key", "new_key": "auth.id"}),
+                true,
+                true,
+            ),
+            (
+                "response_transformer",
+                serde_json::json!({"operation": "rename", "target": "header", "key": "X-Api-Key", "new_key": "x-key"}),
+                true,
+                true,
+            ),
+            // Not a valid header name: whitespace, a separator, empty.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "add", "target": "header", "key": "Bearer opaque-material-0801", "value": "v"}),
+                false,
+                true,
+            ),
+            (
+                "response_transformer",
+                serde_json::json!({"operation": "remove", "target": "header", "key": "x-api:opaque-material-0801"}),
+                false,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "header", "key": ""}),
+                false,
+                true,
+            ),
+            (
+                "response_transformer",
+                serde_json::json!({"operation": "rename", "target": "header", "key": "x-old", "new_key": "Bearer opaque-material-0801"}),
+                true,
+                false,
+            ),
+            // A query name with whitespace or a control character.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "token opaque-material-0801"}),
+                false,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "opaque\u{7}material-0801"}),
+                false,
+                true,
+            ),
+            // A malformed body path: empty segment, or an index in a rename.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "user..opaque-material-0801"}),
+                false,
+                true,
+            ),
+            (
+                "response_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": ".opaque-material-0801"}),
+                false,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "rename", "target": "body", "key": "items.0.secret", "new_key": "items.0.id"}),
+                false,
+                false,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "rename", "target": "body", "key": "user.a", "new_key": "user..b"}),
+                true,
+                false,
+            ),
+            // A target or operation the plugin does not accept, or none.
+            (
+                "response_transformer",
+                serde_json::json!({"operation": "add", "target": "query", "key": "opaque-material-0801", "value": "v"}),
+                false,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "add", "target": "cookie", "key": "opaque-material-0801", "value": "v"}),
+                false,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "set", "target": "header", "key": "opaque-material-0801", "value": "v"}),
+                false,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"target": "header", "key": "opaque-material-0801"}),
+                false,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "key": "opaque-material-0801"}),
+                false,
+                true,
+            ),
+        ] {
+            assert_eq!(
+                names(plugin_name, rule.clone()),
+                (key_is_name, new_key_is_name),
+                "{plugin_name} {rule}"
+            );
+        }
+        for (transform, is_name) in [
+            (
+                serde_json::json!({"operation": "update", "key": "x-route"}),
+                true,
+            ),
+            (
+                serde_json::json!({"operation": "remove", "target": "header", "key": "x-route"}),
+                true,
+            ),
+            (
+                serde_json::json!({"operation": "rename", "target": "header", "key": "opaque-material-0801"}),
+                false,
+            ),
+            (
+                serde_json::json!({"operation": "set", "target": "header", "key": "opaque-material-0801"}),
+                false,
+            ),
+            (
+                serde_json::json!({"operation": "add", "target": "body", "key": "opaque-material-0801"}),
+                false,
+            ),
+            (
+                serde_json::json!({"operation": "add", "target": null, "key": "opaque-material-0801"}),
+                false,
+            ),
+            (
+                serde_json::json!({"operation": "add", "target": "header", "key": "Bearer opaque-material-0801"}),
+                false,
+            ),
+        ] {
+            let config = serde_json::json!({"rules": [{"request_transform": [transform.clone()]}]});
+            let unbrokered =
+                dotted(classify_plugin_config("mesh_route_dispatch", &config).unbrokered);
+            assert_eq!(
+                !unbrokered.contains(&"rules.[0].request_transform.[0].key".to_string()),
+                is_name,
+                "{transform}: {unbrokered:?}"
+            );
+        }
 
         // `/config/export` still fingerprints the `key` names (the gateway's
         // own name heuristic), never `new_key`.

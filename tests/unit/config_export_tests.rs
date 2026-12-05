@@ -571,7 +571,8 @@ fn transformer_rule_names_edge_fingerprints_are_not_false_drift() {
         (
             "mesh_route_dispatch",
             json!({"rules": [{"request_transform": [
-                {"operation": "set", "key": "x-route", "value": "literal-dispatch-value"}
+                {"operation": "update", "target": "header", "key": "x-route",
+                 "value": "literal-dispatch-value"}
             ]}]}),
             vec![
                 "/config/rules/0/request_transform/0/key",
@@ -612,8 +613,20 @@ fn transformer_rule_names_edge_fingerprints_are_not_false_drift() {
         let exports = [export];
         let mut baseline = FingerprintBaseline::default();
         baseline.record(&exports[0]);
-        let summary = SecretFingerprintSummary::evaluate(&exports, 1, Some(&baseline), &desired);
+        let summary =
+            SecretFingerprintSummary::evaluate(&exports, pointers.len(), Some(&baseline), &desired);
         assert!(!summary.baseline_invalidated(), "{plugin_name}");
+        assert!(
+            summary.baseline_complete,
+            "{plugin_name}: {:?}",
+            summary.notes
+        );
+        assert!(
+            summary.changes.is_empty(),
+            "{plugin_name}: {:?}",
+            summary.changes
+        );
+        assert!(summary.verified(), "{plugin_name}");
     }
 }
 

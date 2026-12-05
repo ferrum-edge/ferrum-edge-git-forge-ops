@@ -767,10 +767,15 @@ unchanged. File-mode drift jobs still skip before receiving gateway credentials.
   The key-name heuristic skips a transformer rule's name: the `key` of a
   `request_transformer` or `response_transformer` rule (and a `rename` rule's
   `new_key`), and a `mesh_route_dispatch` request transform's `key`, written
-  in the shape the gateway parses (`rules` a list of rule objects). These
-  name the header, query parameter or body field the rule acts on. The
-  URL-userinfo and TLS private-key checks still apply to them, and the rule's
-  `value` is judged as above.
+  in the shape the gateway parses (`rules` a list of rule objects with a
+  `target` and `operation` the plugin accepts). These name the header, query
+  parameter or body field the rule acts on. Only a string the gateway reads as
+  such a name is skipped: a valid header name, a query name, or a body field
+  path without an empty segment (or an array index in a `rename`), with no
+  whitespace or control characters. Anything else there, such as a credential
+  pasted into a header-name field, is judged like any other secret-looking
+  value. The URL-userinfo and TLS private-key checks still apply, and the
+  rule's `value` is judged as above.
   After confirming the named paths hold no credentials, re-run with
   `--allow-plaintext-plugin-config <plugin_name>`; accepted values stay literal
   and are listed in a review notice.

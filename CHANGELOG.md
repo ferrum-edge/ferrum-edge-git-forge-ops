@@ -12,13 +12,17 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   them as literal secrets (#801). A rule's `key` (and a rename's `new_key`),
   and a `mesh_route_dispatch` request transform's `key`, name the header,
   query parameter or body field the rule acts on, but the builtin key-name
-  heuristic flagged them because the field is called `key`. Those name fields,
-  in the shape the gateway parses, are now exempt from that heuristic only (a
-  name holding URL userinfo is still flagged); the rule's `value` is still
-  brokered or warned on as before. Header rules no longer need
-  `--allow-plaintext-plugin-config` on import, though another field of the
-  same plugin still can. Viewer drift checks still treat each `key` as the
-  fingerprinted site Edge's `/config/export` makes it.
+  heuristic flagged them because the field is called `key`. Those name fields
+  are now exempt from that heuristic only where the gateway reads them as
+  names: a rule with a `target` and `operation` the plugin accepts, and a
+  valid header name, a query name, or a well-formed body field path, with no
+  whitespace, control character or URL userinfo. A credential pasted into a
+  name field, an invalid header name or a malformed body path still needs the
+  allowance and is still a literal-secret finding. Value handling is
+  unchanged; only ordinary rule names stop requiring
+  `--allow-plaintext-plugin-config` (another field of the same plugin still
+  can). Viewer drift checks still treat each `key` as the fingerprinted site
+  Edge's `/config/export` makes it.
 
 ## [1.0.1] - 2026-12-05
 

@@ -3565,7 +3565,8 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
         serde_json::json!([
             {"operation": "update", "target": "header", "key": "x-frame-options", "value": "DENY"},
             {"operation": "remove", "target": "header", "key": "server"},
-            {"operation": "rename", "target": "header", "key": "x-old", "new_key": "x-new"}
+            {"operation": "rename", "target": "header", "key": "x-old", "new_key": "x-new"},
+            {"operation": "rename", "target": "body", "key": "auth.key", "new_key": "auth.key_id"}
         ]),
     ));
     config.plugin_configs.push(plugin(
@@ -3599,7 +3600,15 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
     // The long header value is brokered; every name stays literal.
     assert_eq!(result.redacted_plugin_config_values, 1);
     let response = std::fs::read_to_string(output.join("ferrum/plugins/web-headers.yaml")).unwrap();
-    for name in ["x-frame-options", "server", "x-old", "x-new", "DENY"] {
+    for name in [
+        "x-frame-options",
+        "server",
+        "x-old",
+        "x-new",
+        "DENY",
+        "auth.key",
+        "auth.key_id",
+    ] {
         assert!(response.contains(name), "{response}");
     }
     let request = std::fs::read_to_string(output.join("ferrum/plugins/api-headers.yaml")).unwrap();
@@ -3624,4 +3633,44 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             .all(|finding| !finding.message.contains("Literal plugin-config secret")),
         "{blockers:#?}"
     );
+
+    // A string the gateway would not read as a name (a credential pasted
+    // into a header-name field, a malformed body path) still needs the
+    // allowance, and nothing is written without it.
+    for (rule, path) in [
+        (
+            serde_json::json!({"operation": "remove", "target": "header",
+                               "key": "Bearer synthetic-transformer-credential-0801"}),
+            "rules.[0].key",
+        ),
+        (
+            serde_json::json!({"operation": "rename", "target": "body",
+                               "key": "auth..synthetic-transformer-credential-0801",
+                               "new_key": "auth.id"}),
+            "rules.[0].key",
+        ),
+    ] {
+        let mut config = make_test_config();
+        config.plugin_configs.push(plugin(
+            "pasted",
+            "request_transformer",
+            serde_json::json!([rule]),
+        ));
+        std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
+        let output = destination.path().join("refused");
+        let error = gitforgeops::import::from_file::import_from_file(
+            &backup_path,
+            &output,
+            None,
+            &strict_passthrough(),
+            &[],
+        )
+        .expect_err("a non-name string at a rule name field needs the allowance")
+        .to_string();
+        assert!(
+            error.contains("refusing to import plaintext plugin config") && error.contains(path),
+            "{error}"
+        );
+        assert!(!output.exists());
+    }
 }
