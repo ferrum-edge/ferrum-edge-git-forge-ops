@@ -28,9 +28,17 @@ Apply works one namespace at a time (`apply_api` over
   runtime failure on `beta` after `alpha` succeeded leaves `alpha` replaced.
   Scope `full_replace` to one namespace if you need environment-wide
   atomicity. Namespaces that completed keep their ledger results. The
-  `Applied:` counts are the rows the restore changed, from the same diff
-  `plan` shows: a pruned live row counts as deleted, and a namespace already
-  in sync reports nothing, although its restore is still sent.
+  `Applied:` created, updated and deleted counts are the proxy, consumer,
+  upstream and plugin-config differences the restore resolves, taken from the
+  same exclusive-scope diff `plan` shows: a pruned live row counts as
+  deleted, and a namespace already in sync reports nothing, although its
+  restore is still sent. With `apply --confirm-api-spec-deletion`, the pruned
+  spec-owned rows count as deleted too; `plan` does not take that flag and
+  lists them as spec-owned rather than as deletes. The counts are
+  configuration differences measured before the restore, so a row whose only
+  difference is one the gateway normalizes on write (a host name's case, a
+  brokered password it stores as a hash) counts as updated on every run, as
+  `plan` lists it as `MODIFY` every time.
 
 Set the strategy per environment with `apply_strategy` in
 `.gitforgeops/config.yaml`, or with `FERRUM_APPLY_STRATEGY` when no

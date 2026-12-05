@@ -6690,5 +6690,57 @@ async fn full_replace_counts_confirmed_spec_owned_prunes_as_deleted() {
             expected,
             "confirm={confirm}: {result:?}"
         );
+        assert!(result.errors.is_empty(), "{result:?}");
+        assert_eq!(result.fully_replaced_namespaces, vec!["team-alpha"]);
     }
+}
+
+/// #803: the counts are the diff's, measured before the restore. A
+/// difference the gateway normalizes on write (here a host name's case) is
+/// an update every run, exactly as `plan` lists it.
+#[tokio::test]
+async fn full_replace_counts_a_gateway_normalized_difference_as_plan_shows_it() {
+    let mut desired_proxy = proxy("upper", "team-alpha", None);
+    desired_proxy.backend_host = "LOCALHOST".to_string();
+    let mut live_proxy = desired_proxy.clone();
+    live_proxy.backend_host = "localhost".to_string();
+    let desired = GatewayConfig {
+        proxies: vec![desired_proxy],
+        ..Default::default()
+    };
+    let live = GatewayConfig {
+        proxies: vec![live_proxy],
+        ..Default::default()
+    };
+    let planned = gitforgeops::diff::compute_diff(&desired, &live).expect("the diff computes");
+    let (url, _requests) = spawn_recording_gateway(vec![
+        ("GET /health".into(), 200, HEALTHY.into(), vec![]),
+        (
+            "POST /restore?confirm=true".into(),
+            200,
+            "{}".into(),
+            vec![],
+        ),
+    ]);
+    let client = stub_client(url);
+    let result = apply_api(
+        &desired,
+        &client,
+        &["team-alpha".to_string()],
+        OwnershipScope::Exclusive,
+        Some(&BTreeMap::from([("team-alpha".to_string(), live)])),
+        Some(&BTreeMap::from([(
+            "team-alpha".to_string(),
+            gitforgeops::http_client::BackupExtras::default(),
+        )])),
+        &ApplyOptions {
+            strategy: gitforgeops::config::ApplyStrategy::FullReplace,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("the namespace restores");
+    assert_eq!(planned.len(), 1, "{planned:?}");
+    assert_eq!((result.created, result.updated, result.deleted), (0, 1, 0));
+    assert_eq!(result.fully_replaced_namespaces, vec!["team-alpha"]);
 }
