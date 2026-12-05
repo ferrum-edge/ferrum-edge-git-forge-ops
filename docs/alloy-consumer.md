@@ -8,6 +8,38 @@ empty directory, review the files, then copy the resource tree into the desired
 repository. Normal ownership, credential, policy and apply checks still govern
 publication.
 
+## Tracing endpoints are broker placeholders
+
+Alloy writes an `otel_tracing` plugin when a manifest sets
+`gateway.otel_endpoint`. The shared ferrum-contracts sensitivity vocabulary
+classifies that plugin's `endpoint` as an endpoint URL, and the broker never
+generates endpoints, so the committed value must be
+`${gh-env-secret:alloc=require}` with the real endpoint seeded in the bundle.
+A literal endpoint passes `validate`, but `plan` reports
+`Literal plugin-config secret in 'config.endpoint'` and blocks apply under
+`security`, and `apply` refuses the tree.
+
+- Alloy releases that include
+  [ferrum-alloy#373](https://github.com/ferrum-edge/ferrum-alloy/pull/373)
+  (fixing [ferrum-alloy#366](https://github.com/ferrum-edge/ferrum-alloy/issues/366))
+  write the placeholder. `edge export` prints one
+  `seed GitForgeOps broker slot ...` line on stderr per brokered field, naming
+  the slot, the manifest key that holds its value and the file it applies to.
+  Seed each printed slot with that value before `plan` and `apply`. Until then,
+  `plan` lists the slot as `[MISSING (required)]` and blocks apply under
+  `required-credentials`.
+- Earlier Alloy exports, including Alloy v1.0.0 and the producer revision this
+  repository's qualification pins (below), write the endpoint as a literal.
+  Before committing such a tree, replace the value with
+  `${gh-env-secret:alloc=require}` and seed the slot
+  `<namespace>/<plugin-id>/@plugin/otel_tracing/config/endpoint` with the
+  manifest's `otel_endpoint`. For the `plain-http.toml` fixture that slot is
+  `retail/catalog-otel-tracing/@plugin/otel_tracing/config/endpoint`.
+
+A manifest without `otel_endpoint` produces no tracing plugin and nothing to
+seed. See [slot names](credential-broker.md#slot-names) and
+[storage](credential-broker.md#storage) in the credential broker guide.
+
 The producer revision under test is
 [`690aed7a9fa8458aeea4ac8416170c8daeb0470b`](https://github.com/ferrum-edge/ferrum-alloy/tree/690aed7a9fa8458aeea4ac8416170c8daeb0470b).
 The [provenance file](../tests/fixtures/alloy-producer/PROVENANCE.json) records
@@ -99,7 +131,11 @@ Rust change instead:
   non-empty tree.
 
 This check qualifies resource consumption only. Alloy's pinned exporter emits
-no Consumers, mesh fragments or credential slots. It does not qualify gateway
+no Consumers, mesh fragments or broker placeholders; its tracing endpoint is a
+literal (see [Tracing endpoints are broker
+placeholders](#tracing-endpoints-are-broker-placeholders)), which `validate`
+accepts, and the qualification does not run `plan` or `apply`. It does not
+qualify gateway
 mutation APIs, traffic, TLS handshakes or release compatibility beyond the
 reviewed producer and validator bytes actually exercised by a successful hosted
 run. It adds no claim that manual acceptance in issue #266 passed. The validator
