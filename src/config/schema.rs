@@ -468,12 +468,13 @@ pub struct ServiceDiscoveryConfig {
 
 /// Retry backoff, mirroring the gateway's externally tagged enum.
 ///
-/// JSON (Admin API bodies, diffs, state) carries the variant as a one-key
-/// map, `{"fixed": {"delay_ms": 100}}`, which is also how repository files
-/// write it. The gateway's YAML file loader reads this enum only in YAML tag
-/// form, `!fixed {delay_ms: 100}`, and refuses the map. Every YAML document
-/// gitforgeops renders goes through [`crate::yaml::to_string`], which switches
-/// this type to the tag form (see [`crate::yaml::yaml_enum_tags_for`]);
+/// JSON (Admin API bodies, diffs) carries the variant as a one-key map,
+/// `{"fixed": {"delay_ms": 100}}`, which is also how repository files write
+/// it. The gateway's YAML file loader reads this enum only in YAML tag form,
+/// `!fixed {delay_ms: 100}`, and refuses the map. Every YAML document
+/// gitforgeops renders goes through [`crate::yaml::to_string`], whose own
+/// serializer (and only it) switches this type to the tag form (see
+/// [`crate::yaml::yaml_enum_tags_for`]);
 /// [`crate::yaml::parse_value_with`] reads the tag form back as the map in
 /// Proxy resources and imported gateway documents.
 #[derive(Debug, Clone, Deserialize)]

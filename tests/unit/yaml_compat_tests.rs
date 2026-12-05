@@ -668,6 +668,24 @@ fn retry_backoff_tags_read_as_the_gateway_reads_them() {
                 {"retry": {"backoff": {"fixed": {"delay_ms": 5}}}},
             ]}),
         ),
+        // So may an alias of a node holding one (a shared retry policy, a
+        // repeated proxy), when the copied tag lands at a backoff again.
+        (
+            GatewayDocument,
+            "proxies:\n- id: a\n  retry: &policy\n    max_retries: 2\n    backoff: !fixed {delay_ms: 250}\n- id: b\n  retry: *policy\n",
+            json!({"proxies": [
+                {"id": "a", "retry": {"max_retries": 2, "backoff": {"fixed": {"delay_ms": 250}}}},
+                {"id": "b", "retry": {"max_retries": 2, "backoff": {"fixed": {"delay_ms": 250}}}},
+            ]}),
+        ),
+        (
+            GatewayDocument,
+            "proxies:\n- &p {retry: {backoff: !exponential {base_ms: 1, max_ms: 2}}}\n- *p\n",
+            json!({"proxies": [
+                {"retry": {"backoff": {"exponential": {"base_ms": 1, "max_ms": 2}}}},
+                {"retry": {"backoff": {"exponential": {"base_ms": 1, "max_ms": 2}}}},
+            ]}),
+        ),
         // Anchors inside the tagged mapping are ordinary values.
         (
             GatewayDocument,
@@ -707,12 +725,16 @@ fn retry_backoff_tags_read_as_the_gateway_reads_them() {
         (ProxyResource, "kind: Proxy\nspec:\n  retry:\n    backoff: !<!fixed> {delay_ms: 1}\n"),
         (ProxyResource, "kind: Proxy\nspec:\n  retry:\n    backoff: !!fixed {delay_ms: 1}\n"),
         (ProxyResource, "%TAG ! tag:example.com,2000:\n---\nkind: Proxy\nspec:\n  retry:\n    backoff: !fixed {delay_ms: 1}\n"),
-        // An alias may not carry a tagged backoff anywhere but a backoff:
-        // into an opaque plugin config, as a key, or inside a copied parent.
+        // An alias may not carry a tagged backoff anywhere but a backoff,
+        // whether it copies the backoff itself or a node holding one: into an
+        // opaque plugin config, under another key, or one level off.
         (GatewayDocument, "proxies:\n- retry: {backoff: &b !fixed {delay_ms: 5}}\nplugin_configs:\n- config: {retry: {backoff: *b}}\n"),
         (GatewayDocument, "proxies:\n- retry: {backoff: &b !fixed {delay_ms: 5}}\n- retry: {other: *b}\n"),
-        (GatewayDocument, "proxies:\n- retry: &r {backoff: !fixed {delay_ms: 5}}\n- retry: *r\n"),
+        (GatewayDocument, "proxies:\n- retry: &r {backoff: !fixed {delay_ms: 5}}\n- retry: {other: *r}\n"),
+        (GatewayDocument, "proxies:\n- retry: &r {backoff: !fixed {delay_ms: 5}}\nplugin_configs:\n- config: {retry: *r}\n"),
+        (GatewayDocument, "proxies:\n- retry: &r {backoff: !fixed {delay_ms: 5}}\n- *r\n"),
         (GatewayDocument, "proxies:\n- &p {retry: {backoff: !fixed {delay_ms: 5}}}\nplugin_configs:\n- config: *p\n"),
+        (GatewayDocument, "proxies: &ps\n- retry: {backoff: !fixed {delay_ms: 5}}\nother: *ps\n"),
         (ProxyResource, "kind: Proxy\nspec:\n  retry: {backoff: &b !fixed {delay_ms: 5}}\n  extra: *b\n"),
     ] {
         let error = yaml::parse_value_with(refused, RESOURCE_LIMITS, mode)
@@ -784,8 +806,6 @@ fn typed_backoff_renders_as_a_tag_in_yaml_only() {
         serde_json::to_value(&exponential).unwrap(),
         json!({"exponential": {"base_ms": 50, "max_ms": 5000}})
     );
-    assert!(!yaml::yaml_enum_tags_active());
-
     for (value, tag, expected) in [
         (
             &fixed,
@@ -803,8 +823,6 @@ fn typed_backoff_renders_as_a_tag_in_yaml_only() {
             rendered.starts_with(&format!("backoff: {tag}")),
             "{rendered}"
         );
-        // The flag does not leak past the render.
-        assert!(!yaml::yaml_enum_tags_active());
         let gateway: serde_yaml::Value = serde_yaml::from_str(&rendered).unwrap();
         assert_eq!(gateway_json(gateway), expected, "{rendered}");
     }
@@ -817,7 +835,9 @@ fn typed_backoff_renders_as_a_tag_in_yaml_only() {
 }
 
 /// The tag form is for the YAML render's own serializer only: JSON a
-/// `Serialize` impl produces while the render runs keeps the one-key map.
+/// `Serialize` impl produces while the render runs keeps the one-key map, even
+/// through a writer whose type names the render's serializer, and so does an
+/// independent `serde_saphyr` render.
 #[test]
 fn json_serialized_during_a_yaml_render_keeps_the_backoff_map() {
     use gitforgeops::config::schema::BackoffStrategy;
@@ -827,11 +847,28 @@ fn json_serialized_during_a_yaml_render_keeps_the_backoff_map() {
         fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
             let json = serde_json::to_string(&self.0).map_err(serde::ser::Error::custom)?;
             let value = serde_json::to_value(&self.0).map_err(serde::ser::Error::custom)?;
-            let mut map = serde::Serializer::serialize_map(serializer, Some(3))?;
+            let mut writer = Sink::<S>(Vec::new(), std::marker::PhantomData);
+            serde_json::to_writer(&mut writer, &self.0).map_err(serde::ser::Error::custom)?;
+            let written = String::from_utf8(writer.0).map_err(serde::ser::Error::custom)?;
+            let saphyr = serde_saphyr::to_string(&self.0).map_err(serde::ser::Error::custom)?;
+            let mut map = serde::Serializer::serialize_map(serializer, Some(5))?;
             serde::ser::SerializeMap::serialize_entry(&mut map, "json", &json)?;
             serde::ser::SerializeMap::serialize_entry(&mut map, "value", &value)?;
+            serde::ser::SerializeMap::serialize_entry(&mut map, "writer", &written)?;
+            serde::ser::SerializeMap::serialize_entry(&mut map, "saphyr", &saphyr)?;
             serde::ser::SerializeMap::serialize_entry(&mut map, "typed", &self.0)?;
             serde::ser::SerializeMap::end(map)
+        }
+    }
+    /// A writer whose type carries the enclosing serializer's type.
+    struct Sink<T>(Vec<u8>, std::marker::PhantomData<T>);
+    impl<T> std::io::Write for Sink<T> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
         }
     }
 
@@ -842,6 +879,8 @@ fn json_serialized_during_a_yaml_render_keeps_the_backoff_map() {
         json!({
             "json": "{\"fixed\":{\"delay_ms\":7}}",
             "value": {"fixed": {"delay_ms": 7}},
+            "writer": "{\"fixed\":{\"delay_ms\":7}}",
+            "saphyr": "fixed:\n  delay_ms: 7\n",
             "typed": {"fixed": {"delay_ms": 7}},
         }),
         "{rendered}"
