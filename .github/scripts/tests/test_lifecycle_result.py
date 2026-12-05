@@ -40,13 +40,22 @@ def passing_result(**overrides):
     return result
 
 
-def reasons(result, revision=REVISION, gateway=GATEWAY, max_age=None, now=NOW):
+def reasons(
+    result,
+    revision=REVISION,
+    gateway=GATEWAY,
+    max_age=None,
+    now=NOW,
+    *,
+    require_all_scenarios=False,
+):
     return lifecycle_result.blockers(
         result,
         revision,
         gateway,
         max_age or lifecycle_result.DEFAULT_MAX_AGE_HOURS,
         now,
+        require_all_scenarios=require_all_scenarios,
     )
 
 
@@ -98,17 +107,43 @@ class CertificationTests(unittest.TestCase):
         found = reasons(result)
         self.assertTrue(any("beyond the" in reason for reason in found), found)
 
-    def test_a_skipped_scenario_is_not_a_passing_one(self):
-        result = passing_result()
-        lifecycle_result.record(
-            result, "drift-monitoring", lifecycle_result.SKIPPED, "no gateway"
-        )
+    def test_a_skipped_automated_scenario_is_not_a_passing_one(self):
+        for identifier in lifecycle_result.AUTOMATED_SCENARIO_IDS:
+            with self.subTest(scenario=identifier):
+                result = passing_result()
+                lifecycle_result.record(
+                    result, identifier, lifecycle_result.SKIPPED, "no gateway"
+                )
+                found = reasons(result)
+                self.assertTrue(
+                    any(
+                        identifier in reason and "not a passing one" in reason
+                        for reason in found
+                    ),
+                    found,
+                )
+
+    def test_skipped_optional_github_scenarios_pass_by_default_and_fail_strict(self):
+        result = ci_result()
+        self.assertEqual(reasons(result), [])
+        strict = reasons(result, require_all_scenarios=True)
+        self.assertEqual(len(strict), len(lifecycle_result.OPTIONAL_GITHUB_SCENARIO_IDS), strict)
+
+    def test_failed_not_run_or_absent_optional_github_scenario_always_blocks(self):
+        for status in (lifecycle_result.FAILED, lifecycle_result.NOT_RUN):
+            with self.subTest(status=status):
+                result = ci_result()
+                lifecycle_result.record(result, "staged-promotion", status, "broken")
+                found = reasons(result)
+                self.assertTrue(
+                    any("staged-promotion" in reason and status in reason for reason in found),
+                    found,
+                )
+        result = ci_result()
+        del result["scenarios"]["staged-promotion"]
         found = reasons(result)
         self.assertTrue(
-            any(
-                "drift-monitoring" in reason and "not a passing one" in reason
-                for reason in found
-            ),
+            any("staged-promotion" in reason and "absent from the result" in reason for reason in found),
             found,
         )
 
@@ -194,15 +229,17 @@ def attest(result, attestation, revision=REVISION, attested_by="maintainer"):
 class AttestationTests(unittest.TestCase):
     """The GitHub half has to be able to reach the gate — and nothing else may."""
 
-    def test_ci_alone_never_certifies_a_release(self):
-        found = reasons(ci_result())
+    def test_ci_alone_certifies_default_and_blocks_strict_verification(self):
+        self.assertEqual(reasons(ci_result()), [])
+        found = reasons(ci_result(), require_all_scenarios=True)
         self.assertEqual(len(found), len(GITHUB_HALF), found)
 
-    def test_an_attestation_fills_the_skipped_scenarios_and_certifies(self):
+    def test_an_attestation_fills_the_skipped_scenarios_and_certifies_strict(self):
         result = ci_result()
         filled = attest(result, operator_attestation())
         self.assertEqual(sorted(filled), sorted(GITHUB_HALF))
         self.assertEqual(reasons(result), [])
+        self.assertEqual(reasons(result, require_all_scenarios=True), [])
         entry = result["scenarios"]["staged-promotion"]
         self.assertIn("attested by @maintainer", entry["detail"])
         self.assertIn("@maintainer", lifecycle_result.render(result))
@@ -355,6 +392,15 @@ class CoverageTests(unittest.TestCase):
             },
         )
 
+    def test_automated_and_optional_scenarios_partition_declared_scenarios(self):
+        automated = set(lifecycle_result.AUTOMATED_SCENARIO_IDS)
+        optional = set(lifecycle_result.OPTIONAL_GITHUB_SCENARIO_IDS)
+        self.assertEqual(len(automated), 9)
+        self.assertEqual(len(optional), 5)
+        self.assertTrue(automated.isdisjoint(optional))
+        self.assertEqual(automated | optional, set(lifecycle_result.REQUIRED_SCENARIO_IDS))
+        self.assertEqual(optional, set(GITHUB_HALF))
+
     def test_the_driver_implements_every_declared_scenario(self):
         spec = importlib.util.spec_from_file_location(
             "lifecycle_scenarios", ROOT / "tests/lifecycle/scenarios.py"
@@ -378,7 +424,8 @@ class RenderingTests(unittest.TestCase):
         self.assertIn(GATEWAY, rendered)
         for identifier in lifecycle_result.REQUIRED_SCENARIO_IDS:
             self.assertIn(f"`{identifier}`", rendered)
-        self.assertIn("none of them authorizes a release", rendered)
+        self.assertIn("All automated real-gateway scenarios must be `passed`", rendered)
+        self.assertIn("--require-all-scenarios", rendered)
 
     def test_an_unsealed_result_renders_as_unsealed_rather_than_blank(self):
         rendered = lifecycle_result.render(lifecycle_result.empty_result())
@@ -437,6 +484,37 @@ class CliTests(unittest.TestCase):
 
             written = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(written["gitforgeops_revision"], REVISION)
+
+    def test_verify_cli_accepts_automated_ci_result_by_default_and_enforces_strict_flag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ci-result.json"
+            lifecycle_result.save(path, ci_result())
+            # Refresh seal timestamp to current time for CLI verification.
+            sealed = self._run(
+                "seal",
+                "--result", str(path),
+                "--revision", REVISION,
+                "--gateway", GATEWAY,
+            )
+            self.assertEqual(sealed.returncode, 0, sealed.stdout)
+
+            default_ok = self._run(
+                "verify",
+                "--result", str(path),
+                "--revision", REVISION,
+                "--gateway", GATEWAY,
+            )
+            self.assertEqual(default_ok.returncode, 0, default_ok.stdout)
+
+            strict_blocked = self._run(
+                "verify",
+                "--result", str(path),
+                "--revision", REVISION,
+                "--gateway", GATEWAY,
+                "--require-all-scenarios",
+            )
+            self.assertEqual(strict_blocked.returncode, 1, strict_blocked.stdout)
+            self.assertIn("staged-promotion", strict_blocked.stdout)
 
     def test_attest_refuses_an_attestation_from_another_gateway_build(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -527,6 +605,17 @@ class ReleaseGateWiringTests(unittest.TestCase):
         self.assertLess(loop, self.release.index("lifecycle_result.py verify"))
         self.assertIn("published a result that certifies it", self.release)
 
+    def test_the_release_workflow_creates_the_github_release_automatically(self):
+        self.assertIn("create-release:", self.release)
+        self.assertIn("needs: [authorize-release, docker]", self.release)
+        self.assertIn("gh release create", self.release)
+        self.assertIn("gh release edit", self.release)
+        self.assertIn("gh attestation verify", self.release)
+        self.assertLess(
+            self.release.index("name: Build and push Docker image"),
+            self.release.index("create-release:"),
+        )
+
     def test_the_lifecycle_workflow_seals_and_publishes_its_result(self):
         workflow = (ROOT / ".github/workflows/lifecycle.yml").read_text(
             encoding="utf-8"
@@ -606,6 +695,7 @@ class ReleaseGateRunSelectionTests(unittest.TestCase):
                 encoding="utf-8",
             )
             summary = root / "summary.md"
+            github_output = root / "github-output.txt"
             completed = subprocess.run(
                 ["bash", "-c", release_gate_script()],
                 cwd=root,
@@ -615,6 +705,7 @@ class ReleaseGateRunSelectionTests(unittest.TestCase):
                     "RELEASE_SHA": REVISION,
                     "GH_TOKEN": "unused",
                     "GITHUB_STEP_SUMMARY": str(summary),
+                    "GITHUB_OUTPUT": str(github_output),
                     "STUB_RUNS": str(runs_path),
                     "STUB_RESULTS": str(stub_results),
                 },
@@ -623,7 +714,8 @@ class ReleaseGateRunSelectionTests(unittest.TestCase):
                 text=True,
                 timeout=60,
             )
-            return completed
+            output_text = github_output.read_text(encoding="utf-8") if github_output.is_file() else ""
+            return completed, output_text
 
     @staticmethod
     def _run(run_id, updated_at, conclusion="success"):
@@ -644,20 +736,37 @@ class ReleaseGateRunSelectionTests(unittest.TestCase):
         attest(result, operator_attestation())
         return self._fresh(result)
 
-    def test_an_older_attested_run_is_not_hidden_by_a_newer_skipped_one(self):
-        completed = self._gate(
+    def _skipped_automated(self):
+        result = ci_result()
+        lifecycle_result.record(
+            result, "create-and-route", lifecycle_result.SKIPPED, "skipped automated"
+        )
+        return self._fresh(result)
+
+    def test_automated_ci_result_certifies_and_emits_run_id_output(self):
+        completed, output_text = self._gate(
+            [self._run(202, "2026-09-21T11:00:00Z")],
+            {202: self._fresh(ci_result())},
+        )
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertIn("Lifecycle run 202 certifies", completed.stdout)
+        self.assertIn("run_id=202\n", output_text)
+
+    def test_an_older_certifying_run_is_not_hidden_by_a_newer_non_certifying_one(self):
+        completed, output_text = self._gate(
             [
                 self._run(101, "2026-09-21T10:00:00Z"),
                 self._run(202, "2026-09-21T11:00:00Z"),
             ],
-            {101: self._attested(), 202: self._fresh(ci_result())},
+            {101: self._fresh(ci_result()), 202: self._skipped_automated()},
         )
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         self.assertIn("Lifecycle run 202 does not certify", completed.stdout)
         self.assertIn("Lifecycle run 101 certifies", completed.stdout)
+        self.assertIn("run_id=101\n", output_text)
 
     def test_the_newest_certifying_run_is_used_first(self):
-        completed = self._gate(
+        completed, output_text = self._gate(
             [
                 self._run(101, "2026-09-21T10:00:00Z"),
                 self._run(202, "2026-09-21T11:00:00Z"),
@@ -667,29 +776,31 @@ class ReleaseGateRunSelectionTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         self.assertIn("Lifecycle run 202 certifies", completed.stdout)
         self.assertNotIn("Lifecycle run 101", completed.stdout)
+        self.assertIn("run_id=202\n", output_text)
 
     def test_a_run_without_an_artifact_moves_to_the_next_older_run(self):
-        completed = self._gate(
+        completed, output_text = self._gate(
             [
                 self._run(101, "2026-09-21T10:00:00Z"),
                 self._run(202, "2026-09-21T11:00:00Z"),
             ],
-            {101: self._attested()},
+            {101: self._fresh(ci_result())},
         )
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         self.assertIn("Lifecycle run 202 published no result artifact", completed.stdout)
         self.assertIn("Lifecycle run 101 certifies", completed.stdout)
+        self.assertIn("run_id=101\n", output_text)
 
     def test_no_certifying_run_fails_closed(self):
-        completed = self._gate(
+        completed, output_text = self._gate(
             [
                 self._run(101, "2026-09-21T10:00:00Z"),
                 self._run(202, "2026-09-21T11:00:00Z"),
                 self._run(303, "2026-09-21T12:00:00Z", conclusion="failure"),
             ],
             {
-                101: self._fresh(ci_result()),
-                202: self._fresh(ci_result()),
+                101: self._skipped_automated(),
+                202: self._skipped_automated(),
                 # A failed run is never a candidate, whatever it uploaded.
                 303: self._attested(),
             },
@@ -698,6 +809,155 @@ class ReleaseGateRunSelectionTests(unittest.TestCase):
         self.assertIn("published a result that certifies it", completed.stdout)
         self.assertNotIn("certifies " + REVISION + ".", completed.stdout)
         self.assertNotIn("Lifecycle run 303", completed.stdout)
+        self.assertEqual(output_text, "")
+
+
+CREATE_RELEASE_STUB_GH = """#!/usr/bin/env bash
+set -eu
+printf '%s\\n' "$*" >> "$STUB_LOG"
+case "$1" in
+  api)
+    if [ "${STUB_API_MODE:-404}" = "200" ]; then
+      echo '{"id": 1}'
+      exit 0
+    elif [ "${STUB_API_MODE:-404}" = "502" ]; then
+      echo "gh: Bad Gateway (HTTP 502)" >&2
+      exit 1
+    else
+      echo "gh: Not Found (HTTP 404)" >&2
+      exit 1
+    fi
+    ;;
+  release)
+    while [ $# -gt 0 ]; do
+      if [ "$1" = "--notes-file" ]; then
+        cp "$2" "$STUB_CAPTURED_NOTES"
+      fi
+      shift
+    done
+    exit 0
+    ;;
+  *) exit 2 ;;
+esac
+"""
+
+
+def create_release_script() -> str:
+    """The shell the release workflow runs to publish the GitHub Release."""
+    lines = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8").splitlines()
+    start = next(
+        index
+        for index, line in enumerate(lines)
+        if "name: Publish GitHub Release" in line
+    )
+    run = next(index for index in range(start, len(lines)) if lines[index].strip() == "run: |")
+    indent = len(lines[run + 1]) - len(lines[run + 1].lstrip())
+    body = []
+    for line in lines[run + 1 :]:
+        if line.strip() and len(line) - len(line.lstrip()) < indent:
+            break
+        body.append(line[indent:])
+    return "\n".join(body) + "\n"
+
+
+@unittest.skipUnless(
+    shutil.which("jq") and shutil.which("bash"),
+    "jq and bash are required to exercise the create-release script",
+)
+class CreateReleaseScriptTests(unittest.TestCase):
+    """The automated GitHub Release job creates, updates, and fails closed cleanly."""
+
+    DIGEST = "sha256:" + "d" * 64
+
+    def _run_create_release(
+        self,
+        *,
+        ref="refs/tags/v1.0.1",
+        digest=DIGEST,
+        api_mode="404",
+        with_notes=True,
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runner_temp = root / "runner-temp"
+            runner_temp.mkdir()
+            (root / "release").mkdir()
+            shutil.copyfile(ROOT / "release/baseline.json", root / "release/baseline.json")
+            if with_notes:
+                (root / "release/notes-v1.0.1.md").write_text(
+                    "# GitForgeOps v1.0.1 release notes\n\nBody.\n", encoding="utf-8"
+                )
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            (bin_dir / "gh").write_text(CREATE_RELEASE_STUB_GH, encoding="utf-8")
+            (bin_dir / "gh").chmod(0o755)
+            log_path = root / "gh.log"
+            notes_path = root / "captured-notes.md"
+            completed = subprocess.run(
+                ["bash", "-c", create_release_script()],
+                cwd=root,
+                env={
+                    "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+                    "RUNNER_TEMP": str(runner_temp),
+                    "GH_TOKEN": "unused",
+                    "REPO": "ferrum-edge/ferrum-edge-git-forge-ops",
+                    "RELEASE_SHA": REVISION,
+                    "RELEASE_REF": ref,
+                    "IMAGE_DIGEST": digest,
+                    "DOCKERHUB_IMAGE": "ferrumedge/ferrum-edge-git-forge-ops",
+                    "LIFECYCLE_RUN_ID": "987654",
+                    "STUB_API_MODE": api_mode,
+                    "STUB_LOG": str(log_path),
+                    "STUB_CAPTURED_NOTES": str(notes_path),
+                },
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            log = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""
+            notes = notes_path.read_text(encoding="utf-8") if notes_path.is_file() else ""
+            return completed, log, notes
+
+    def test_creates_new_release_with_notes_digests_and_attestation_commands(self):
+        completed, log, notes = self._run_create_release(api_mode="404")
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertIn("release create v1.0.1", log)
+        self.assertIn("--verify-tag", log)
+        self.assertNotIn("--prerelease", log)
+        self.assertIn("# GitForgeOps v1.0.1 release notes", notes)
+        self.assertIn(self.DIGEST, notes)
+        self.assertIn(REVISION, notes)
+        self.assertIn("actions/runs/987654", notes)
+        self.assertIn("gh attestation verify", notes)
+        self.assertIn("oci://ghcr.io/ferrum-edge/ferrum-edge-git-forge-ops@", notes)
+        self.assertIn("oci://docker.io/ferrumedge/ferrum-edge-git-forge-ops@", notes)
+
+    def test_edits_existing_release_idempotently_on_rerun(self):
+        completed, log, notes = self._run_create_release(api_mode="200")
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertIn("release edit v1.0.1", log)
+        self.assertNotIn("release create", log)
+        self.assertIn(self.DIGEST, notes)
+
+    def test_marks_prerelease_tags_as_prerelease(self):
+        completed, log, notes = self._run_create_release(
+            ref="refs/tags/v1.0.1-rc.1", api_mode="404", with_notes=False
+        )
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertIn("release create v1.0.1-rc.1", log)
+        self.assertIn("--prerelease", log)
+        self.assertIn("# GitForgeOps v1.0.1-rc.1", notes)
+
+    def test_fails_closed_on_transient_api_error_or_bad_digest(self):
+        completed, log, _ = self._run_create_release(api_mode="502")
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertNotIn("release create", log)
+        self.assertNotIn("release edit", log)
+
+        bad_digest, log2, _ = self._run_create_release(digest="latest")
+        self.assertNotEqual(bad_digest.returncode, 0)
+        self.assertEqual(log2, "")
 
 
 if __name__ == "__main__":

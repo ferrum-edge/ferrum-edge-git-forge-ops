@@ -337,9 +337,8 @@ requirements. The conditional API owner contract was published at Edge
 v1.0.1, with exact binary and image pins in the
 [release baseline](../release/baseline.json). The release gate requires
 GitForgeOps enforcement qualification against those bytes; each published
-release's record in
-[`release/records/`](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/tree/main/release/records/)
-on upstream `main` links that evidence.
+[GitHub Release](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases)
+links that automated lifecycle acceptance run.
 Edge operator changes to review:
 [v0.9.15](https://github.com/ferrum-edge/ferrum-edge/blob/v0.9.15/docs/upgrade_guide.md#upgrading-to-0915)
 (external identity headers; plugin-config environment references only under

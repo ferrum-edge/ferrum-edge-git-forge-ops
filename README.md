@@ -14,13 +14,12 @@
   <a href="https://hub.docker.com/r/ferrumedge/ferrum-edge-git-forge-ops"><img src="https://img.shields.io/docker/pulls/ferrumedge/ferrum-edge-git-forge-ops" alt="Docker Pulls" /></a>
 </p>
 
-> **Release status:** a GitForgeOps release is supported only when its
-> finalized record is in
-> [`release/records/`](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/tree/main/release/records/)
-> on upstream `main`. From 1.0.0 onward, the CLI, configuration, state and
-> workflow formats change only as the
-> [compatibility policy](release/README.md#publishing-and-later-changes) allows.
-> See [Development status](#development-status).
+> **Release status:** published GitForgeOps releases live on
+> [GitHub Releases](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases)
+> with pinned multi-arch OCI digests and signed SLSA build provenance. From
+> 1.0.0 onward, the CLI, configuration, state and workflow formats change only
+> as the [compatibility policy](release/README.md#publishing-and-later-changes)
+> allows. See [Development status](#development-status).
 
 GitOps for [Ferrum Edge](https://github.com/ferrum-edge/ferrum-edge) gateway
 configuration. Gateway resources live in this repository as YAML; pull requests
@@ -48,19 +47,17 @@ repository shape.
 
 ## Development status
 
-First supported baseline: [v1.0.0](release/README.md). Support is recorded on
-upstream `main`, never in a copy or in a tag's own source archive:
+Release baseline: [v1.0.1](release/README.md). Published releases live on
+[GitHub Releases](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases):
 
-- A GitForgeOps release is supported once its finalized record exists in
-  [`release/records/`](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/tree/main/release/records/)
-  (`<tag>.json`, `status` `supported`, immutable once committed). Use only the
-  source SHA, image digest, validator pin and gateway pairing in that record.
+- Each published GitHub Release is created automatically by `release.yml` on
+  `v*` tags after verifying required PR checks, `release/baseline.json`, and an
+  exact-revision automated real-gateway lifecycle acceptance run, and records
+  the source SHA, multi-arch image digest, lifecycle run URL, and SLSA
+  verification commands.
 - [`release/baseline.json`](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/blob/main/release/baseline.json)
-  describes the release being prepared and stays `pending` until it is
-  published. Preparing a release never changes the record of one already
-  published. Until the first record exists there is no supported release, and
-  `main` may still change the CLI, configuration and state formats without
-  migration steps.
+  pins the current GitForgeOps version and paired Ferrum Edge validator and
+  gateway digests.
 
 From 1.0.0 onward, GitForgeOps versions follow semantic versioning. Within a
 major version, the CLI (commands, flags, exit codes), repository configuration
@@ -989,15 +986,17 @@ through reviewed Dependabot PRs. The runtime never runs `apt-get`;
 
 | Trigger | Tags |
 |---|---|
-| tag `v1.0.0` | `:1.0.0`, `:1.0`, `:v1.0.0`, `:latest` |
+| tag `v1.0.1` | `:1.0.1`, `:1.0`, `:v1.0.1`, `:latest` |
 
 `:latest` comes from `docker/metadata-action`'s default for a release tag.
-There is no `:main` image: publication needs a lifecycle result an operator
-attested for that exact revision, which an ordinary merge does not have.
+There is no `:main` image: publication runs only on `v*` tags after verifying
+required PR checks and a fresh sealed real-gateway lifecycle result for that
+exact revision, and automatically publishes the GitHub Release.
 
-Images carry BuildKit provenance and SBOM attestations, and GHCR also gets a
-GitHub-signed provenance attestation. A release requires a lifecycle
-acceptance result for the same revision (see [Development](#development)).
+Images carry BuildKit provenance and SBOM attestations, and both GHCR and
+Docker Hub images carry GitHub-signed SLSA build provenance attestations. A
+release requires an automated real-gateway lifecycle acceptance result for the
+same revision (see [Development](#development)).
 
 ### Publishing your own image
 
@@ -1071,9 +1070,10 @@ LIFECYCLE_ONLY=create-and-route bash tests/lifecycle/run.sh
 
 Each run seals a result naming the revision, the gateway build and each
 scenario. `release.yml` refuses to publish unless a fresh result exists for the
-revision being released, against an approved gateway build, with no
-`skipped` scenario. Scenarios that need a disposable GitHub repository are
-recorded through [`github_acceptance.md`](tests/lifecycle/github_acceptance.md).
+revision being released, against the pinned gateway build, with all 9 automated
+real-gateway scenarios `passed` and no scenario `failed` or `not_run`. Optional
+scenarios that need a disposable GitHub repository can be attested through
+[`github_acceptance.md`](tests/lifecycle/github_acceptance.md).
 See the [lifecycle runbook](tests/lifecycle/README.md).
 
 ### Validator pinning
@@ -1106,7 +1106,7 @@ Moving the pin is one reviewed change: append the new line, then set
 gateway stage and the contracts pin to the new release
 (`check_release_baseline.py` refuses a partial move).
 
-**Edge 1.0.1 upgrade notes (from 0.9.x gateways).** GitForgeOps v1.0.0 pins
+**Edge 1.0.1 upgrade notes (from 0.9.x gateways).** GitForgeOps v1.0.1 pins
 Ferrum Edge v1.0.1 (no longer modeling the removed passive-health
 `gateway_error_codes` and `split_external_local_origin_errors` fields, and
 verifying every nested Proxy/Upstream key it emits against Edge v1.0.1's

@@ -2,8 +2,8 @@
   "schema_version": 1,
   "status": "pending",
   "gitforgeops": {
-    "version": "1.0.0",
-    "tag": "v1.0.0",
+    "version": "1.0.1",
+    "tag": "v1.0.1",
     "source_sha": null,
     "image_digest": null
   },

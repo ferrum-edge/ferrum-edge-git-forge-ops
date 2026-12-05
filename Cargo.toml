@@ -1,6 +1,6 @@
 [package]
 name = "gitforgeops"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "GitOps workflow for managing Ferrum Edge gateway configuration via pull requests"
 license = "PolyForm-Noncommercial-1.0.0"

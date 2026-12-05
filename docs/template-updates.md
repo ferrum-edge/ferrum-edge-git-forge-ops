@@ -368,10 +368,9 @@ skips the job, and its settings audit requires nothing new.
 
 ## What a supported baseline means
 
-This adoption process starts at the first supported release: one with a
-finalized record in
-[`release/records/`](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/tree/main/release/records/)
-on upstream `main`. Upstream does not promise updates for a copy taken from an
+This adoption process starts at a published 1.0 release on
+[GitHub Releases](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases).
+Upstream does not promise updates for a copy taken from an
 arbitrary pre-release revision. From 1.0.0 onward, only the newest published
 1.x release is supported, updates within a major version are compatible by the
 [release policy](../release/README.md#publishing-and-later-changes) (except a

@@ -10,15 +10,18 @@ gateway stage, the vendored contracts PIN, the release notes and the release
 README), so moving the pin is one reviewed
 change that cannot leave a stale copy behind.
 
-`release/baseline.json` describes the release under preparation (the
-candidate, whose version is `Cargo.toml`'s). Each published release keeps a
-finalized support record in `release/records/<tag>.json`: status
-`supported`, every evidence field filled, and its release notes committed.
-Records are immutable once on the protected branch (`check_supply_chain.py`
-compares them with the base tree). A finalized candidate must equal its
-record, a `pending` candidate may not reuse a finalized tag, and the README's
-"First supported baseline" names the lowest recorded release (the candidate
-before any release is recorded).
+`release/baseline.json` describes the release under preparation (whose version
+is `Cargo.toml`'s). Pushing tag `vMAJOR.MINOR.PATCH` triggers `release.yml`,
+which verifies the merged PR checks, validates this baseline, verifies a fresh
+sealed real-gateway lifecycle acceptance result for the exact revision and
+pinned gateway build, publishes multi-arch images with signed SLSA provenance
+to GHCR and Docker Hub, and automatically creates the GitHub Release carrying
+the source SHA, image digest and verification commands. No post-release
+record-only commit is required.
+
+Any optional finalized records committed under `release/records/<tag>.json`
+remain validated here and immutable on the protected branch
+(`check_supply_chain.py` compares them with the base tree).
 """
 
 from __future__ import annotations
@@ -173,8 +176,8 @@ def pin_edge_version(pin: str) -> str | None:
     return None
 
 
-UPSTREAM_RECORDS = (
-    "https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/blob/main/release/records"
+UPSTREAM_RELEASES = (
+    "https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases"
 )
 
 
@@ -216,19 +219,14 @@ def check(root: Path, release_ref: str | None = None) -> list[str]:
         issues.append("GitForgeOps release version and tag must match Cargo.toml")
     records, record_issues = load_records(root, policy)
     issues.extend(record_issues)
-    # The first supported baseline is a milestone, not the candidate: once a
-    # release is recorded it stays the lowest recorded version.
-    first = min(records, key=version_key) if records else f"v{version}"
-    if f"First supported baseline: [{first}](release/README.md)" not in readme:
+    if f"Release baseline: [v{version}](release/README.md)" not in readme:
         issues.append(
-            f"README Development status must link to the first supported baseline {first}"
+            f"README Development status must link to the release baseline v{version}"
         )
-    if RECORDS_DIR + "/" not in readme:
-        issues.append("README Development status must point to the finalized release records")
-    # The quickstart describes the release being prepared, so it names and
-    # links that release's own record (which exists once it is published).
-    if f"Release baseline: [v{version}]({UPSTREAM_RECORDS}/v{version}.json)" not in quickstart:
-        issues.append("quickstart must name and link the record of the release it describes")
+    if UPSTREAM_RELEASES not in readme:
+        issues.append("README Development status must link to GitHub Releases")
+    if f"Release baseline: [v{version}]({UPSTREAM_RELEASES}/tag/v{version})" not in quickstart:
+        issues.append("quickstart must name and link the GitHub Release it describes")
     if release_ref is not None and (
         release_ref != engine.get("tag") or release_ref != f"v{version}"
     ):
@@ -238,8 +236,6 @@ def check(root: Path, release_ref: str | None = None) -> list[str]:
         )
     if f"# GitForgeOps v{version} release notes" not in notes:
         issues.append("release notes must name the recorded version")
-    if "`status` is `supported`" not in " ".join(quickstart.split()):
-        issues.append("quickstart must require a supported release record")
 
     pin = validator.get("sha256")
     gateway_binary = gateway.get("binary_sha256")
@@ -328,13 +324,12 @@ def check(root: Path, release_ref: str | None = None) -> list[str]:
     else:
         issues.append("release status must be pending or supported")
 
-    # Only a release tag publishes, so the record-only commit that fills the
-    # image digest after publication cannot publish again.
+    # Only a release tag publishes (`v*`).
     push = re.search(r"^  push:[ \t]*\n(?P<body>(?:(?:    .*)?\n)*)", workflow, re.MULTILINE)
     if push is None or "tags: ['v*']" not in push.group("body"):
         issues.append("release.yml must publish on release tags")
     elif re.search(r"^\s+branches(?:-ignore)?\s*:", push.group("body"), re.MULTILINE | re.IGNORECASE):
-        issues.append("record-only finalization must not trigger another image publication")
+        issues.append("release.yml must not publish on branch pushes")
     if workflow.count("python3 -I .github/scripts/check_release_baseline.py") != 2:
         issues.append("both release jobs must check the baseline")
     exact_gateway_arg = (
@@ -343,6 +338,8 @@ def check(root: Path, release_ref: str | None = None) -> list[str]:
     )
     if exact_gateway_arg not in workflow:
         issues.append("release lifecycle gate must use the exact tested gateway binary")
+    if "create-release:" not in workflow or "gh release create" not in workflow:
+        issues.append("release.yml must publish the GitHub Release automatically")
     return issues
 
 

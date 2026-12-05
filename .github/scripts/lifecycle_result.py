@@ -13,20 +13,25 @@ anyway" — that one is loud. It is the quiet ones:
 
 So a result is a closed record — the exact GitForgeOps revision, the exact
 gateway build, and one entry per declared scenario — and `verify` refuses
-unless every scenario in `REQUIRED_SCENARIOS` is present and `passed`, the
-recorded revision is the one being published, and the record is newer than the
-staleness window.
+unless every scenario in `AUTOMATED_SCENARIO_IDS` is present and `passed`,
+every optional GitHub-repository scenario in `OPTIONAL_GITHUB_SCENARIO_IDS`
+is present and either `passed` or `skipped` (or `passed` when
+`--require-all-scenarios` is requested), the recorded revision is the one
+being published, and the record is newer than the staleness window.
 
-`skipped` is a status a scenario may legitimately have. It is never a pass.
+`skipped` is a status an optional GitHub-repository scenario may legitimately
+have in automated CI. An automated real-gateway scenario that is `skipped`, or
+any scenario that is `failed`, `not_run` or absent, never certifies a release.
 
-Some scenarios can only run against a disposable GitHub repository, which CI
-cannot create. Their outcomes reach the release gate as an **attestation**: the
-operator's own sealed result for the same revision, merged into the CI run's
-record by `attest`. The attestation must be sealed for the same revision and
-the same gateway build as the CI run, inside the same freshness window `verify`
-applies. It can only fill a scenario the CI run itself recorded as `skipped` —
-it can never overwrite what the suite actually ran — and every attested entry
-names who attested it.
+Five scenarios can only run against a disposable GitHub repository, which CI
+cannot create. Automated releases do not block on those five manual scenarios;
+when an operator does run them, their outcomes can optionally reach the
+lifecycle record as an **attestation**: the operator's own sealed result for
+the same revision, merged into the CI run's record by `attest`. The attestation
+must be sealed for the same revision and the same gateway build as the CI run,
+inside the same freshness window `verify` applies. It can only fill a scenario
+the CI run itself recorded as `skipped` — it can never overwrite what the suite
+actually ran — and every attested entry names who attested it.
 
 Usage::
 
@@ -37,7 +42,8 @@ Usage::
     lifecycle_result.py attest --result FILE --attestation FILE \\
         --revision SHA --attested-by LOGIN
     lifecycle_result.py verify --result FILE --revision SHA \\
-        [--gateway BUILD | --gateway-allowlist FILE] [--summary FILE]
+        [--gateway BUILD | --gateway-allowlist FILE] [--summary FILE] \\
+        [--require-all-scenarios]
 """
 
 from __future__ import annotations
@@ -150,6 +156,34 @@ REQUIRED_SCENARIOS: tuple[tuple[str, str], ...] = (
 )
 
 REQUIRED_SCENARIO_IDS = tuple(identifier for identifier, _ in REQUIRED_SCENARIOS)
+
+# The nine loopback real-gateway scenarios that `tests/lifecycle/run.sh` runs
+# automatically in CI against the pinned `ferrum-edge` binary. Every one of
+# these MUST be `passed` to certify a release.
+AUTOMATED_SCENARIO_IDS: tuple[str, ...] = (
+    "create-and-route",
+    "reapply-is-a-no-op",
+    "modify-and-delete-in-order",
+    "conditional-overwrite",
+    "conditional-full-replace",
+    "partial-failure-recovery",
+    "drift-monitoring",
+    "file-and-mesh-boundary",
+    "edge-contract-copies",
+)
+
+# The five control-plane scenarios that require a disposable GitHub repository,
+# a state-writer GitHub App and a second human reviewer. Automated CI records
+# these as `skipped`; default verification accepts `skipped` or `passed` (and
+# still refuses `failed`, `not_run` or absent). Pass `--require-all-scenarios`
+# for strict 14/14 verification when an operator attestation is required.
+OPTIONAL_GITHUB_SCENARIO_IDS: tuple[str, ...] = (
+    "credentials-generate-and-rotate",
+    "ledger-publication-failure",
+    "runner-interruption",
+    "scheduling-and-attribution",
+    "staged-promotion",
+)
 
 # A nightly suite plus a generous margin. The point of the window is that a
 # result cannot be reused indefinitely; a release always reruns the suite for
@@ -335,13 +369,20 @@ def blockers(
     max_age_hours: int,
     now: datetime,
     gateway_allowlist: list[str] | None = None,
+    *,
+    require_all_scenarios: bool = False,
 ) -> list[str]:
     """Why this result may not authorize publishing `revision`.
 
     `gateway_build` pins one exact build; `gateway_allowlist` accepts any build
     the revision's own checksum allowlist trusts. The release gate uses the
-    allowlist, because the suite runs whichever allowlisted build the installer
-    resolves on the day.
+    exact pinned build on upstream and the allowlist on opted-in copies.
+
+    Every scenario in `AUTOMATED_SCENARIO_IDS` must be `passed`. By default,
+    scenarios in `OPTIONAL_GITHUB_SCENARIO_IDS` may be `skipped` (as automated
+    CI records them) or `passed`, while `failed`, `not_run` and absent entries
+    always fail closed. Set `require_all_scenarios=True` to require `passed`
+    for all 14 scenarios.
     """
     reasons: list[str] = []
 
@@ -406,6 +447,12 @@ def blockers(
         status = entry.get("status")
         if status in AUTHORIZING:
             continue
+        if (
+            status == SKIPPED
+            and not require_all_scenarios
+            and identifier in OPTIONAL_GITHUB_SCENARIO_IDS
+        ):
+            continue
         detail = entry.get("detail") or ""
         reasons.append(
             f"scenario {identifier!r} reported {status!r}"
@@ -448,8 +495,11 @@ def render(result: dict) -> str:
         )
     lines += [
         "",
-        "Only `passed` certifies a scenario. `skipped`, `not_run` and `failed` "
-        "each say something different, and none of them authorizes a release.",
+        "All automated real-gateway scenarios must be `passed` to authorize a "
+        "release. Optional GitHub-repository scenarios may be `skipped` in "
+        "automated CI or attested via `workflow_dispatch`; `failed`, `not_run` "
+        "or a skipped automated scenario never authorizes a release "
+        "(use `--require-all-scenarios` to require all 14 `passed`).",
     ]
     return "\n".join(lines) + "\n"
 
@@ -491,6 +541,11 @@ def main(argv: list[str] | None = None) -> int:
         help="a checksum allowlist; the recorded gateway build must be one of its digests",
     )
     verifier.add_argument("--summary")
+    verifier.add_argument(
+        "--require-all-scenarios",
+        action="store_true",
+        help="require every declared scenario (including optional GitHub-repository scenarios) to be passed",
+    )
 
     args = parser.parse_args(argv)
 
@@ -542,6 +597,7 @@ def main(argv: list[str] | None = None) -> int:
             DEFAULT_MAX_AGE_HOURS,
             datetime.now(timezone.utc),
             allowlist,
+            require_all_scenarios=args.require_all_scenarios,
         )
         text = render(result)
         print(text, end="")

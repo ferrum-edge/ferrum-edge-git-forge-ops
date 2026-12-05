@@ -32,7 +32,7 @@ RECORD["gitforgeops"]["image_digest"] = None
 RECORD["lifecycle"]["run_url"] = None
 NOTES = check_release_baseline.notes_path(RECORD)
 EDGE_VERSION = RECORD["validator"]["version"]
-UPSTREAM_RECORDS = check_release_baseline.UPSTREAM_RECORDS
+UPSTREAM_RELEASES = check_release_baseline.UPSTREAM_RELEASES
 
 INPUTS = (
     "Cargo.toml",
@@ -67,14 +67,13 @@ class ReleaseBaselineTests(unittest.TestCase):
             target = self.root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / relative, target)
-        # Normalize to "pending candidate, no records": the README milestone
-        # is then the candidate itself.
+        # Normalize to "pending candidate, no records".
         self.write_record(RECORD)
         readme = self.root / "README.md"
         readme.write_text(
             re.sub(
-                r"First supported baseline: \[v[0-9.]+\]\(release/README\.md\)",
-                f"First supported baseline: [{TAG}](release/README.md)",
+                r"Release baseline: \[v[0-9.]+\]\(release/README\.md\)",
+                f"Release baseline: [{TAG}](release/README.md)",
                 readme.read_text(encoding="utf-8"),
             ),
             encoding="utf-8",
@@ -129,11 +128,19 @@ class ReleaseBaselineTests(unittest.TestCase):
             notes.replace(f"# GitForgeOps {TAG} release notes", f"# GitForgeOps v{version} release notes"),
             encoding="utf-8",
         )
+        readme = self.root / "README.md"
+        text = readme.read_text(encoding="utf-8")
+        changed = text.replace(
+            f"Release baseline: [{TAG}](release/README.md)",
+            f"Release baseline: [v{version}](release/README.md)",
+        )
+        self.assertNotEqual(changed, text)
+        readme.write_text(changed, encoding="utf-8")
         quickstart = self.root / "docs/quickstart.md"
         text = quickstart.read_text(encoding="utf-8")
         changed = text.replace(
-            f"Release baseline: [{TAG}]({UPSTREAM_RECORDS}/{TAG}.json)",
-            f"Release baseline: [v{version}]({UPSTREAM_RECORDS}/v{version}.json)",
+            f"Release baseline: [{TAG}]({UPSTREAM_RELEASES}/tag/{TAG})",
+            f"Release baseline: [v{version}]({UPSTREAM_RELEASES}/tag/v{version})",
         )
         self.assertNotEqual(changed, text)
         quickstart.write_text(changed, encoding="utf-8")
@@ -162,23 +169,21 @@ class ReleaseBaselineTests(unittest.TestCase):
             check_release_baseline.check(self.root),
         )
 
-    def test_preparing_the_next_patch_keeps_the_published_record_and_milestone(self):
+    def test_preparing_the_next_patch_requires_readme_to_follow_the_baseline(self):
         candidate = self.prepare_next_patch()
-        # The README keeps naming the first supported baseline, not the
-        # candidate, and the published record stays supported.
         self.assertEqual(check_release_baseline.check(self.root), [])
         readme = self.root / "README.md"
         text = readme.read_text(encoding="utf-8")
         readme.write_text(
             text.replace(
-                f"First supported baseline: [{TAG}](release/README.md)",
-                f"First supported baseline: [{candidate}](release/README.md)",
+                f"Release baseline: [{candidate}](release/README.md)",
+                f"Release baseline: [{TAG}](release/README.md)",
             ),
             encoding="utf-8",
         )
         self.assertEqual(
             check_release_baseline.check(self.root),
-            [f"README Development status must link to the first supported baseline {TAG}"],
+            [f"README Development status must link to the release baseline {candidate}"],
         )
 
     def test_every_release_state_is_consistent(self):
@@ -204,20 +209,20 @@ class ReleaseBaselineTests(unittest.TestCase):
         self.assertTrue((self.root / f"release/records/{candidate}.json").is_file())
         self.assertTrue((self.root / f"release/records/{TAG}.json").is_file())
 
-    def test_the_quickstart_describes_the_candidate_not_the_milestone(self):
+    def test_the_quickstart_describes_the_candidate_github_release(self):
         candidate = self.prepare_next_patch()
         quickstart = self.root / "docs/quickstart.md"
         text = quickstart.read_text(encoding="utf-8")
         quickstart.write_text(
             text.replace(
-                f"Release baseline: [{candidate}]({UPSTREAM_RECORDS}/{candidate}.json)",
-                f"Release baseline: [{TAG}]({UPSTREAM_RECORDS}/{TAG}.json)",
+                f"Release baseline: [{candidate}]({UPSTREAM_RELEASES}/tag/{candidate})",
+                f"Release baseline: [{TAG}]({UPSTREAM_RELEASES}/tag/{TAG})",
             ),
             encoding="utf-8",
         )
         self.assertEqual(
             check_release_baseline.check(self.root),
-            ["quickstart must name and link the record of the release it describes"],
+            ["quickstart must name and link the GitHub Release it describes"],
         )
 
     def test_the_published_tag_must_be_the_candidate(self):
@@ -450,18 +455,7 @@ class ReleaseBaselineTests(unittest.TestCase):
             ],
         )
 
-    def test_quickstart_must_require_a_supported_record(self):
-        quickstart = self.root / "docs/quickstart.md"
-        original = quickstart.read_text(encoding="utf-8")
-        changed = re.sub(r"`status` is\s+`supported`", "`status` is `pending`", original)
-        self.assertNotEqual(changed, original)
-        quickstart.write_text(changed, encoding="utf-8")
-        issues = check_release_baseline.check(self.root)
-        self.assertIn("quickstart must require a supported release record", issues)
-
     def test_only_a_release_tag_publishes(self):
-        # A branch trigger would republish for the record-only commit that
-        # fills the image digest, and fail its gate on every merge (#700).
         workflow = self.root / ".github/workflows/release.yml"
         original = workflow.read_text(encoding="utf-8")
         self.assertEqual(check_release_baseline.check(self.root), [])
@@ -470,12 +464,24 @@ class ReleaseBaselineTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertIn(
-            "record-only finalization must not trigger another image publication",
+            "release.yml must not publish on branch pushes",
             check_release_baseline.check(self.root),
         )
         workflow.write_text(original.replace("    tags: ['v*']\n", ""), encoding="utf-8")
         self.assertIn(
             "release.yml must publish on release tags", check_release_baseline.check(self.root)
+        )
+
+    def test_release_workflow_must_publish_github_release_automatically(self):
+        workflow = self.root / ".github/workflows/release.yml"
+        original = workflow.read_text(encoding="utf-8")
+        workflow.write_text(
+            original.replace("gh release create", "echo disabled"),
+            encoding="utf-8",
+        )
+        self.assertIn(
+            "release.yml must publish the GitHub Release automatically",
+            check_release_baseline.check(self.root),
         )
 
     def test_release_gate_must_use_recorded_gateway_digest(self):
