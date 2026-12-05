@@ -893,12 +893,25 @@ bundle.
    done
    ```
 
-5. **Check locally, then open the PR.** Every placeholder must resolve. Run
-   `plan` and `diff` in one shell with the bundle exported, so `diff` compares
-   the resolved credentials instead of masking them. Blank
-   `FERRUM_ADMIN_JWT_VIEWER_SECRET` for the `diff`: with it set, `diff` reads
-   the viewer export, which cannot compare credentials, instead of
-   `GET /backup` with the admin key:
+5. **Check locally, then open the PR.** First configure the environment the
+   way CI will apply the adoption: `shared` ownership with `incremental` apply
+   (`full_replace` works only with `exclusive`). The `exclusive`/`full_replace`
+   `production` example above plans differently, so preview with the settings
+   the first apply will use:
+
+   ```yaml
+   production:
+     overlay: production
+     apply_strategy: incremental
+     ownership:
+       mode: shared
+   ```
+
+   Every placeholder must resolve. Run `plan` and `diff` in one shell with the
+   bundle exported, so `diff` compares the resolved credentials instead of
+   masking them. Blank `FERRUM_ADMIN_JWT_VIEWER_SECRET` for the `diff`: with it
+   set, `diff` reads the viewer export, which cannot compare credentials,
+   instead of `GET /backup` with the admin key:
 
    ```bash
    export FERRUM_CREDS_JSON_FILE=/secure/scratch/credential-import.json
@@ -923,32 +936,41 @@ bundle.
    the right.
 
    A row that already carries a `provisioned-by` label (any value) and
-   otherwise matches is listed as `ADOPT <Kind> <id>` instead. The plan is
-   as expected when its changes are only `ADOPT` entries and `MODIFY` entries
-   whose only `diff` change is that added `provisioned-by` entry, with every
-   existing label kept. Any other `ADD` or `DELETE`, a `MODIFY` that touches
-   another field, or a label that is removed or changes value means the tree
-   and the gateway differ; resolve it before merging.
+   otherwise matches is listed as `ADOPT <Kind> <id>` instead.
+
+   Judge the result only against a fresh live read. `plan` must list its
+   changes under `=== Changes ===`, not `SKIPPED (no live config available)`,
+   with no `=== Live Data Provenance ===` warning and no
+   `=== Apply Blockers ===` section. `diff` must not warn that it is
+   approximate because cached data was served. If either reports missing or cached live data, retry once
+   the gateway serves a database read. The plan is as expected when its changes
+   are only `ADOPT` entries and `MODIFY` entries whose only `diff` change is
+   that added `provisioned-by` entry, with every existing label kept. Any other
+   `ADD` or `DELETE`, a `MODIFY` that touches another field, or a label that is
+   removed or changes value means the tree and the gateway differ; resolve it
+   before merging.
 
    After the first apply succeeds, securely delete `/secure/scratch` and
    `unset FERRUM_CREDS_JSON_FILE`.
 
-Start the adopted namespace in `shared` mode. Its first apply writes the label
-onto each row without `provisioned-by`, which counts as an update
+The first apply, in that `shared` mode, writes the label onto each row without
+`provisioned-by`, which counts as an update
 (`Applied: 0 created, N updated, …`), and claims each matching row that
 already has one, printing
-`Adopted M already-matching resource(s) into the ledger`. Both end up in the
-ledger. Apply omits the `Adopted` line when M is 0, as it is when no imported
-row carried `provisioned-by`. Then confirm that every imported row is in the
-ledger: a row skipped as changed or spec-owned is not, and shared mode will not
-delete it later. If that apply changed only the imported rows,
-`updated + adopted` equals the import total. If it also changed other rows (the
-environment's apply covers every namespace it declares), the totals include
-them, so check instead that `resources` in `.state/production.json`, which CI
-commits to `main`, has a key ending in `<namespace>:<Kind>:<id>` (for example
-`…:legacy:Proxy:legacy-api`) for each imported row. A second apply should
-change nothing. Switch to `exclusive`
-only after a clean apply. More options: [Import details](docs/reference.md#import-details).
+`Adopted M already-matching resource(s) into the ledger`. Both end up in the ledger. Apply
+omits the `Adopted` line when M is 0, as it is when no imported row carried
+`provisioned-by`. Then confirm that every imported row is in the ledger: a row
+skipped as changed or spec-owned is not, and shared mode will not delete it
+later. If that apply changed only the imported rows (for example,
+`namespace_filter` limits the environment to the imported namespace and nothing
+else differed), `updated + adopted` equals the import total. Otherwise the
+totals can include other rows, because an unfiltered apply covers every
+namespace the environment declares or has managed before, so check instead that
+`resources` in `.state/production.json`, which CI commits to `main`, has a key
+ending in `<namespace>:<Kind>:<id>` (for example `…:legacy:Proxy:legacy-api`)
+for each imported row. A second apply should change nothing. Switch to
+`exclusive` only after a clean apply. More options: [Import
+details](docs/reference.md#import-details).
 
 ## CLI
 
