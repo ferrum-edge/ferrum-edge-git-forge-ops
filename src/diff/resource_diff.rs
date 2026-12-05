@@ -492,6 +492,11 @@ pub struct SpecOwnedResource {
     /// The resource is scheduled for deletion anyway, because the run carries
     /// the explicit `--confirm-api-spec-deletion` opt-in.
     pub pruned: bool,
+    /// The run owns this namespace exclusively, so `--confirm-api-spec-deletion`
+    /// would schedule the row for deletion. False in shared mode, where the
+    /// flag never prunes a spec-owned row: the state file is the fence there
+    /// and a spec-owned row was never in it.
+    pub prune_eligible: bool,
 }
 
 impl SpecOwnedResource {
@@ -766,6 +771,7 @@ fn diff_collection<T: serde::Serialize + PassthroughFields>(
                         api_spec_id,
                         declared_in_repo: true,
                         pruned: false,
+                        prune_eligible: matches!(ctx.ownership_scope, OwnershipScope::Exclusive),
                     });
                     continue;
                 }
@@ -806,8 +812,8 @@ fn diff_collection<T: serde::Serialize + PassthroughFields>(
         // Exclusive mode can still be told to take them, but only through the
         // explicit `--confirm-api-spec-deletion` opt-in.
         if let Some(api_spec_id) = spec_fn(actual_res) {
-            let prune = matches!(ctx.ownership_scope, OwnershipScope::Exclusive)
-                && ctx.options.prune_spec_owned;
+            let prune_eligible = matches!(ctx.ownership_scope, OwnershipScope::Exclusive);
+            let prune = prune_eligible && ctx.options.prune_spec_owned;
             result.spec_owned.push(SpecOwnedResource {
                 kind: kind.to_string(),
                 id: id.clone(),
@@ -815,6 +821,7 @@ fn diff_collection<T: serde::Serialize + PassthroughFields>(
                 api_spec_id,
                 declared_in_repo: false,
                 pruned: prune,
+                prune_eligible,
             });
             if !prune {
                 continue;

@@ -307,6 +307,9 @@ fn shared_mode_never_deletes_spec_owned_resource() {
     assert_eq!(result.spec_owned[0].api_spec_id, "spec-7");
     assert!(!result.spec_owned[0].declared_in_repo);
     assert!(!result.spec_owned[0].pruned);
+    // Shared mode: the deletion flag would not prune it, so apply must not
+    // offer it as the remedy (issue #807).
+    assert!(!result.spec_owned[0].prune_eligible);
 }
 
 #[test]
@@ -380,6 +383,7 @@ fn exclusive_mode_skips_spec_owned_prune_without_confirmation() {
     assert_eq!(result.spec_owned.len(), 1);
     assert_eq!(result.spec_owned[0].id, "from-spec");
     assert!(!result.spec_owned[0].pruned);
+    assert!(result.spec_owned[0].prune_eligible);
 }
 
 #[test]
@@ -439,6 +443,7 @@ fn shared_mode_ignores_prune_confirmation_for_spec_owned() {
     assert!(result.diffs.is_empty(), "got {:?}", result.diffs);
     assert_eq!(result.spec_owned.len(), 1);
     assert!(!result.spec_owned[0].pruned);
+    assert!(!result.spec_owned[0].prune_eligible);
 }
 
 #[test]
