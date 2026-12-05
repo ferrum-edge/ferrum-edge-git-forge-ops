@@ -198,31 +198,42 @@ def _parse_workflow(text: str) -> dict | None:
 
 
 def _strip_bash_comment(line: str) -> str:
-    """Strip an unquoted Bash comment (`#` at start of line or after whitespace)."""
+    """Strip an unquoted Bash comment (`#` at the start of a new shell word)."""
     in_single = False
     in_double = False
     escaped = False
+    at_word_start = True
     for index, ch in enumerate(line):
         if escaped:
             escaped = False
+            at_word_start = False
             continue
         if in_single:
             if ch == "'":
                 in_single = False
+            at_word_start = False
             continue
         if ch == "\\":
             escaped = True
+            at_word_start = False
             continue
         if in_double:
             if ch == '"':
                 in_double = False
+            at_word_start = False
             continue
         if ch == "'":
             in_single = True
+            at_word_start = False
         elif ch == '"':
             in_double = True
-        elif ch == "#" and (index == 0 or line[index - 1].isspace()):
+            at_word_start = False
+        elif ch == "#" and at_word_start:
             return line[:index]
+        elif ch.isspace() or ch in ";|&()":
+            at_word_start = True
+        else:
+            at_word_start = False
     return line
 
 
