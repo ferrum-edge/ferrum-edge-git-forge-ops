@@ -10,14 +10,17 @@ publication.
 
 ## Tracing endpoints are broker placeholders
 
-Alloy writes an `otel_tracing` plugin when a manifest sets
-`gateway.otel_endpoint`. The shared ferrum-contracts sensitivity vocabulary
-classifies that plugin's `endpoint` as an endpoint URL, and the broker never
+When a manifest sets `gateway.otel_endpoint`, Alloy writes it as the
+`otel_tracing` plugin's `endpoint`. The shared ferrum-contracts sensitivity
+vocabulary classifies that field as an endpoint URL, and the broker never
 generates endpoints, so the committed value must be
 `${gh-env-secret:alloc=require}` with the real endpoint seeded in the bundle.
-A literal endpoint passes `validate`, but `plan` reports
-`Literal plugin-config secret in 'config.endpoint'` and blocks apply under
-`security`, and `apply` refuses the tree.
+A literal endpoint is schema-valid, so `validate` passes. By default, `plan`
+reports `Literal plugin-config secret in 'config.endpoint'` and blocks apply
+under `security`, and `apply` refuses the tree. Only the emergency policy
+override described in the
+[credential broker guide](credential-broker.md#placeholders) clears that
+finding.
 
 - Alloy releases that include
   [ferrum-alloy#373](https://github.com/ferrum-edge/ferrum-alloy/pull/373)
@@ -36,9 +39,13 @@ A literal endpoint passes `validate`, but `plan` reports
   manifest's `otel_endpoint`. For the `plain-http.toml` fixture that slot is
   `retail/catalog-otel-tracing/@plugin/otel_tracing/config/endpoint`.
 
-A manifest without `otel_endpoint` produces no tracing plugin and nothing to
-seed. See [slot names](credential-broker.md#slot-names) and
+A manifest without `otel_endpoint` has no endpoint to broker and nothing to
+seed. Alloy v1.0.0 and later still write a propagation-only `otel_tracing`
+plugin with no `endpoint`; the pinned revision writes none. See
+[slot names](credential-broker.md#slot-names) and
 [storage](credential-broker.md#storage) in the credential broker guide.
+
+## Producer pin and hosted qualification
 
 The producer revision under test is
 [`690aed7a9fa8458aeea4ac8416170c8daeb0470b`](https://github.com/ferrum-edge/ferrum-alloy/tree/690aed7a9fa8458aeea4ac8416170c8daeb0470b).
