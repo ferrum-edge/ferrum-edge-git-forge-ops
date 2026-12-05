@@ -591,7 +591,7 @@ fn comparison_error_cannot_forge_blocks_or_autolinks() {
 /// escape is what stops a hostile id from opening a column, and outside a
 /// table the escape renders as the pipe itself.
 #[test]
-fn code_span_escapes_pipes_in_every_context() {
+fn code_span_escapes_pipes_only_in_table_cells() {
     let diffs = vec![ResourceDiff {
         action: DiffAction::Add,
         kind: "Proxy".to_string(),
@@ -608,7 +608,9 @@ fn code_span_escapes_pipes_in_every_context() {
     let comment = review_comment(true, "", &diffs, &breaking, &[], &[], None);
 
     assert!(comment.contains("`table\\|id`"), "{comment}");
-    assert!(comment.contains("`bullet\\|id`"), "{comment}");
+    // Outside a table GitHub would show the escape's backslash (cmark-gfm),
+    // and a list item's pipe cannot end anything.
+    assert!(comment.contains("`bullet|id`"), "{comment}");
     // The forged pipe never becomes a cell boundary: the row still has the
     // four columns the header declares.
     let change_row = comment
@@ -2478,6 +2480,71 @@ fn traffic_check_names_with_a_pipe_have_no_table_escape() {
     let terminal = markdown_comment_for_terminal(&section);
     assert!(
         terminal.contains("check `east|west health` ·"),
+        "{terminal}"
+    );
+}
+
+#[test]
+fn code_spans_outside_tables_show_a_pipe_label_exactly() {
+    use gitforgeops::review::markdown_comment_for_terminal;
+
+    // The override check compares the label name exactly, so the instruction
+    // must show it as is, on GitHub and in the terminal; table cells keep
+    // their pipe escape.
+    let policy = vec![PolicyFinding {
+        rule_id: "backend_scheme".to_string(),
+        severity: Severity::Error,
+        kind: "Proxy".to_string(),
+        id: "my|api".to_string(),
+        namespace: "ferrum".to_string(),
+        message: "http is not allowed".to_string(),
+        remediation: None,
+        overridden_by: None,
+    }];
+    let override_cfg = OverrideConfig {
+        require_label: "policy|override".to_string(),
+        required_permission: "admin".to_string(),
+    };
+    let diffs = vec![ResourceDiff {
+        action: DiffAction::Add,
+        kind: "Proxy".to_string(),
+        id: "my|api".to_string(),
+        namespace: "ferrum".to_string(),
+        details: vec![],
+        provisioned_by: None,
+    }];
+    let comment = review_comment_v2(
+        true,
+        "",
+        &diffs,
+        &[],
+        &[],
+        &[],
+        &policy,
+        &[],
+        &[],
+        None,
+        Some(&override_cfg),
+        None,
+        None,
+        &ResolveReport::default(),
+        true,
+    );
+    assert!(
+        comment.contains("add the `policy|override` label"),
+        "{comment}"
+    );
+    assert!(
+        comment.contains("| Add | Proxy | `my\\|api` |"),
+        "{comment}"
+    );
+    let terminal = markdown_comment_for_terminal(&comment);
+    assert!(
+        terminal.contains("add the `policy|override` label"),
+        "{terminal}"
+    );
+    assert!(
+        terminal.contains("| Add | Proxy | `my|api` |"),
         "{terminal}"
     );
 }

@@ -11,7 +11,9 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   each `DELETE` they list of a live row whose `provisioned-by` label names
   another tool (`[provisioned-by: ferrum-nexus]` on the line;
   `provisioned-by: <tool>` in the rows the review's Changes table shows) and
-  print a warning counting all those rows per tool.
+  print a warning counting all those rows (per tool for the first 20 tools in
+  the terminal or within a byte budget in the review; the JSON array has every
+  tool).
   `diff --format json` and `plan --format json` report it as
   `foreign_provisioned_deletion_notice` and `foreign_provisioned_deletions`
   (an array of `{"tool", "withheld", "count"}` objects, one per distinct
@@ -46,8 +48,9 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   ferrum-edge/ferrum-nexus#790).
 - The terminal copy of the PR review (`review` stdout and the job log) now
   leaves code span text as GitHub shows it instead of decoding Markdown
-  escapes inside it, and traffic-check names in the review banner no longer
-  carry a table pipe escape (#808).
+  escapes inside it, and code spans outside table cells (list items, the
+  policy override instruction, traffic-check names) no longer carry the table
+  pipe escape, which GitHub showed as a backslash (#808).
 - PR review code spans in table cells no longer double a literal backslash:
   GFM removes only the backslash before an escaped `|`, so `north\south`
   showed as `north\\south` (#808).

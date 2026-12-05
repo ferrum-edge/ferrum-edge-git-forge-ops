@@ -252,7 +252,7 @@ fn build_review_comment_inner(
                     "| {} | {} | {} | {} |\n",
                     action,
                     bounded_markdown_text(&diff.kind),
-                    bounded_inline_code(&diff.id),
+                    bounded_table_code(&diff.id),
                     details
                 )
             };
@@ -485,23 +485,33 @@ fn inline_code_plain_text(value: &str) -> String {
 
 /// Exactly the payload spellings used by the review's two inline formatters.
 /// Kept beside them so display admission follows any future escaping change.
-pub(crate) fn secret_spellings(value: &str) -> [String; 4] {
+pub(crate) fn secret_spellings(value: &str) -> [String; 6] {
     let (bounded, omitted) = truncate_utf8(value, MAX_INLINE_BYTES);
-    let bounded_code = if omitted > 0 {
-        inline_code_text(&format!("{bounded}…"))
+    let bounded = if omitted > 0 {
+        format!("{bounded}…")
     } else {
-        inline_code_text(bounded)
+        bounded.to_string()
     };
     [
         escape_markdown_text(value),
         bounded_markdown_text(value),
         inline_code_text(value),
-        bounded_code,
+        inline_code_text(&bounded),
+        inline_code_plain_text(value),
+        inline_code_plain_text(&bounded),
     ]
 }
 
-fn inline_code(value: &str) -> String {
+/// A code span in a GFM table cell: [`inline_code_text`], with its pipe
+/// escape, fenced.
+fn table_inline_code(value: &str) -> String {
     fenced_inline_code(inline_code_text(value))
+}
+
+/// A code span anywhere but a table cell (list items, blockquotes, prose):
+/// no pipe escape, which GitHub would show there as a literal backslash.
+fn inline_code(value: &str) -> String {
+    fenced_inline_code(inline_code_plain_text(value))
 }
 
 fn fenced_inline_code(value: String) -> String {
@@ -549,13 +559,13 @@ fn bounded_inline_code(value: &str) -> String {
     }
 }
 
-/// [`bounded_inline_code`] for a code span outside a table.
-fn bounded_plain_inline_code(value: &str) -> String {
+/// [`bounded_inline_code`] for a GFM table cell.
+fn bounded_table_code(value: &str) -> String {
     let (bounded, omitted) = truncate_utf8(value, MAX_INLINE_BYTES);
     if omitted > 0 {
-        fenced_inline_code(inline_code_plain_text(&format!("{bounded}…")))
+        table_inline_code(&format!("{bounded}…"))
     } else {
-        fenced_inline_code(inline_code_plain_text(bounded))
+        table_inline_code(bounded)
     }
 }
 
@@ -943,9 +953,9 @@ const MAX_PROBE_IDENTIFIER_BYTES: usize = 128;
 fn probe_identifier(value: &str) -> String {
     let (bounded, omitted) = truncate_utf8(value, MAX_PROBE_IDENTIFIER_BYTES);
     if omitted > 0 {
-        fenced_inline_code(inline_code_plain_text(&format!("{bounded}…")))
+        inline_code(&format!("{bounded}…"))
     } else {
-        fenced_inline_code(inline_code_plain_text(bounded))
+        inline_code(bounded)
     }
 }
 
@@ -1147,7 +1157,7 @@ fn survives_final_scrub(text: &str) -> bool {
 /// running text such as the warning.
 pub fn review_provisioner(shown: Option<&str>) -> String {
     match shown {
-        Some(shown) => bounded_inline_code(&crate::apply::quote_provisioner(shown.to_string())),
+        Some(shown) => bounded_table_code(&crate::apply::quote_provisioner(shown.to_string())),
         None => String::from("*label withheld*"),
     }
 }
@@ -1156,9 +1166,7 @@ pub fn review_provisioner(shown: Option<&str>) -> String {
 /// as `north|south` renders as itself.
 pub fn review_provisioner_in_text(shown: Option<&str>) -> String {
     match shown {
-        Some(shown) => {
-            bounded_plain_inline_code(&crate::apply::quote_provisioner(shown.to_string()))
-        }
+        Some(shown) => bounded_inline_code(&crate::apply::quote_provisioner(shown.to_string())),
         None => String::from("*label withheld*"),
     }
 }
@@ -1420,7 +1428,7 @@ pub fn build_review_comment_with_preview(
             };
             md.push_str(&format!(
                 "| {} | {} |\n",
-                bounded_inline_code(&result.slot),
+                bounded_table_code(&result.slot),
                 label
             ));
         }

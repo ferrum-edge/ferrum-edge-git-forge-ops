@@ -106,6 +106,10 @@ such deletion, to the environment banner. In
 `foreign_provisioned_deletion_notice` and the per-tool counts as
 `foreign_provisioned_deletions`, an array of
 `{"tool": …, "withheld": false, "count": …}` with one entry per distinct label.
+The warning's total always counts every such deletion, but its tool list is
+bounded (20 tools in the terminal, a byte budget in the review) and counts the
+rest as more tools; the JSON array has the complete breakdown, withheld group
+included.
 Labels are live gateway text, so every display shows at most 64 characters of
 one (then `…`), with control, bidi and zero-width characters replaced (two long
 labels can therefore look alike), and redacts a registered secret. When a registered
