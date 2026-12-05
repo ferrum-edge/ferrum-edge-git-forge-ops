@@ -439,7 +439,9 @@ struct PreparedFullReplace {
 }
 
 /// Rows a namespace restore creates, updates and deletes, counted from the
-/// diff that justified it: the same change set `plan` previews. `/restore`
+/// diff that justified it: this run's desired configuration (credentials
+/// resolved) against the snapshot the restore is fenced to, the comparison
+/// `plan` previews (`plan` leaves unresolved credentials out of it). `/restore`
 /// rewrites every row it carries, but a row the diff found identical is not
 /// a change, and a live row the payload omits is a delete.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

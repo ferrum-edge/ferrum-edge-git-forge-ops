@@ -35,9 +35,10 @@ Apply works one namespace at a time (`apply_api` over
   live row counts as deleted, and a namespace already in sync reports
   nothing, although its restore is still sent. This is the comparison `plan`
   previews, and it usually lists the same changes. It can differ where `plan`
-  had less to go on: `plan` leaves out a brokered credential it cannot
-  resolve (reporting it as a blocker instead), which apply then compares with
-  the resolved value. With `apply --confirm-api-spec-deletion`, the pruned
+  had less to go on: `plan` leaves a brokered credential it cannot resolve
+  out of the comparison (listing it under Credentials as pending allocation,
+  or as a blocker when a required value or an allocation prerequisite is
+  missing), while apply compares the row with the resolved value. With `apply --confirm-api-spec-deletion`, the pruned
   spec-owned rows count as deleted too; `plan` does not take that flag and
   lists them as spec-owned rather than as deletes. The counts are measured
   before the restore, so a row whose only difference is one the gateway
