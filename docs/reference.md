@@ -777,8 +777,8 @@ unchanged. File-mode drift jobs still skip before receiving gateway credentials.
   valid header name, a query name without CR or LF (the empty name
   included), or a body field path with no empty segment and no array index
   in a `rename`; a `rename` needs both names valid. Anything else there,
-  including URL userinfo in a query name or body path (also with no
-  scheme, as in `//user:pass@host`, in a body path segment, or split by a
+  including URL userinfo in a query name or body path (as Edge's URL parser
+  reads it, a space in the userinfo included; also with no scheme, as in `//user:pass@host`, in a body path segment, or split by a
   segment dot; an `@` in a URL's path, or in text after the URL ends, is not
   userinfo), a JWT or other compact JWS/JWE (recognized by the `alg` its
   protected header names), a GitHub token, a `Bearer …` value or an HTTP
@@ -787,10 +787,11 @@ unchanged. File-mode drift jobs still skip before receiving gateway credentials.
   like any other secret-looking value. Literal names spelled like the
   gateway's redaction (`[REDACTED]`, an `hmac-sha256:` fingerprint) are
   ordinary names. A redacted `GET /config/export` document (one with a
-  `redaction` section) writes a key fingerprint for every rule `key`; such a
-  rule name **fails the import** before anything is written, and no flag
-  accepts it: the original name cannot be recovered, so import from an
-  unredacted `GET /backup` instead. These checks
+  `redaction` section) writes a key fingerprint for every rule `key` (keeping
+  a stored literal `[REDACTED]`, and leaving a rename's `new_key` visible);
+  a fingerprinted `key` there **fails the import** before anything is
+  written, and no flag accepts it: the original name cannot be recovered, so
+  import from an unredacted `GET /backup` instead. These checks
   cover the rule's shape and name syntax only: the gateway's own rules, such
   as refusing a gateway-owned header destination, are applied when
   `validate` loads the config. A credential with no

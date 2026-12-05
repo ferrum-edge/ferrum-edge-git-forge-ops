@@ -1219,8 +1219,11 @@ enum NameSyntax {
 /// sink recognizes (a JWT or other compact JOSE value, a GitHub token, a word
 /// after `Bearer`, an HTTP Basic credential) wherever they appear in the
 /// string ([`crate::display::embeds_credential_shape`]). Query names and body
-/// paths, the syntaxes that can hold a URL, refuse URL userinfo in every URL
-/// starting anywhere in them ([`embeds_url_userinfo`]; a body path as the
+/// paths, the syntaxes that can hold a URL, refuse URL userinfo: in the whole
+/// query name or any body path segment as Edge's own URL parser reads it
+/// ([`super::url_userinfo::parsed_url_has_userinfo`], which accepts a space
+/// in userinfo), and in every URL starting anywhere in them, bounded by the
+/// surrounding text ([`embeds_url_userinfo`]; a body path as the
 /// gateway reads it, [`segmented_body_path`], so each segment starts a
 /// reference, a literal `\.` stays inside one, and userinfo split by a
 /// segment dot is still found). Those keep the heuristic's verdict. The
@@ -1235,10 +1238,16 @@ fn is_rule_name(text: &str, syntax: NameSyntax) -> bool {
     }
     match syntax {
         NameSyntax::Header => reqwest::header::HeaderName::from_bytes(text.as_bytes()).is_ok(),
-        NameSyntax::Query => !text.contains(['\r', '\n']) && !embeds_url_userinfo(text),
+        NameSyntax::Query => {
+            !text.contains(['\r', '\n'])
+                && !super::url_userinfo::parsed_url_has_userinfo(text)
+                && !embeds_url_userinfo(text)
+        }
         NameSyntax::BodyPath => {
             !embeds_url_userinfo(&segmented_body_path(text))
-                && all_body_path_segments(text, |segment| !segment.is_empty())
+                && all_body_path_segments(text, |segment| {
+                    !segment.is_empty() && !super::url_userinfo::parsed_url_has_userinfo(segment)
+                })
         }
     }
 }
@@ -1246,10 +1255,13 @@ fn is_rule_name(text: &str, syntax: NameSyntax) -> bool {
 /// Rule-name fields of a `request_transformer`, `response_transformer` or
 /// `mesh_route_dispatch` config that hold a complete `hmac-sha256:`
 /// fingerprint ([`crate::config_export::is_fingerprint`]), rendered as
-/// `rules.[0].key`, whatever the rule's shape. A viewer `GET /config/export`
-/// fingerprints every rule `key` (and `new_key`): the original name cannot be
-/// recovered from it, and publishing the fingerprint would replace the name,
-/// so import refuses these in such an export, with or without
+/// `rules.[0].key`, whatever the rule's shape. A redacted `GET
+/// /config/export` fingerprints every rule `key` (its name heuristic matches
+/// the field name), except one whose stored value is the literal
+/// `[REDACTED]`, which it keeps; a rename's `new_key` stays visible and is a
+/// literal name whatever it spells. A fingerprinted `key` cannot be
+/// recovered, and publishing it would replace the name, so import refuses
+/// these in such an export, with or without
 /// `--allow-plaintext-plugin-config`.
 pub(crate) fn redacted_rule_name_paths(plugin_name: &str, config: &Value) -> Vec<String> {
     let mut found = Vec::new();
@@ -1261,9 +1273,7 @@ pub(crate) fn redacted_rule_name_paths(plugin_name: &str, config: &Value) -> Vec
     match plugin_name {
         "request_transformer" | "response_transformer" => {
             for (index, rule) in rule_objects(config.get("rules")) {
-                for field in ["key", "new_key"] {
-                    check(rule, field, format!("rules.[{index}]"));
-                }
+                check(rule, "key", format!("rules.[{index}]"));
             }
         }
         "mesh_route_dispatch" => {
@@ -1328,8 +1338,8 @@ const USERINFO_SPECIAL_SCHEMES: [&str; 5] = ["http", "https", "ws", "wss", "ftp"
 /// the whole run of scheme characters before a `:`. A special scheme's
 /// authority follows any run of `/` or `\` and ends at `/`, `\`, `?` or `#`.
 /// Any other scheme (`web+https`, `cfg.https`, even an empty or numeric run)
-/// needs `//`, and its authority ends at `/`, `?` or `#`; `file` has no
-/// userinfo. A network-path reference (`//user:pass@host`, no scheme) counts
+/// counts only where no URL is already open, needs `//`, and its authority
+/// ends at `/`, `?` or `#`; `file` has no userinfo. A network-path reference (`//user:pass@host`, no scheme) counts
 /// where a reference starts (see below). Every authority also ends where the
 /// reference does ([`ends_reference`]: whitespace, `<`, `"` and the like), so
 /// `https://example <contact@example>` has no userinfo. For a body path,
@@ -1365,70 +1375,81 @@ fn embeds_url_userinfo(text: &str) -> bool {
         };
         plain.get(stop) == Some(&b'@')
     };
-    let mut run_start = 0;
-    for colon in 0..plain.len() {
-        if plain[colon] != b':' {
-            if !scheme_char(&plain[colon]) {
-                run_start = colon + 1;
-            }
-            continue;
-        }
-        let run = &plain[run_start..colon];
-        run_start = colon + 1;
-        let after = &plain[colon + 1..];
-        if USERINFO_SPECIAL_SCHEMES
-            .iter()
-            .any(|scheme| run == scheme.as_bytes())
-        {
-            let slashes = after
-                .iter()
-                .take_while(|&&c| c == b'/' || c == b'\\')
-                .count();
-            if authority_has_at(colon + 1 + slashes, true) {
-                return true;
-            }
-        } else if run != b"file" && after.starts_with(b"//") && authority_has_at(colon + 3, false) {
-            return true;
-        }
-    }
-    // Network-path references (`//user:pass@host`, RFC 3986 §4.2): a run of
-    // two or more `/` or `\` where a reference starts, outside any URL
-    // already open. A URL opens at a `:`, `?` or `#` or at any slash (a
-    // scheme's or a relative reference's path, query or fragment:
-    // `profile//x@y`, `p?next=//x@y`, `https://[::1]//x@y`) and stays open
-    // until the reference ends ([`ends_reference`]) or a body path segment
-    // starts. Outside a URL, a run starts a reference at the start of the
-    // text or after anything but a path segment character (`(//u@h)`,
-    // `'//u@h'` and `x=//u@h` are references). A run holding a `\` only reads
-    // as one against a special base, whose authority also ends at `\`; a run
-    // of `/` alone is read with the other terminators, which find any `@`
-    // the special reading would.
+    // One left-to-right pass tracks whether a URL is open: one opens at a
+    // `:`, `?` or `#` or at any slash (a scheme's or a relative reference's
+    // path, query or fragment: `profile//x@y`, `p?next=//x@y`,
+    // `https://[::1]//x@y`, `https://h/path://x@y`) and stays open until the
+    // reference ends ([`ends_reference`]) or a body path segment starts.
+    //
+    // - A special scheme starts a URL wherever its run of scheme characters
+    //   is exactly the scheme, inside an open URL too (a proxy path
+    //   `https://p/https://user@h` carries a credential).
+    // - Any other scheme starts one only where no URL is open, so `path:`
+    //   in a URL's path is path text.
+    // - A network-path reference (`//user:pass@host`, RFC 3986 §4.2) is a run
+    //   of two or more `/` or `\` where no URL is open, at the start of the
+    //   text or after anything but a path segment character (`(//u@h)`,
+    //   `'//u@h'` and `x=//u@h` are references). A run holding a `\` only
+    //   reads as one against a special base, whose authority also ends at
+    //   `\`; a run of `/` alone is read with the other terminators, which
+    //   find any `@` the special reading would.
     let segment_char =
         |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.' | b'_' | b'~' | b'%');
     let mut open = false;
+    // The current run of scheme characters, and whether a URL was open where
+    // it started.
+    let mut run_start = 0;
+    let mut run_open = false;
     let mut at = 0;
     while at < plain.len() {
         let c = plain[at];
-        if c != b'/' && c != b'\\' {
-            if ends_reference(c) {
-                open = false;
-            } else if matches!(c, b':' | b'?' | b'#') {
-                open = true;
+        if c == b'/' || c == b'\\' {
+            let length = plain[at..]
+                .iter()
+                .take_while(|&&c| c == b'/' || c == b'\\')
+                .count();
+            let end = at + length;
+            let reference_start = length >= 2 && !open && (at == 0 || !segment_char(plain[at - 1]));
+            if reference_start && authority_has_at(end, plain[at..end].contains(&b'\\')) {
+                return true;
             }
-            at += 1;
+            open = true;
+            (run_start, run_open) = (end, true);
+            at = end;
             continue;
         }
-        let length = plain[at..]
-            .iter()
-            .take_while(|&&c| c == b'/' || c == b'\\')
-            .count();
-        let end = at + length;
-        let reference_start = length >= 2 && !open && (at == 0 || !segment_char(plain[at - 1]));
-        if reference_start && authority_has_at(end, plain[at..end].contains(&b'\\')) {
-            return true;
+        if c == b':' {
+            let run = &plain[run_start..at];
+            let after = &plain[at + 1..];
+            if USERINFO_SPECIAL_SCHEMES
+                .iter()
+                .any(|scheme| run == scheme.as_bytes())
+            {
+                let slashes = after
+                    .iter()
+                    .take_while(|&&c| c == b'/' || c == b'\\')
+                    .count();
+                if authority_has_at(at + 1 + slashes, true) {
+                    return true;
+                }
+            } else if !run_open
+                && run != b"file"
+                && after.starts_with(b"//")
+                && authority_has_at(at + 3, false)
+            {
+                return true;
+            }
+            open = true;
+            (run_start, run_open) = (at + 1, true);
+        } else if !scheme_char(&c) {
+            if ends_reference(c) {
+                open = false;
+            } else if matches!(c, b'?' | b'#') {
+                open = true;
+            }
+            (run_start, run_open) = (at + 1, open);
         }
-        open = true;
-        at = end;
+        at += 1;
     }
     false
 }
@@ -2054,6 +2075,16 @@ mod tests {
             assert!(!embeds_url_userinfo(text), "{text}");
             assert!(!body(text), "{text}");
         }
+        // A custom scheme inside an open URL's path is path text; a special
+        // one still starts a URL.
+        assert!(!embeds_url_userinfo(
+            "https://schema.example/path://fields@v2"
+        ));
+        assert!(!body("https://schema\\.example/path://fields@v2"));
+        assert!(embeds_url_userinfo(
+            "https://proxy.example/https://user@host"
+        ));
+        assert!(embeds_url_userinfo("x://user@host"));
         // A literal (escaped) dot stays inside its body path segment.
         assert!(!body("https://schema\\.example\\.//fields@v2"));
         assert!(body("https://schema.example.//user@host"));
@@ -2562,6 +2593,32 @@ mod tests {
             (
                 "request_transformer",
                 serde_json::json!({"operation": "remove", "target": "query", "key": "https://schema.example <contact@example.invalid>"}),
+                true,
+                true,
+            ),
+            // Userinfo Edge's URL parser reads, a space in it included.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "https://opaque user:material-0801@example.invalid"}),
+                false,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "cfg.https://opaque user:material-0801@example"}),
+                false,
+                true,
+            ),
+            // A custom scheme in a URL's path is path text.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "https://schema.example/path://fields@v2"}),
+                true,
+                true,
+            ),
+            (
+                "response_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "https://schema\\.example/path://fields@v2"}),
                 true,
                 true,
             ),

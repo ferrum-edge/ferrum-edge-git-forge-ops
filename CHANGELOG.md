@@ -20,19 +20,20 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and no `value`), and a valid header name, a query name without CR or LF, or
   a body field path with no empty segment; a rename needs both of its names
   valid. A mesh request transform may omit `target`, which defaults to
-  `header`. A name holding URL userinfo (also with no scheme, as in
-  `//user:pass@host`, or when a parent field prefix or a segment dot splits a
-  body path, as in `cfg.https:user.name:pass@host`; an `@` in a URL's path or
-  in text after it is not userinfo) or a recognizable credential shape (a JWT
-  or other compact JWS/JWE, found by the `alg` its protected header names; a
-  GitHub token; a word after a `Bearer` that starts a word; an HTTP `Basic`
-  credential) anywhere in it, including split by body path `\.` escapes, a
-  rule that fails these local shape checks, an invalid header name or a
-  malformed body path still needs the allowance and is still a literal-secret
-  finding. Literal names spelled like the gateway's redaction (`[REDACTED]`,
-  an `hmac-sha256:` fingerprint) are ordinary names, but in a redacted `GET
-  /config/export` document (one with a `redaction` section), whose rule names
-  are all key fingerprints, a fingerprinted rule name is refused before
+  `header`. A name holding URL userinfo (as Edge's URL parser reads it, or
+  embedded in text; also with no scheme, as in `//user:pass@host`, or when a
+  parent field prefix or a segment dot splits a body path, as in
+  `cfg.https:user.name:pass@host`; an `@` in a URL's path or in text after it
+  is not userinfo) or a recognizable credential shape (a JWT or other compact
+  JWS/JWE, found by the `alg` its protected header names; a GitHub token; a
+  word after a `Bearer` that starts a word; an HTTP `Basic` credential)
+  anywhere in it, including split by body path `\.` escapes, a rule that fails
+  these local shape checks, an invalid header name or a malformed body path
+  still needs the allowance and is still a literal-secret finding. Literal
+  names spelled like the gateway's redaction (`[REDACTED]`, an `hmac-sha256:`
+  fingerprint) are ordinary names, but in a redacted `GET /config/export`
+  document (one with a `redaction` section), which fingerprints every rule
+  `key` (never a rename's `new_key`), a fingerprinted `key` is refused before
   anything is written, with or without the allowance: the original name cannot
   be recovered, so import from an unredacted `GET /backup`. The gateway's own
   rules, such as refusing a gateway-owned header destination, are not repeated

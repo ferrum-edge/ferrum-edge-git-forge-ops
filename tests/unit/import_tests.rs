@@ -3735,6 +3735,12 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
                                "key": "cfg_data.redis:\t//synthetic.user:transformer-0801@example.invalid"}),
             "rules.[0].key",
         ),
+        // Userinfo Edge's URL parser reads, with a space in it.
+        (
+            serde_json::json!({"operation": "remove", "target": "query",
+                               "key": "https://synthetic user:transformer-0801@example.invalid"}),
+            "rules.[0].key",
+        ),
         // Userinfo in a network-path reference, with no scheme, bare or
         // delimited.
         (
@@ -3884,9 +3890,9 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             "config.rules.[0].key",
         ),
         (
-            serde_json::json!({"operation": "rename", "target": "header", "key": "x-id",
-                               "new_key": fingerprint}),
-            "config.rules.[0].new_key",
+            serde_json::json!({"operation": "rename", "target": "query", "key": fingerprint,
+                               "new_key": "q2"}),
+            "config.rules.[0].key",
         ),
     ] {
         let mut config = make_test_config();
@@ -3917,6 +3923,33 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             assert!(!output.exists() && !bundle.exists());
         }
     }
+    // Edge's export keeps a `key` whose stored value is the literal
+    // `[REDACTED]` and never fingerprints `new_key`: such a rule imports from
+    // a redacted export as written, a fingerprint-shaped destination
+    // included.
+    let mut config = make_test_config();
+    config.plugin_configs.push(plugin(
+        "visible",
+        "request_transformer",
+        serde_json::json!([
+            {"operation": "rename", "target": "query", "key": "[REDACTED]", "new_key": fingerprint}
+        ]),
+    ));
+    std::fs::write(&backup_path, redacted_export(&config)).unwrap();
+    let output = destination.path().join("visible");
+    gitforgeops::import::from_file::import_from_file(
+        &backup_path,
+        &output,
+        None,
+        &strict_passthrough(),
+        &[],
+    )
+    .expect("a redacted export's visible rule names import");
+    let written = std::fs::read_to_string(output.join("ferrum/plugins/visible.yaml")).unwrap();
+    assert!(
+        written.contains("[REDACTED]") && written.contains(fingerprint),
+        "{written}"
+    );
     // The refusal is bounded: paths are capped per plugin with a count of
     // the rest, and a source ID is sanitized once, not copied raw.
     let rules: Vec<_> = (0..60)

@@ -1359,10 +1359,12 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
   `display::embeds_credential_shape`, which finds compact JOSE by decoding
   each part for an `alg` member name, escapes included, and `Bearer`/`Basic`
   only where the scheme starts a word, as written or with backslashes
-  dropped). Redaction-shaped literals are names; import refuses a rule name
-  that is a key fingerprint only in a redacted `/config/export` document
-  (`redaction` section; `redacted_rule_name_paths`), before staging, with no
-  allowance (#801); their sibling `value` is still judged. Shape checks only: Edge's own rule checks still run in `validate`.
+  dropped; plus `url_userinfo::parsed_url_has_userinfo` on a whole query
+  name or body segment; a custom scheme counts only outside an open URL).
+  Redaction-shaped literals are names; import refuses a rule `key` that is a
+  fingerprint only in a redacted `/config/export` document (`redaction`
+  section; Edge fingerprints `key`, never `new_key`;
+  `redacted_rule_name_paths`), before staging, with no allowance (#801); their sibling `value` is still judged. Shape checks only: Edge's own rule checks still run in `validate`.
   `export_redacted_paths` keeps each `key` there as a site, because Edge's
   `/config/export` name heuristic fingerprints any field spelled `key`.
 - Custom plugins: heuristic matches are brokered; unflagged strings need review.
