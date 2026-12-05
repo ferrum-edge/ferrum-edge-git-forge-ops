@@ -893,21 +893,41 @@ bundle.
    done
    ```
 
-5. **Check locally, then open the PR.** A clean plan means every placeholder
-   resolved and the tree matches the gateway:
+5. **Check locally, then open the PR.** Every placeholder must resolve:
 
    ```bash
    FERRUM_CREDS_JSON_FILE=/secure/scratch/credential-import.json gitforgeops plan --env production
    ```
 
+   `import` writes rows as the gateway holds them, and assembly then stamps
+   `provisioned-by: ferrum-edge-git-forge-ops` on every row that has no
+   `provisioned-by` label ([Resource labels](docs/resources.md#resource-labels)).
+   So `plan` lists `MODIFY <Kind> <id>` for every row created by hand or by a
+   tool that does not label. `gitforgeops diff --env production` shows that
+   the label is the only change:
+
+   ```
+   MODIFY Proxy legacy-api (legacy)
+     labels: null -> {"provisioned-by":"ferrum-edge-git-forge-ops"}
+   ```
+
+   A row that already carries a `provisioned-by` label (any value) and
+   otherwise matches is listed as `ADOPT <Kind> <id>` instead. The plan is
+   as expected when its changes are only these label-only `MODIFY` entries and
+   `ADOPT` entries. Any other `ADD`, `DELETE`, or a `MODIFY` that `diff` shows
+   touching more than `labels`, means the tree and the gateway differ; resolve
+   it before merging.
+
    After the first apply succeeds, securely delete `/secure/scratch`.
 
-Start the adopted namespace in `shared` mode. Its first apply usually changes
-nothing but still records ownership, printing
-`Adopted N already-matching resource(s) into the ledger`. Compare that count
-with the import total: a row skipped as changed or spec-owned is not in the
-ledger, and shared mode will not delete it later. Switch to `exclusive` only
-after a clean apply. More options: [Import details](docs/reference.md#import-details).
+Start the adopted namespace in `shared` mode. Its first apply writes the label
+onto each unlabeled row, which counts as an update
+(`Applied: 0 created, N updated, …`), and claims each already-labeled matching
+row, printing `Adopted M already-matching resource(s) into the ledger`. Both
+end up in the ledger. Compare `updated + adopted` with the import total: a row
+skipped as changed or spec-owned is not in the ledger, and shared mode will not
+delete it later. A second apply should change nothing. Switch to `exclusive`
+only after a clean apply. More options: [Import details](docs/reference.md#import-details).
 
 ## CLI
 

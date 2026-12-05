@@ -5,6 +5,15 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- README "Adopting an existing gateway" now describes what adopting a gateway
+  that GitForgeOps did not create actually shows: one label-only `MODIFY`
+  (`labels: null -> {provisioned-by: ferrum-edge-git-forge-ops}`) per
+  unlabeled row in `plan`, an `N updated` first apply for those rows, and
+  `Adopted M` only for rows that already carry a `provisioned-by` label. The
+  ledger check now compares `updated + adopted` with the import total (#805).
+
 ## [1.0.1] - 2026-12-05
 
 ### Changed
