@@ -58,7 +58,8 @@ environments:
     ownership:
       mode: exclusive           # repo is the source of truth
       namespaces: [ferrum]      # scope of exclusivity (required for exclusive)
-      # Exclusive mode PRUNES every undeclared row in these namespaces,
+      # Exclusive mode PRUNES every undeclared row in these namespaces
+      # (API-spec-owned rows only with --confirm-api-spec-deletion),
       # including rows another tool created (Ferrum Nexus APIs and client
       # consumers, for example; their `provisioned-by` label does not exempt
       # them). Never list a namespace another tool provisions into: use

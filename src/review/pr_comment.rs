@@ -229,7 +229,7 @@ fn build_review_comment_inner(
             let details = if let Some(tool) = diff.foreign_provisioner() {
                 format!(
                     "provisioned-by: {}",
-                    bounded_inline_code(&crate::apply::display_provisioner(tool))
+                    review_provisioner(crate::apply::display_provisioner(tool).as_deref())
                 )
             } else if diff.details.is_empty() {
                 String::from("-")
@@ -956,7 +956,11 @@ pub fn render_foreign_provisioned_deletions(diffs: &[ResourceDiff]) -> String {
     let mut tools = String::new();
     let mut listed = 0;
     for entry in &by_tool {
-        let item = format!("{} ({})", bounded_inline_code(&entry.tool), entry.count);
+        let item = format!(
+            "{} ({})",
+            review_provisioner(entry.tool.as_deref()),
+            entry.count
+        );
         let separator = if listed == 0 { "" } else { ", " };
         if listed > 0 && tools.len() + separator.len() + item.len() > FOREIGN_DELETION_LIST_BYTES {
             break;
@@ -974,6 +978,33 @@ pub fn render_foreign_provisioned_deletions(diffs: &[ResourceDiff]) -> String {
          another tool: {tools}. {}",
         crate::apply::FOREIGN_DELETION_ADVICE
     )
+}
+
+/// A `provisioned-by` label in its [`crate::apply::display_provisioner`] form
+/// as review Markdown; `None` (withheld) renders as plain *label withheld*.
+///
+/// The composed comment is scrubbed once more before it is posted or written
+/// to the step summary, and a registered value that spans a code-span
+/// delimiter is redacted with it, which would leave the label outside any
+/// code span. So the label must be inert on its own: every ASCII punctuation
+/// character other than `-`, `.`, `_` and `/` is shown in its fullwidth form
+/// (`@` as `＠`, `[` as `［`), which Markdown never interprets, and the result
+/// still goes in a bounded code span.
+pub fn review_provisioner(shown: Option<&str>) -> String {
+    let Some(shown) = shown else {
+        return String::from("*label withheld*");
+    };
+    let inert: String = shown
+        .chars()
+        .map(|character| {
+            if character.is_ascii_punctuation() && !matches!(character, '-' | '.' | '_' | '/') {
+                char::from_u32(u32::from(character) + 0xFEE0).unwrap_or('\u{fffd}')
+            } else {
+                character
+            }
+        })
+        .collect();
+    bounded_inline_code(&inert)
 }
 
 /// Rendered-byte budget for the tool list in the foreign-deletion warning.

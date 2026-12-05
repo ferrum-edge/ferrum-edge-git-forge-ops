@@ -905,7 +905,12 @@ fn shared_mode_attributes_a_ledger_delete_of_a_foreign_labelled_row() {
     let notice = gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs)
         .expect("a ledger delete of a foreign row must warn");
     assert!(notice.contains("ferrum-nexus (1)"), "{notice}");
-    assert!(notice.contains("restore the declarations"), "{notice}");
+    // Release from the ledger; re-declaring would overwrite the other tool.
+    assert!(
+        notice.contains("release the rows from the ledger with the state override"),
+        "{notice}"
+    );
+    assert!(!notice.contains("restore the declarations"), "{notice}");
 }
 
 #[test]
@@ -944,7 +949,7 @@ fn foreign_tool_labels_render_as_one_bounded_inert_line() {
             .insert("provisioned-by".to_string(), hostile.clone());
     })]);
     let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
-    let shown = gitforgeops::apply::display_provisioner(&hostile);
+    let shown = gitforgeops::apply::display_provisioner(&hostile).expect("shown");
     // The bound, the ellipsis, and one character for the neutralized `##[`.
     assert_eq!(
         shown.chars().count(),
@@ -1088,7 +1093,7 @@ fn a_label_holding_a_registered_secret_is_redacted_before_it_is_shortened() {
     let secret = "zq9-live-consumer-key-0123456789abcdef";
     gitforgeops::display::register_values("test", [secret]).unwrap();
     let label = format!("{}{secret}", "p".repeat(40));
-    let shown = gitforgeops::apply::display_provisioner(&label);
+    let shown = gitforgeops::apply::display_provisioner(&label).expect("shown");
     assert!(!shown.contains("zq9-live"), "{shown}");
     assert!(!shown.contains("0123456789"), "{shown}");
 }
@@ -1117,7 +1122,7 @@ fn a_label_holding_a_hazardous_registered_secret_is_withheld_in_every_report() {
     let withheld = gitforgeops::apply::PROVISIONER_WITHHELD;
     let counts = gitforgeops::apply::foreign_provisioned_deletion_counts(&result.diffs);
     assert_eq!(counts.len(), 1, "{counts:?}");
-    assert_eq!(counts[0].tool, withheld);
+    assert_eq!(counts[0].tool, None);
     assert_eq!(counts[0].count, 2);
     let notice =
         gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs).expect("warning");
@@ -1126,19 +1131,55 @@ fn a_label_holding_a_hazardous_registered_secret_is_withheld_in_every_report() {
     ))
     .unwrap();
     let review = gitforgeops::review::render_foreign_provisioned_deletions(&result.diffs);
-    assert!(notice.contains(&format!("\"{withheld}\" (2)")), "{notice}");
+    // Withheld prints bare; a real label reading the same is always quoted.
+    assert!(
+        notice.contains(&format!("another tool: {withheld} (2).")),
+        "{notice}"
+    );
     assert_eq!(notice.matches(withheld).count(), 1, "{notice}");
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&json).unwrap(),
-        serde_json::json!([{ "tool": withheld, "count": 2 }]),
+        serde_json::json!([{ "tool": null, "withheld": true, "count": 2 }]),
         "{json}"
     );
-    assert!(review.contains(&format!("`{withheld}` (2)")), "{review}");
-    assert_eq!(review.matches(withheld).count(), 1, "{review}");
+    assert!(review.contains("*label withheld* (2)"), "{review}");
+    assert_eq!(review.matches("label withheld").count(), 1, "{review}");
     for text in [&notice, &json, &review] {
         assert!(!text.contains("Zq9-label"), "{text}");
         assert!(!text.contains("canary#key"), "{text}");
         assert!(!text.contains("0123456789"), "{text}");
     }
     assert!(review.contains("2 deletion(s)"), "{review}");
+}
+
+#[test]
+fn a_label_that_reads_like_the_withheld_marker_is_an_ordinary_label() {
+    gitforgeops::display::enable_display_scrubbing_on_this_thread();
+    let marker = gitforgeops::apply::PROVISIONER_WITHHELD;
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![labelled(proxy("row", "nexus"), |p| {
+        p.labels
+            .insert("provisioned-by".to_string(), marker.to_string());
+    })]);
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    let counts = gitforgeops::apply::foreign_provisioned_deletion_counts(&result.diffs);
+    assert_eq!(counts.len(), 1, "{counts:?}");
+    assert_eq!(counts[0].tool.as_deref(), Some(marker));
+    assert_eq!(
+        gitforgeops::apply::foreign_provisioned_deletions_json(&result.diffs),
+        serde_json::json!([{ "tool": marker, "withheld": false, "count": 1 }])
+    );
+    assert_eq!(
+        gitforgeops::apply::terminal_provisioner(marker),
+        format!("\"{marker}\"")
+    );
+    let notice =
+        gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs).expect("warning");
+    assert!(
+        notice.contains(&format!("another tool: \"{marker}\" (1).")),
+        "{notice}"
+    );
+    let review = gitforgeops::review::render_foreign_provisioned_deletions(&result.diffs);
+    assert!(review.contains("`［label withheld］` (1)"), "{review}");
+    assert!(!review.contains("*label withheld*"), "{review}");
 }

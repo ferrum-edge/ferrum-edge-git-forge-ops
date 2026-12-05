@@ -414,24 +414,29 @@ pub fn incremental_prune_notice(
 /// elided with `…`.
 pub const MAX_PROVISIONER_DISPLAY_CHARS: usize = 64;
 
-/// What [`display_provisioner`] shows for a label the output scrubber
-/// withholds whole (it holds a registered secret that cannot be redacted
-/// safely). The deletion is still counted and warned about.
+/// How terminal output names labels the output scrubber withholds whole
+/// (they hold a registered secret that cannot be redacted safely). It is
+/// printed bare, and a real label holding brackets is always printed in double
+/// quotes, so a label that literally reads `[label withheld]` stays
+/// distinguishable. The deletions are still counted and warned about.
 pub const PROVISIONER_WITHHELD: &str = "[label withheld]";
 
-/// A live `provisioned-by` label as one bounded, inert line of text.
+/// A live `provisioned-by` label as one bounded, inert line of text, or
+/// `None` when the output scrubber withholds it.
 ///
 /// The label is untrusted gateway text. Every display of it (terminal, JSON,
 /// PR review) goes through here. It is first quoted as peer text
 /// ([`crate::display::peer_text`]: a registered secret is redacted, a
-/// hazardous one withheld), then cut to [`MAX_PROVISIONER_DISPLAY_CHARS`];
-/// controls, bidi overrides and isolates and zero-width characters become
-/// U+FFFD so the text can neither add a line nor reorder one, and a
-/// workflow-command introducer is neutralized. Decisions read the raw label.
-pub fn display_provisioner(tool: &str) -> String {
+/// hazardous one withheld, which this reports as `None` so callers never
+/// confuse it with a label that reads like the marker). It is then cut to
+/// [`MAX_PROVISIONER_DISPLAY_CHARS`]; controls, bidi overrides and isolates
+/// and zero-width characters become U+FFFD so the text can neither add a line
+/// nor reorder one, and a workflow-command introducer is neutralized.
+/// Decisions read the raw label.
+pub fn display_provisioner(tool: &str) -> Option<String> {
     let peer = crate::display::peer_text(tool);
     if peer == crate::display::DISPLAY_WITHHELD {
-        return PROVISIONER_WITHHELD.to_string();
+        return None;
     }
     let mut characters = peer.chars();
     let mut shown: String = characters
@@ -449,7 +454,7 @@ pub fn display_provisioner(tool: &str) -> String {
     if characters.next().is_some() {
         shown.push('…');
     }
-    crate::diagnostics::sanitize(&shown)
+    Some(crate::diagnostics::sanitize(&shown))
 }
 
 /// [`display_provisioner`] for a terminal line that puts the label between
@@ -457,9 +462,17 @@ pub fn display_provisioner(tool: &str) -> String {
 ///
 /// A label made of ordinary name characters prints as is. One that holds a
 /// delimiter, a quote, a backslash or edge whitespace prints in double quotes
-/// with `"` and `\` escaped, so a reader can always tell where it ends.
+/// with `"` and `\` escaped, so a reader can always tell where it ends. A
+/// withheld label prints as the bare [`PROVISIONER_WITHHELD`].
 pub fn terminal_provisioner(tool: &str) -> String {
-    quote_for_terminal(display_provisioner(tool))
+    terminal_shown(display_provisioner(tool))
+}
+
+fn terminal_shown(shown: Option<String>) -> String {
+    match shown {
+        Some(shown) => quote_for_terminal(shown),
+        None => PROVISIONER_WITHHELD.to_string(),
+    }
 }
 
 fn quote_for_terminal(shown: String) -> String {
@@ -476,31 +489,34 @@ fn quote_for_terminal(shown: String) -> String {
 }
 
 /// One entry of a foreign-deletion report: a label in its
-/// [`display_provisioner`] form and how many deletions carry it.
+/// [`display_provisioner`] form (`None` for the labels the scrubber
+/// withholds) and how many deletions carry it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForeignProvisionerCount {
-    pub tool: String,
+    pub tool: Option<String>,
     pub count: usize,
 }
 
 /// The per-tool entries every foreign-deletion report lists: one per distinct
 /// raw label, in label order, except that every label the scrubber withholds
-/// is counted in one final [`PROVISIONER_WITHHELD`] entry (withheld labels
-/// would otherwise print as identical entries).
+/// is counted in one final entry with no tool (withheld labels would
+/// otherwise print as identical entries). Withholding is the scrubber's
+/// outcome, never inferred from the displayed text.
 pub fn foreign_provisioned_deletion_counts(diffs: &[ResourceDiff]) -> Vec<ForeignProvisionerCount> {
     let mut entries = Vec::new();
     let mut withheld = 0;
     for (tool, count) in foreign_provisioned_deletions(diffs) {
-        let shown = display_provisioner(&tool);
-        if shown == PROVISIONER_WITHHELD {
-            withheld += count;
-        } else {
-            entries.push(ForeignProvisionerCount { tool: shown, count });
+        match display_provisioner(&tool) {
+            Some(shown) => entries.push(ForeignProvisionerCount {
+                tool: Some(shown),
+                count,
+            }),
+            None => withheld += count,
         }
     }
     if withheld > 0 {
         entries.push(ForeignProvisionerCount {
-            tool: PROVISIONER_WITHHELD.to_string(),
+            tool: None,
             count: withheld,
         });
     }
@@ -519,13 +535,20 @@ pub fn foreign_provisioned_deletions(diffs: &[ResourceDiff]) -> BTreeMap<String,
 }
 
 /// [`foreign_provisioned_deletion_counts`] as JSON: an array of
-/// `{"tool": …, "count": …}` objects. Tool names are values, never property
-/// names, so output scrubbing treats them like any other live text.
+/// `{"tool": …, "withheld": …, "count": …}` objects. Tool names are values,
+/// never property names, so output scrubbing treats them like any other live
+/// text. The withheld entry has `"tool": null` and `"withheld": true`.
 pub fn foreign_provisioned_deletions_json(diffs: &[ResourceDiff]) -> serde_json::Value {
     serde_json::Value::Array(
         foreign_provisioned_deletion_counts(diffs)
             .into_iter()
-            .map(|entry| serde_json::json!({ "tool": entry.tool, "count": entry.count }))
+            .map(|entry| {
+                serde_json::json!({
+                    "withheld": entry.tool.is_none(),
+                    "tool": entry.tool,
+                    "count": entry.count,
+                })
+            })
             .collect(),
     )
 }
@@ -547,13 +570,7 @@ pub fn foreign_provisioned_deletion_notice(diffs: &[ResourceDiff]) -> Option<Str
     let mut tools = by_tool
         .iter()
         .take(FOREIGN_DELETION_TOOLS_LISTED)
-        .map(|entry| {
-            format!(
-                "{} ({})",
-                quote_for_terminal(entry.tool.clone()),
-                entry.count
-            )
-        })
+        .map(|entry| format!("{} ({})", terminal_shown(entry.tool.clone()), entry.count))
         .collect::<Vec<_>>()
         .join(", ");
     let omitted = by_tool.len().saturating_sub(FOREIGN_DELETION_TOOLS_LISTED);
@@ -573,14 +590,16 @@ const FOREIGN_DELETION_TOOLS_LISTED: usize = 20;
 /// the terminal notice and the PR review banner.
 pub const FOREIGN_DELETION_ADVICE: &str = "The label is attribution, not ownership, so this run \
      deletes them like any other row it owns: in `exclusive` mode every undeclared row of an \
-     owned namespace, in `shared` mode rows the ledger records as applied or adopted by this \
-     repository. If that tool still manages them, do not apply: give an exclusive namespace \
-     `shared` ownership with `incremental` apply, or restore the declarations a shared \
-     repository removed. Recovering deleted rows can cost credentials: Ferrum Nexus's repair \
-     recreates a deleted client consumer but revokes the keys it held, while restoring an Edge \
-     backup taken before the prune brings the rows back as they were then (follow Nexus's \
-     backup and restore runbook for later revocations and rotations). See docs/ownership.md, \
-     \"Sharing a namespace with other tools\".";
+     owned namespace (API-spec-owned rows only with `--confirm-api-spec-deletion`), in `shared` \
+     mode rows the ledger records as applied or adopted by this repository. If that tool still \
+     manages them, do not apply: give an exclusive namespace `shared` ownership with \
+     `incremental` apply; in a shared repository, release the rows from the ledger with the \
+     state override instead of declaring them again (a declaration overwrites the other \
+     tool's version), and confirm the plan neither declares nor deletes them before merging. \
+     Recovering deleted rows can cost credentials: Ferrum Nexus's repair recreates a deleted \
+     client consumer but revokes the keys it held, while restoring an Edge backup taken before \
+     the prune rolls back everything the restore covers to that point (follow Nexus's backup \
+     and restore runbook). See docs/ownership.md, \"Sharing a namespace with other tools\".";
 
 /// Everything `apply_api` materializes before its first write.
 #[derive(Default)]

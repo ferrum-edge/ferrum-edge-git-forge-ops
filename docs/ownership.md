@@ -80,7 +80,10 @@ rows are not in your repository, so GitForgeOps classifies them as unmanaged.
 - **`shared` mode** leaves them alone and lists them under unmanaged resources.
   Use `shared` for any namespace another tool provisions into.
 - **`exclusive` mode** prunes them on the next apply, like any other
-  undeclared row. That is the mode's contract, not a fault. The
+  undeclared row that is eligible for pruning (rows an API spec import owns are
+  kept unless the apply passes `--confirm-api-spec-deletion`; see
+  [Spec-owned resources](#spec-owned-resources)). That is the mode's contract,
+  not a fault. The
   `large_prune_threshold_percent` guard does not protect you once your own
   rows are live: three Nexus rows next to twelve live declared resources are
   20% of the prunable set, under the default 25%.
@@ -94,20 +97,26 @@ and print a warning that counts the rows per tool. PR review adds the label to
 the row in the Changes table and the warning to the environment banner. In
 `--format json`, `diff` and `plan` report the same warning as
 `foreign_provisioned_deletion_notice` and the per-tool counts as
-`foreign_provisioned_deletions`, an array of `{"tool": …, "count": …}` with
-one entry per distinct label. Labels are live gateway text, so every display
-shows at most 64 characters of one, with control, bidi and zero-width
-characters replaced (two long labels can therefore look alike), and redacts a
-registered secret. When a registered secret cannot be redacted safely, every
-label is withheld and the warning counts those rows together under
-`[label withheld]`. In terminal output, a label holding brackets, parentheses,
-commas, quotes, backslashes or edge spaces is printed in double quotes. A blank
-label names no tool. The warning never blocks an apply. If you see it and the other tool still
-manages those rows, do not apply.
+`foreign_provisioned_deletions`, an array of
+`{"tool": …, "withheld": false, "count": …}` with one entry per distinct label.
+Labels are live gateway text, so every display shows at most 64 characters of
+one, with control, bidi and zero-width characters replaced (two long labels can
+therefore look alike), and redacts a registered secret. When a registered
+secret cannot be redacted safely, every label is withheld and the reports
+count those rows in one entry: bare `[label withheld]` in the terminal,
+`{"tool": null, "withheld": true, …}` in JSON, and *label withheld* in the
+review. In the review, a label's ASCII punctuation other than `-`, `.`, `_` and
+`/` is shown in its fullwidth form (`＠`, `［`, `（`), so the label stays inert
+Markdown even if the final output scrub redacts the code span around it. In
+terminal output, a label holding brackets, parentheses, commas, quotes,
+backslashes or edge spaces is printed in double quotes. A blank label names no
+tool. The warning never blocks an apply. If you see it and the other tool
+still manages those rows, do not apply.
 
 Deleting Nexus rows is not cleanly reversible. The published APIs answer
 `404`. Restoring an Edge backup taken before the prune brings the rows back
-with the credentials they held at that point. Without one, Nexus's repair
+with the credentials they held at that point, and rolls back everything else
+the restore covers. Without one, Nexus's repair
 (`POST /api/admin/gateway/repair`, then "Restore gateway deployment" per API)
 recreates each client consumer but revokes every credential it held, so every
 client must issue new keys. As long as the namespace stays exclusive, the next
@@ -135,7 +144,12 @@ To run GitForgeOps next to Nexus on one gateway:
    `provisioned-by: ferrum-nexus`). A declared row is reconciled to the
    repository's version, which overwrites what Nexus deployed.
 3. Before switching a namespace from `shared` to `exclusive`, run
-   `gitforgeops plan --env <env>` with the new setting against the gateway.
+   `gitforgeops plan --env <env>` with the new setting against the gateway,
+   with the same scope the apply will have: the same environment, gateway and
+   credentials, and the same namespace selection. The bundled workflow sets
+   no namespace filter, so unset `FERRUM_NAMESPACE` locally (a local value
+   narrows the comparison to that one namespace and can hide the one being
+   switched) and keep any `namespace_filter` the environment configures.
    The plan counts only if it compared live state: its `=== Changes ===`
    section must list changes or `None (in sync)`, not
    `SKIPPED (no live config available)`, and it must carry no
@@ -150,7 +164,8 @@ If an exclusive apply already deleted Nexus rows:
    `apply-on-merge.yml` applies as soon as the change merges, so check the
    switch on its branch first. Set the environment to `shared` with
    `incremental` apply, as above, run `gitforgeops plan --env <env>` against
-   the live gateway (with a live comparison, as in step 3), and read
+   the live gateway (with a live comparison and the apply's scope, as in
+   step 3), and read
    `.state/<env>.json` on `main`. Shared mode still deletes a row the ledger
    records as applied or adopted by this repository once it is no longer
    declared. If the plan shows a `DELETE` of a Nexus row, or the ledger
@@ -158,14 +173,17 @@ If an exclusive apply already deleted Nexus rows:
    request through the state override ([State file trust
    model](#state-file-trust-model)), then merge.
 2. If you have an Edge backup taken before the prune, restoring it is a
-   point-in-time rollback of the whole namespace, not only of the Nexus rows:
-   rows any tool, GitForgeOps included, added since disappear, and keys revoked
-   or rotated since come back. Restore it only as Nexus's
+   point-in-time rollback, and its scope depends on the method: Edge's
+   `POST /restore?confirm=true` replaces the whole namespace, and restoring
+   Edge's database with its own tooling rolls back every namespace in that
+   database. Across that scope, rows any tool, GitForgeOps included, added
+   since disappear, and keys revoked or rotated since come back. Restore it
+   only as Nexus's
    [backup and restore runbook](https://github.com/ferrum-edge/ferrum-nexus/blob/main/docs/operations.md#5-backup-and-restore)
    describes, with the matching Nexus backup and its preserved secrets. Then
-   account for every change made in the namespace since the snapshot (re-run
-   the GitForgeOps apply, reapply revocations and rotations) before reopening
-   traffic.
+   reconcile every change made since the snapshot across the restored scope
+   (re-run the GitForgeOps apply and any other tool's deployment, reapply
+   revocations and rotations) before reopening traffic.
 3. Otherwise follow the Nexus recovery in its operations guide ("Retargeting
    or rebuilding Ferrum Edge": the gateway repair, then "Restore gateway
    deployment" per API). The repair revokes the credentials of every consumer

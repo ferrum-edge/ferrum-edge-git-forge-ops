@@ -2251,3 +2251,40 @@ fn a_complete_review_comment_keeps_the_warning_and_changes_with_long_labels() {
         "first change row missing"
     );
 }
+
+#[test]
+fn a_label_stays_inert_when_the_final_scrub_redacts_its_code_span() {
+    use gitforgeops::review::render_foreign_provisioned_deletions;
+
+    // A registered value that spans the opening backtick: the final scrub of
+    // the composed comment (PR post, step summary) redacts the delimiter with
+    // it, so the label text is left outside any code span.
+    gitforgeops::display::enable_display_scrubbing_on_this_thread();
+    gitforgeops::display::register_values("test", ["`Zq9tail"]).unwrap();
+    let label = "Zq9tail@team [x](https://e.example) <b>!</b> #12 `y`";
+    let diffs = vec![delete_of("row", Some(label))];
+    let mut comment = review_comment(true, "", &diffs, &[], &[], &[], None);
+    comment.push_str(&render_foreign_provisioned_deletions(&diffs));
+    let published = gitforgeops::display::scrub_text(&comment);
+    assert_eq!(published.matches("[REDACTED]").count(), 2, "{published}");
+    for active in ["@team", "[x]", "](", "https://", "<b>", "#12", "`y`"] {
+        assert!(!published.contains(active), "{active}: {published}");
+    }
+    assert!(
+        published.contains("＠team ［x］（https：//e.example）"),
+        "{published}"
+    );
+}
+
+#[test]
+fn review_labels_keep_name_characters_and_show_withheld_as_plain_text() {
+    use gitforgeops::review::review_provisioner;
+
+    assert_eq!(review_provisioner(Some("ferrum-nexus")), "`ferrum-nexus`");
+    assert_eq!(
+        review_provisioner(Some("team_a/tool.v2")),
+        "`team_a/tool.v2`"
+    );
+    assert_eq!(review_provisioner(Some("a@b")), "`a＠b`");
+    assert_eq!(review_provisioner(None), "*label withheld*");
+}
