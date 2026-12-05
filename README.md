@@ -856,10 +856,14 @@ bundle.
    export FERRUM_ADMIN_JWT_SECRET=...            # >= 32 chars, matches the gateway
    export FERRUM_NAMESPACE=ferrum
 
-   gitforgeops import --from-api \
+   gitforgeops import --from-api --env production \
      --output-dir /secure/scratch/ferrum \
      --credential-bundle-output /secure/scratch/credential-import.json
    ```
+
+   Name the environment you will apply with. If it sets `namespace_filter`,
+   that takes precedence over `FERRUM_NAMESPACE` and must name the namespace
+   you mean to import.
 
    `--credential-bundle-output` is required whenever a secret is captured. It is
    written mode 0600 and must be outside the tree and any Git worktree.
@@ -900,8 +904,12 @@ bundle.
    to your private copy of the environment's bundle file. Keep every existing
    slot in its current shard, put each slot in exactly one shard, and keep each
    shard under GitHub's 48 KB secret limit
-   ([Storage](docs/credential-broker.md#storage)). Run step 5 with that merged
-   file, and update only the changed shards once it passes.
+   ([Storage](docs/credential-broker.md#storage)). The merge needs a current
+   copy of every shard you replace: GitHub never returns secret values, and
+   `apply` and `rotate` rewrite shards. If you cannot be sure your copy is
+   current, do not upload over it. Run step 5 with that merged file, check that
+   every slot `plan` lists is `[resolved]`, and update only the changed shards
+   once it passes.
 
 5. **Check locally, then open the PR.** First configure the environment the
    way CI will apply the adoption: `shared` ownership with `incremental` apply

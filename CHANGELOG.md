@@ -19,8 +19,9 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   accepts a label `MODIFY` only when it adds `provisioned-by` and keeps every
   existing label, and confirms each imported row in the ledger instead of
   comparing a count with the import total. Step 4 now warns that seeding
-  replaces whole bundle secrets and says to merge the imported slots into an
-  environment that already has a bundle (#805).
+  replaces whole bundle secrets and says to merge the imported slots into a
+  current copy of an environment's existing bundle, and step 1 names the
+  environment so its `namespace_filter` governs the import (#805).
 
 ## [1.0.1] - 2026-12-05
 
