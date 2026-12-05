@@ -1338,11 +1338,14 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
 
 - The rule table is deliberately incomplete. Builtin fallback also flags
   compound `*_key` names and extra/outbound/additional header maps. Other
-  builtin strings stay literal without a notice. `NAME_FIELDS` exempts
+  builtin strings stay literal without a notice. `name_field_paths` exempts
   fields that hold a header/parameter/body-field *name* (`request_transformer`
-  and `response_transformer` `rules[].key`/`new_key`, `mesh_route_dispatch`
-  `rules[].request_transform[].key`) from the key-name heuristic, unless the
-  name carries URL userinfo (#801); their sibling `value` is still judged.
+  and `response_transformer` `rules[].key` and a `rename` rule's `new_key`,
+  `mesh_route_dispatch` `rules[].request_transform[].key`; exact spellings in
+  arrays of rule objects only) from the key-name heuristic, unless the name
+  carries URL userinfo (#801); their sibling `value` is still judged.
+  `export_redacted_paths` keeps each `key` there as a site, because Edge's
+  `/config/export` name heuristic fingerprints any field spelled `key`.
 - Custom plugins: heuristic matches are brokered; unflagged strings need review.
 - Both kinds of unbrokered string **fail the import**
   (`import::enforce_plaintext_plugin_config_allowance`) unless
@@ -1351,8 +1354,9 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
   refusal names the plugin id, `plugin_name` and every path, echoes no value,
   and writes nothing (no tree, no bundle).
 - `sensitive_string_paths` still includes builtin heuristic matches for
-  redaction and security checks. This gate is import-only; `apply`/`plan` are
-  unaffected.
+  redaction and security checks. The allowance flag is import-only; `plan`
+  and `apply` independently refuse those matches as literal secrets in the
+  security audit (`check_literal_plugin_config_secrets`).
 - Schema rules cover OAuth/OIDC client secrets and private keys, OIDC session
   encryption secrets, LDAP service-account passwords, SOAP WS-Security Redis
   and UsernameToken credentials, the `waf` and `openapi_validator`

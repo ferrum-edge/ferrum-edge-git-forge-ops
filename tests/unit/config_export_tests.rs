@@ -540,6 +540,83 @@ fn edge_0_9_19_redacted_plugin_values_are_not_false_drift() {
     }
 }
 
+/// Issue #801: a transformer rule's `key` is a header name, not a secret, but
+/// Edge v1.0.1's name heuristic still fingerprints every field spelled `key`
+/// in `/config/export` (`new_key` it sends literally). Each `key` must stay
+/// an uncompared site whose declared value is put back, so an unchanged rule
+/// is neither drift nor a baseline change.
+#[test]
+fn transformer_rule_names_edge_fingerprints_are_not_false_drift() {
+    let cases = [
+        (
+            "request_transformer",
+            json!({"rules": [
+                {"operation": "update", "target": "header", "key": "x-frame-options", "value": "1"},
+                {"operation": "rename", "target": "header", "key": "x-old", "new_key": "x-new"}
+            ]}),
+            vec![
+                "/config/rules/0/key",
+                "/config/rules/0/value",
+                "/config/rules/1/key",
+            ],
+        ),
+        (
+            "response_transformer",
+            json!({"rules": [
+                {"operation": "remove", "target": "header", "key": "server"},
+                {"operation": "rename", "target": "header", "key": "x-old", "new_key": "x-new"}
+            ]}),
+            vec!["/config/rules/0/key", "/config/rules/1/key"],
+        ),
+        (
+            "mesh_route_dispatch",
+            json!({"rules": [{"request_transform": [
+                {"operation": "set", "key": "x-route", "value": "literal-dispatch-value"}
+            ]}]}),
+            vec![
+                "/config/rules/0/request_transform/0/key",
+                "/config/rules/0/request_transform/0/value",
+            ],
+        ),
+    ];
+    for (plugin_name, config, pointers) in cases {
+        let desired: GatewayConfig = serde_json::from_value(json!({
+            "plugin_configs": [{
+                "id": "transform",
+                "namespace": "ferrum",
+                "plugin_name": plugin_name,
+                "scope": "global",
+                "config": config,
+            }],
+        }))
+        .unwrap();
+        let mut live = serde_json::to_value(&desired.plugin_configs[0]).unwrap();
+        for pointer in &pointers {
+            *live.pointer_mut(pointer).unwrap() = json!(fp('e'));
+        }
+        let body = document("ferrum", KEY_ID, json!([]), json!([live])).to_string();
+        let export = ConfigExport::from_response(&body, "ferrum", false).unwrap();
+        let view = export.live_view_with(&desired, &desired).unwrap();
+        let mut uncompared: Vec<&str> = view
+            .uncompared
+            .iter()
+            .map(|site| site.pointer.as_str())
+            .collect();
+        uncompared.sort_unstable();
+        assert_eq!(uncompared, pointers, "{plugin_name}");
+        assert!(view.masked_ancestors.is_empty(), "{plugin_name}");
+        let diffs = compute_diff(&desired, &view.actual).unwrap();
+        assert!(diffs.is_empty(), "{plugin_name}: {diffs:?}");
+
+        // A recorded baseline re-reads the same export as unchanged.
+        let exports = [export];
+        let mut baseline = FingerprintBaseline::default();
+        baseline.record(&exports[0]);
+        let summary = SecretFingerprintSummary::evaluate(&exports, 1, Some(&baseline), &desired);
+        assert!(!summary.baseline_invalidated(), "{plugin_name}");
+    }
+}
+
 /// URL userinfo spellings Ferrum Edge's WHATWG parser reads as credentials.
 const WHATWG_USERINFO_URLS: [&str; 5] = [
     "https:///svc:SYNTHETIC-URL-PASSWORD@collector.internal:4318/v1",

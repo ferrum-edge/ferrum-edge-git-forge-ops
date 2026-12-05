@@ -9,7 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::MIN_SCRUB_LENGTH;
 use crate::plugin_catalog::is_builtin;
@@ -955,6 +955,12 @@ pub(crate) fn export_redacted_paths(
     {
         walk_rule(config, path, &[], &mut site);
     }
+    // The gateway's own name heuristic still fingerprints every field spelled
+    // `key` in `/config/export`, including the rule names [`name_field_paths`]
+    // keeps out of the secret classification (`new_key` it sends literally).
+    found.extend(name_field_paths(plugin_name, config).into_iter().filter(
+        |path| matches!(path.last(), Some(ConfigPathComponent::Key(field)) if field == "key"),
+    ));
     found
 }
 
@@ -1024,42 +1030,79 @@ const ENUMERATED_SELECTORS: &[(&str, &[&str], &[&str])] = &[
 ];
 
 /// Built-in fields that hold the *name* of the header, query parameter or body
-/// field a rule acts on, never its value: a transformer rule's `key` (and the
-/// `new_key` a rename gives it), and a `mesh_route_dispatch` request
-/// transform's `key`. The builtin key-name heuristic flags them because the
-/// field is called `key`, which made every transformer rule a "secret-looking"
-/// path that import refused and the security scan blocked (#801). The value a
-/// rule sets sits in the sibling `value` field, which the schema rules and
+/// field a rule acts on, never its value: a `request_transformer` or
+/// `response_transformer` rule's `key` (and the `new_key` a `rename` rule
+/// gives it), and a `mesh_route_dispatch` request transform's `key`. The
+/// builtin key-name heuristic flags them because the field is called `key`,
+/// which made every transformer rule a "secret-looking" path that import
+/// refused and the security scan blocked (#801). The value a rule sets sits in
+/// the sibling `value` field, which the schema rules and
 /// [`SIBLING_NAMED_VALUES`] still judge by this name.
-const NAME_FIELDS: &[(&str, &[&str])] = &[
-    ("request_transformer", &["rules", "*", "key"]),
-    ("request_transformer", &["rules", "*", "new_key"]),
-    ("response_transformer", &["rules", "*", "key"]),
-    ("response_transformer", &["rules", "*", "new_key"]),
-    (
-        "mesh_route_dispatch",
-        &["rules", "*", "request_transform", "*", "key"],
-    ),
-];
-
-/// [`NAME_FIELDS`] leaves of this plugin holding a string name. A name that
-/// embeds URL userinfo is left to the heuristics, which flag that shape
-/// anywhere.
+///
+/// Matched only in the shape the gateway parses: the exact field spellings,
+/// `rules` (and a dispatch rule's `request_transform`) an array of rule
+/// objects, the name a string. A normalized lookalike (`KEY`, `new-key`), a
+/// `new_key` outside a `rename` rule, or the same field under another
+/// container keeps the heuristic's verdict, since file import publishes
+/// opaque config before the gateway validates it. A name carrying URL
+/// userinfo is left to the heuristics, which flag that shape anywhere.
 fn name_field_paths(plugin_name: &str, config: &Value) -> BTreeSet<Vec<ConfigPathComponent>> {
     let mut found = BTreeSet::new();
-    for (_, path) in NAME_FIELDS
-        .iter()
-        .filter(|(plugin, _)| *plugin == plugin_name)
-    {
-        walk_rule(config, path, &[], &mut |node, at, complete| {
-            if complete
-                && node
-                    .as_str()
-                    .is_some_and(|name| !super::url_userinfo::url_has_userinfo(name))
-            {
-                found.insert(at.to_vec());
+    let rule_objects = |value: &Value, field: &str| -> Vec<(usize, Map<String, Value>)> {
+        value
+            .get(field)
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, item)| item.as_object().map(|rule| (index, rule.clone())))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut name = |rule: &Map<String, Value>, field: &str, path: Vec<ConfigPathComponent>| {
+        if let Some(Value::String(text)) = rule.get(field) {
+            if !super::url_userinfo::url_has_userinfo(text) {
+                found.insert(path);
             }
-        });
+        }
+    };
+    match plugin_name {
+        "request_transformer" | "response_transformer" => {
+            for (index, rule) in rule_objects(config, "rules") {
+                let at = |field: &str| {
+                    vec![
+                        ConfigPathComponent::Key("rules".to_string()),
+                        ConfigPathComponent::Index(index),
+                        ConfigPathComponent::Key(field.to_string()),
+                    ]
+                };
+                name(&rule, "key", at("key"));
+                if rule.get("operation").and_then(Value::as_str) == Some("rename") {
+                    name(&rule, "new_key", at("new_key"));
+                }
+            }
+        }
+        "mesh_route_dispatch" => {
+            for (index, rule) in rule_objects(config, "rules") {
+                let rule = Value::Object(rule);
+                for (step, transform) in rule_objects(&rule, "request_transform") {
+                    name(
+                        &transform,
+                        "key",
+                        vec![
+                            ConfigPathComponent::Key("rules".to_string()),
+                            ConfigPathComponent::Index(index),
+                            ConfigPathComponent::Key("request_transform".to_string()),
+                            ConfigPathComponent::Index(step),
+                            ConfigPathComponent::Key("key".to_string()),
+                        ],
+                    );
+                }
+            }
+        }
+        _ => {}
     }
     found
 }
@@ -1644,10 +1687,11 @@ mod tests {
             "{sensitive:?}"
         );
 
-        let mesh = serde_json::json!({"rules": [{"request_transform": [
+        let mesh_rules = serde_json::json!({"rules": [{"request_transform": [
             {"operation": "add", "target": "header", "key": "x-api-key", "value": "short"}
         ]}]});
-        let unbrokered = dotted(classify_plugin_config("mesh_route_dispatch", &mesh).unbrokered);
+        let unbrokered =
+            dotted(classify_plugin_config("mesh_route_dispatch", &mesh_rules).unbrokered);
         assert!(
             !unbrokered.contains(&"rules.[0].request_transform.[0].key".to_string()),
             "{unbrokered:?}"
@@ -1658,6 +1702,66 @@ mod tests {
         assert!(
             unbrokered.contains(&"rules.[0].key".to_string()),
             "{unbrokered:?}"
+        );
+
+        // Only the shape the gateway parses: lookalike spellings, `new_key`
+        // outside a rename, and other containers keep the heuristic verdict.
+        for (config, path) in [
+            (
+                serde_json::json!({"rules": [{"operation": "add", "KEY": "opaque-material-0801"}]}),
+                "rules.[0].KEY",
+            ),
+            (
+                serde_json::json!({"rules": [{"operation": "rename", "key": "a", "new-key": "opaque-material-0801"}]}),
+                "rules.[0].new-key",
+            ),
+            (
+                serde_json::json!({"rules": [{"operation": "add", "key": "a", "new_key": "opaque-material-0801"}]}),
+                "rules.[0].new_key",
+            ),
+            (
+                serde_json::json!({"rules": {"first": {"key": "opaque-material-0801"}}}),
+                "rules.first.key",
+            ),
+            (
+                serde_json::json!({"rules": [[{"key": "opaque-material-0801"}]]}),
+                "rules.[0].[0].key",
+            ),
+            (
+                serde_json::json!({"rules": [{"nested": {"key": "opaque-material-0801"}}]}),
+                "rules.[0].nested.key",
+            ),
+            (
+                serde_json::json!({"Rules": [{"key": "opaque-material-0801"}]}),
+                "Rules.[0].key",
+            ),
+        ] {
+            for plugin_name in ["request_transformer", "response_transformer"] {
+                let unbrokered = dotted(classify_plugin_config(plugin_name, &config).unbrokered);
+                assert!(
+                    unbrokered.contains(&path.to_string()),
+                    "{plugin_name} {config}: {unbrokered:?}"
+                );
+            }
+        }
+        let mesh = serde_json::json!({"rules": [{"request_transform": {"a": {"key": "opaque-material-0801"}}}]});
+        let unbrokered = dotted(classify_plugin_config("mesh_route_dispatch", &mesh).unbrokered);
+        assert!(
+            unbrokered.contains(&"rules.[0].request_transform.a.key".to_string()),
+            "{unbrokered:?}"
+        );
+
+        // `/config/export` still fingerprints the `key` names (the gateway's
+        // own name heuristic), never `new_key`.
+        let exported = export_redacted_path_strings("response_transformer", &rules);
+        for path in ["rules.[0].key", "rules.[1].key", "rules.[2].key"] {
+            assert!(exported.contains(path), "{exported:?}");
+        }
+        assert!(!exported.contains("rules.[2].new_key"), "{exported:?}");
+        let exported = export_redacted_path_strings("mesh_route_dispatch", &mesh_rules);
+        assert!(
+            exported.contains("rules.[0].request_transform.[0].key"),
+            "{exported:?}"
         );
     }
 
