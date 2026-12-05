@@ -18,7 +18,9 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `diff` with the credential bundle exported against a fresh live read,
   accepts a label `MODIFY` only when it adds `provisioned-by` and keeps every
   existing label, and confirms each imported row in the ledger instead of
-  comparing a count with the import total (#805).
+  comparing a count with the import total. Step 4 now warns that seeding
+  replaces whole bundle secrets and says to merge the imported slots into an
+  environment that already has a bundle (#805).
 
 ## [1.0.1] - 2026-12-05
 

@@ -893,6 +893,16 @@ bundle.
    done
    ```
 
+   `gh secret set` replaces the whole secret. Run the loop as is only when the
+   environment has no `FERRUM_CREDS_BUNDLE*` secrets yet. If it already has
+   some (it manages other namespaces), the import's bundle holds only this
+   namespace's slots and would overwrite them. Instead, add the imported slots
+   to your private copy of the environment's bundle file. Keep every existing
+   slot in its current shard, put each slot in exactly one shard, and keep each
+   shard under GitHub's 48 KB secret limit
+   ([Storage](docs/credential-broker.md#storage)). Run step 5 with that merged
+   file, and update only the changed shards once it passes.
+
 5. **Check locally, then open the PR.** First configure the environment the
    way CI will apply the adoption: `shared` ownership with `incremental` apply
    (`full_replace` works only with `exclusive`). The `exclusive`/`full_replace`
@@ -923,7 +933,7 @@ bundle.
 
    ```bash
    unset FERRUM_NAMESPACE
-   export FERRUM_CREDS_JSON_FILE=/secure/scratch/credential-import.json
+   export FERRUM_CREDS_JSON_FILE=/secure/scratch/credential-import.json  # or the merged file from step 4
    gitforgeops plan --env production
    FERRUM_ADMIN_JWT_VIEWER_SECRET= gitforgeops diff --env production
    ```
