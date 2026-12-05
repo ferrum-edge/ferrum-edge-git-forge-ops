@@ -349,6 +349,8 @@ fn conflict_is_reported_even_when_fields_currently_agree() {
 
     assert!(result.diffs.is_empty());
     assert_eq!(result.spec_conflicts().count(), 1);
+    // Exclusive mode, but a declared row is never pruned by the deletion flag.
+    assert!(!result.spec_owned[0].prune_eligible);
 }
 
 #[test]

@@ -630,10 +630,11 @@ fn spec_owned_skip_message_names_the_owning_spec() {
     );
     assert!(messages[0].contains("spec-7"), "{}", messages[0]);
     assert!(
-        messages[0].contains("--confirm-api-spec-deletion"),
-        "the skip message must say how to override it: {}",
+        messages[0].contains("Re-run with --confirm-api-spec-deletion"),
+        "the exclusive-mode skip message must say how to override it: {}",
         messages[0]
     );
+    assert!(!messages[0].contains("Shared ownership"), "{}", messages[0]);
 }
 
 #[test]
