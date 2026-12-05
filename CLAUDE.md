@@ -532,9 +532,10 @@ namespace payload is built before the first mutation.
   Edge's v0.9.6 tag source (tagged, never published) includes the conditional
   write capability, with no minimum-version claim; it does not certify the full
   backup/consumer wire contract. The namespace, ownership and credential
-  checks still apply. Published Edge v0.9.11 source defines the complete consumer
-  verification and coherent conditional backup/restore contracts; exact-byte
-  hosted qualification is still required, and the first-release record is pending.
+  checks still apply. Published Edge v0.9.11+ source defines the complete consumer
+  verification and coherent conditional backup/restore contracts; automated
+  exact-byte hosted lifecycle qualification runs on every release against the
+  pinned gateway binary in `release/baseline.json`.
 - **Credentials travel only over TLS or loopback.** Every admin request is
   built through `AdminClient::authorize` / `Authorized::request`, the only
   place the bearer token is attached (`send_with_retry` takes it from the

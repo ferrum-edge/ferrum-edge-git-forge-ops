@@ -152,6 +152,41 @@ jobs:
             gateway_args=(--gateway-allowlist .github/ferrum-edge-checksums.txt)
           fi
 
+          # Every successful run, newest first. Also check whether the newest
+          # completed run (ignoring cancelled/skipped) failed or timed out: a
+          # newer failure for this revision must not be masked by an older pass.
+          latest_failed=$(jq -r '
+            [.workflow_runs[]?
+             | select(.status == "completed" and (.conclusion == "success" or .conclusion == "failure" or .conclusion == "timed_out"))]
+            | sort_by(.updated_at) | reverse | .[0].conclusion // ""
+          ' "$runs_file")
+          if [ "$latest_failed" = "failure" ] || [ "$latest_failed" = "timed_out" ]; then
+            echo "::error::The latest completed lifecycle acceptance run for ${RELEASE_SHA} concluded ${latest_failed}. Fix the scenarios it reported instead of publishing on an older run."
+            exit 1
+          fi
+
+          # First inspect every successful run's artifact for any recorded
+          # failed scenario (including an attested failure merged via
+          # workflow_dispatch), so no recorded failure on this SHA can be
+          # bypassed by another passing run.
+          for run_id in $run_ids; do
+            dir="acceptance/${run_id}"
+            if gh run download "$run_id" --repo "$REPO" \
+              --name "lifecycle-result-${RELEASE_SHA}" --dir "$dir" >/dev/null 2>&1; then
+              if jq -e '[.scenarios[]? | select(.status == "failed")] | length > 0' \
+                "${dir}/lifecycle-result.json" >/dev/null 2>&1; then
+                echo "### Lifecycle run ${run_id}" >> "$GITHUB_STEP_SUMMARY"
+                python3 -I .github/scripts/lifecycle_result.py verify \
+                  --result "${dir}/lifecycle-result.json" \
+                  --revision "$RELEASE_SHA" \
+                  "${gateway_args[@]}" \
+                  --summary "$GITHUB_STEP_SUMMARY" || true
+                echo "::error::Lifecycle run ${run_id} recorded a failed scenario for ${RELEASE_SHA}. Fix the failure instead of falling back to another run."
+                exit 1
+              fi
+            fi
+          done
+
           # Accept the newest successful run whose own result certifies this
           # revision. Every candidate is verified with the same arguments; a
           # run without an artifact, or whose result does not certify, only
@@ -160,24 +195,10 @@ jobs:
           for run_id in $run_ids; do
             dir="acceptance/${run_id}"
             echo "### Lifecycle run ${run_id}" >> "$GITHUB_STEP_SUMMARY"
-            if ! gh run download "$run_id" --repo "$REPO" \
-              --name "lifecycle-result-${RELEASE_SHA}" --dir "$dir"; then
+            if [ ! -f "${dir}/lifecycle-result.json" ]; then
               echo "Lifecycle run ${run_id} published no result artifact for ${RELEASE_SHA}; trying the next older successful run."
               echo "No result artifact." >> "$GITHUB_STEP_SUMMARY"
               continue
-            fi
-            # A run that recorded any failed scenario (including an attested
-            # failure merged via workflow_dispatch) must fail closed right away
-            # instead of falling back to an older passing run for the same SHA.
-            if jq -e '[.scenarios[]? | select(.status == "failed")] | length > 0' \
-              "${dir}/lifecycle-result.json" >/dev/null 2>&1; then
-              python3 -I .github/scripts/lifecycle_result.py verify \
-                --result "${dir}/lifecycle-result.json" \
-                --revision "$RELEASE_SHA" \
-                "${gateway_args[@]}" \
-                --summary "$GITHUB_STEP_SUMMARY" || true
-              echo "::error::Lifecycle run ${run_id} recorded a failed scenario for ${RELEASE_SHA}. Fix the failure instead of falling back to an older run."
-              exit 1
             fi
             if python3 -I .github/scripts/lifecycle_result.py verify \
               --result "${dir}/lifecycle-result.json" \
@@ -244,6 +265,25 @@ jobs:
           git fetch --no-tags origin "$DEFAULT_BRANCH"
           if ! git merge-base --is-ancestor "$GITHUB_SHA" "origin/$DEFAULT_BRANCH"; then
             echo "Release tag must point to a commit reachable from the default branch." >&2
+            exit 1
+          fi
+
+      # Prevent a full workflow rerun on an already-published tag from
+      # rebuilding with a new timestamp and mutating the registry tags before
+      # create-release checks the published digest.
+      - name: Refuse to overwrite an already-published release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          tag="${RELEASE_REF#refs/tags/}"
+          published_count=$(gh api "repos/${REPO}/releases?per_page=100" --paginate --slurp \
+            | jq -r --arg tag "$tag" '[.[][] | select(.tag_name == $tag and (.draft | not))] | length')
+          if [ "$published_count" -gt 0 ]; then
+            echo "::error::Release ${tag} is already published. Refusing to rebuild and overwrite immutable release tags; cut a new patch version instead."
             exit 1
           fi
 
@@ -438,15 +478,17 @@ jobs:
             echo '```'
           } >> "$notes_file"
 
-          prerelease_args=()
+          create_prerelease_args=()
+          edit_prerelease_args=(--prerelease=false)
           if [[ "$tag" == *-* ]]; then
-            prerelease_args+=(--prerelease)
+            create_prerelease_args+=(--prerelease)
+            edit_prerelease_args=(--prerelease)
           fi
 
           # Query the releases list (which includes drafts) so existing drafts
           # are updated and published rather than duplicated, transient API
-          # errors fail closed, and an already-published release never has its
-          # recorded OCI image digest silently overwritten on rerun.
+          # errors fail closed, and an already-published release can only be
+          # edited when its recorded OCI image digest is confirmed identical.
           existing=$(gh api "repos/${REPO}/releases?per_page=100" --paginate --slurp \
             | jq -c --arg tag "$tag" '[.[][] | select(.tag_name == $tag)]')
           existing_count=$(jq -r 'length' <<< "$existing")
@@ -457,7 +499,7 @@ jobs:
               --title "GitForgeOps ${tag}" \
               --notes-file "$notes_file" \
               --verify-tag \
-              "${prerelease_args[@]+"${prerelease_args[@]}"}"
+              "${create_prerelease_args[@]+"${create_prerelease_args[@]}"}"
           elif [ "$existing_count" -eq 1 ]; then
             is_draft=$(jq -r '.[0].draft' <<< "$existing")
             if [ "$is_draft" != "true" ]; then
@@ -465,8 +507,8 @@ jobs:
                 (.[0].body // "")
                 | [capture("Multi-arch OCI image digest[^\\n]*`(?<d>sha256:[0-9a-f]{64})`") | .d][0] // empty
               ' <<< "$existing")
-              if [ -n "$recorded_digest" ] && [ "$recorded_digest" != "$IMAGE_DIGEST" ]; then
-                echo "::error::Refusing to overwrite published release ${tag}: existing digest ${recorded_digest} differs from ${IMAGE_DIGEST}."
+              if [ -z "$recorded_digest" ] || [ "$recorded_digest" != "$IMAGE_DIGEST" ]; then
+                echo "::error::Refusing to overwrite published release ${tag}: existing digest ${recorded_digest:-<missing>} does not match ${IMAGE_DIGEST}."
                 exit 1
               fi
             fi
@@ -475,7 +517,7 @@ jobs:
               --title "GitForgeOps ${tag}" \
               --notes-file "$notes_file" \
               --draft=false \
-              "${prerelease_args[@]+"${prerelease_args[@]}"}"
+              "${edit_prerelease_args[@]}"
           else
             echo "::error::Found ${existing_count} existing releases or drafts for tag ${tag}; resolve the duplicate before publishing."
             exit 1

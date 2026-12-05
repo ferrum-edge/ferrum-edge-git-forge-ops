@@ -234,9 +234,9 @@ def check(root: Path, release_ref: str | None = None) -> list[str]:
             f"the pushed tag {release_ref} must equal release/baseline.json's "
             f"gitforgeops.tag {engine.get('tag')} and v + the Cargo version v{version}"
         )
-    if f"# GitForgeOps v{version} release notes" not in notes:
+    if f"# GitForgeOps v{version} release notes" not in notes.splitlines():
         issues.append("release notes must name the recorded version")
-    if f"# Release baseline: GitForgeOps v{version}" not in release_readme:
+    if f"# Release baseline: GitForgeOps v{version}" not in release_readme.splitlines():
         issues.append("release/README.md must name the recorded GitForgeOps version")
 
     pin = validator.get("sha256")
@@ -354,11 +354,22 @@ def check(root: Path, release_ref: str | None = None) -> list[str]:
             for line in body.splitlines()
             if line.strip() and not line.lstrip().startswith("#")
         ]
+        job_level_if = any(
+            re.match(r"^    if\s*:", line) for line in body.splitlines()
+        )
+        create_draft = re.search(
+            r"gh release create\b(?:[^\n]*\\\n)*[^\n]*--draft\b", body
+        )
+        edit_publishes = re.search(
+            r"gh release edit\b(?:[^\n]*\\\n)*[^\n]*--draft=false\b", body
+        )
         if (
             "needs: [authorize-release, docker]" not in active_lines
-            or any(line.startswith("if:") and "false" in line.lower() for line in active_lines)
+            or job_level_if
             or not any(line.startswith("gh release create ") for line in active_lines)
             or not any(line.startswith("gh release edit ") for line in active_lines)
+            or create_draft is not None
+            or edit_publishes is None
         ):
             issues.append("release.yml must publish the GitHub Release automatically")
     return issues

@@ -810,6 +810,33 @@ class ReleaseGateRunSelectionTests(unittest.TestCase):
         self.assertIn("Lifecycle run 101 certifies", completed.stdout)
         self.assertIn("run_id=101\n", output_text)
 
+    def test_a_newer_failed_run_blocks_fallback_to_an_older_passing_run(self):
+        completed, output_text = self._gate(
+            [
+                self._run(101, "2026-09-21T10:00:00Z"),
+                self._run(202, "2026-09-21T11:00:00Z", conclusion="failure"),
+            ],
+            {101: self._fresh(ci_result()), 202: self._attested()},
+        )
+        self.assertEqual(completed.returncode, 1, completed.stdout)
+        self.assertIn("latest completed lifecycle acceptance run", completed.stdout)
+        self.assertEqual(output_text, "")
+
+    def test_an_older_recorded_scenario_failure_blocks_a_newer_passing_run(self):
+        attested_fail = ci_result()
+        attest(attested_fail, operator_attestation(status=lifecycle_result.FAILED))
+        completed, output_text = self._gate(
+            [
+                self._run(101, "2026-09-21T10:00:00Z"),
+                self._run(202, "2026-09-21T11:00:00Z"),
+            ],
+            {101: self._fresh(attested_fail), 202: self._fresh(ci_result())},
+        )
+        self.assertEqual(completed.returncode, 1, completed.stdout)
+        self.assertIn("recorded a failed scenario", completed.stdout)
+        self.assertNotIn("Lifecycle run 202 certifies", completed.stdout)
+        self.assertEqual(output_text, "")
+
     def test_a_recorded_scenario_failure_blocks_fallback_to_an_older_passing_run(self):
         attested_fail = ci_result()
         attest(attested_fail, operator_attestation(status=lifecycle_result.FAILED))
@@ -828,21 +855,21 @@ class ReleaseGateRunSelectionTests(unittest.TestCase):
     def test_no_certifying_run_fails_closed(self):
         completed, output_text = self._gate(
             [
-                self._run(101, "2026-09-21T10:00:00Z"),
+                self._run(101, "2026-09-21T10:00:00Z", conclusion="failure"),
                 self._run(202, "2026-09-21T11:00:00Z"),
-                self._run(303, "2026-09-21T12:00:00Z", conclusion="failure"),
+                self._run(303, "2026-09-21T12:00:00Z"),
             ],
             {
-                101: self._skipped_automated(),
-                202: self._skipped_automated(),
                 # A failed run is never a candidate, whatever it uploaded.
-                303: self._attested(),
+                101: self._attested(),
+                202: self._skipped_automated(),
+                303: self._skipped_automated(),
             },
         )
         self.assertEqual(completed.returncode, 1, completed.stdout)
         self.assertIn("published a result that certifies it", completed.stdout)
         self.assertNotIn("certifies " + REVISION + ".", completed.stdout)
-        self.assertNotIn("Lifecycle run 303", completed.stdout)
+        self.assertNotIn("Lifecycle run 101", completed.stdout)
         self.assertEqual(output_text, "")
 
 
@@ -981,6 +1008,7 @@ class CreateReleaseScriptTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         self.assertIn("release edit v1.0.1", log)
         self.assertIn("--draft=false", log)
+        self.assertIn("--prerelease=false", log)
         self.assertNotIn("release create", log)
         self.assertIn(self.DIGEST, notes)
 
@@ -997,23 +1025,76 @@ class CreateReleaseScriptTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         self.assertIn("release edit v1.0.1", log)
         self.assertIn("--draft=false", log)
+        self.assertIn("--prerelease=false", log)
         self.assertNotIn("release create", log)
         self.assertIn(self.DIGEST, notes)
 
-    def test_refuses_to_overwrite_published_release_with_different_digest(self):
-        completed, log, _ = self._run_create_release(
-            existing_releases=[
-                {
-                    "tag_name": "v1.0.1",
-                    "draft": False,
-                    "body": f"- **Multi-arch OCI image digest (`linux/amd64`, `linux/arm64`):** `{self.OTHER_DIGEST}`\n",
-                }
-            ]
+    def test_refuses_to_overwrite_published_release_with_different_or_missing_digest(self):
+        for label, body in (
+            (
+                "different digest",
+                f"- **Multi-arch OCI image digest (`linux/amd64`, `linux/arm64`):** `{self.OTHER_DIGEST}`\n",
+            ),
+            ("missing digest label", f"Custom body with `ghcr.io/ferrum-edge/ferrum-edge-git-forge-ops@{self.OTHER_DIGEST}`\n"),
+            ("empty body", ""),
+        ):
+            with self.subTest(case=label):
+                completed, log, _ = self._run_create_release(
+                    existing_releases=[{"tag_name": "v1.0.1", "draft": False, "body": body}]
+                )
+                self.assertNotEqual(completed.returncode, 0)
+                self.assertIn("Refusing to overwrite published release v1.0.1", completed.stdout)
+                self.assertNotIn("release edit", log)
+                self.assertNotIn("release create", log)
+
+    def test_docker_prepublish_guard_refuses_already_published_release(self):
+        lines = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8").splitlines()
+        start = next(
+            index
+            for index, line in enumerate(lines)
+            if "name: Refuse to overwrite an already-published release" in line
         )
-        self.assertNotEqual(completed.returncode, 0)
-        self.assertIn("Refusing to overwrite published release v1.0.1", completed.stdout)
-        self.assertNotIn("release edit", log)
-        self.assertNotIn("release create", log)
+        run = next(index for index in range(start, len(lines)) if lines[index].strip() == "run: |")
+        indent = len(lines[run + 1]) - len(lines[run + 1].lstrip())
+        body = []
+        for line in lines[run + 1 :]:
+            if line.strip() and len(line) - len(line.lstrip()) < indent:
+                break
+            body.append(line[indent:])
+        guard_script = "\n".join(body) + "\n"
+
+        for label, existing, expected_rc in (
+            ("no existing release", [], 0),
+            ("draft only", [{"tag_name": "v1.0.1", "draft": True}], 0),
+            ("already published", [{"tag_name": "v1.0.1", "draft": False}], 1),
+        ):
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                bin_dir = root / "bin"
+                bin_dir.mkdir()
+                (bin_dir / "gh").write_text(CREATE_RELEASE_STUB_GH, encoding="utf-8")
+                (bin_dir / "gh").chmod(0o755)
+                releases_json = root / "releases.json"
+                releases_json.write_text(json.dumps([existing]), encoding="utf-8")
+                completed = subprocess.run(
+                    ["bash", "-c", guard_script],
+                    cwd=root,
+                    env={
+                        "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+                        "GH_TOKEN": "unused",
+                        "REPO": "ferrum-edge/ferrum-edge-git-forge-ops",
+                        "RELEASE_REF": "refs/tags/v1.0.1",
+                        "STUB_API_MODE": "ok",
+                        "STUB_RELEASES_JSON": str(releases_json),
+                        "STUB_LOG": str(root / "gh.log"),
+                        "STUB_CAPTURED_NOTES": str(root / "notes.md"),
+                    },
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(completed.returncode, expected_rc, completed.stdout + completed.stderr)
 
     def test_refuses_ambiguous_duplicate_releases_for_tag(self):
         completed, log, _ = self._run_create_release(

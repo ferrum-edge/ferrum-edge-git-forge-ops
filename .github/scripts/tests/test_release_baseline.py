@@ -487,6 +487,9 @@ class ReleaseBaselineTests(unittest.TestCase):
             ("missing create", original.replace("gh release create", "echo disabled")),
             ("commented create", original.replace("gh release create", "# gh release create")),
             ("disabled job", original.replace("needs: [authorize-release, docker]", "if: false\n    needs: [authorize-release, docker]")),
+            ("expression disabled job", original.replace("needs: [authorize-release, docker]", "if: ${{ 1 == 2 }}\n    needs: [authorize-release, docker]")),
+            ("create as draft", original.replace("gh release create \"$tag\" \\", "gh release create \"$tag\" --draft \\")),
+            ("edit without draft=false", original.replace("--draft=false \\", "--draft \\")),
         ):
             with self.subTest(case=label):
                 workflow.write_text(mutated, encoding="utf-8")
@@ -498,14 +501,16 @@ class ReleaseBaselineTests(unittest.TestCase):
 
         release_readme = self.root / "release/README.md"
         readme_original = release_readme.read_text(encoding="utf-8")
-        release_readme.write_text(
-            readme_original.replace(f"# Release baseline: GitForgeOps {TAG}", "# Release baseline: GitForgeOps v0.0.1"),
-            encoding="utf-8",
-        )
-        self.assertIn(
-            "release/README.md must name the recorded GitForgeOps version",
-            check_release_baseline.check(self.root),
-        )
+        for bad_heading in ("# Release baseline: GitForgeOps v0.0.1", f"# Release baseline: GitForgeOps {TAG}0"):
+            with self.subTest(heading=bad_heading):
+                release_readme.write_text(
+                    readme_original.replace(f"# Release baseline: GitForgeOps {TAG}", bad_heading),
+                    encoding="utf-8",
+                )
+                self.assertIn(
+                    "release/README.md must name the recorded GitForgeOps version",
+                    check_release_baseline.check(self.root),
+                )
 
     def test_release_gate_must_use_recorded_gateway_digest(self):
         workflow = self.root / ".github/workflows/release.yml"
