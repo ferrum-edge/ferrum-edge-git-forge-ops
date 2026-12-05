@@ -20,8 +20,11 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   existing label, and confirms each imported row in the ledger instead of
   comparing a count with the import total. Step 4 now warns that seeding
   replaces whole bundle secrets and says to merge the imported slots into a
-  current copy of an environment's existing bundle, and step 1 names the
-  environment so its `namespace_filter` governs the import (#805).
+  current copy of an environment's existing bundle using only the 16 shard
+  names the workflows load, and step 1 names the environment so its
+  `namespace_filter` governs the import. The credential-broker Storage
+  section notes that a local bundle file may hold higher shard numbers that
+  CI never loads (#805).
 
 ## [1.0.1] - 2026-12-05
 

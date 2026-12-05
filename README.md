@@ -904,7 +904,12 @@ bundle.
    to your private copy of the environment's bundle file. Keep every existing
    slot in its current shard, put each slot in exactly one shard, and keep each
    shard under GitHub's 48 KB secret limit
-   ([Storage](docs/credential-broker.md#storage)). The merge needs a current
+   ([Storage](docs/credential-broker.md#storage)). Use only the shard names the
+   workflows load: `FERRUM_CREDS_BUNDLE` and `FERRUM_CREDS_BUNDLE_1` through
+   `FERRUM_CREDS_BUNDLE_15`. A local `plan` also reads a higher number such as
+   `FERRUM_CREDS_BUNDLE_16`, so a slot put there passes step 5 and is missing
+   in CI. If the merged slots do not fit in those 16 shards, stop before
+   seeding anything. The merge needs a current
    copy of every shard you replace: GitHub never returns secret values, and
    `apply` and `rotate` rewrite shards. If you cannot be sure your copy is
    current, do not upload over it. Run step 5 with that merged file, check that
