@@ -315,12 +315,15 @@ fn step_8_sample_output() -> String {
         .split_once("## 8. Approve the apply")
         .expect("step 8 heading")
         .1;
-    let fenced = step.split_once("```\n").expect("step 8 output fence").1;
-    fenced
-        .split_once("\n```")
-        .expect("closed step 8 output fence")
-        .0
-        .to_string()
+    // The sample is the first fence of the step: find its opening line (any
+    // info string), then read only through its own closing fence.
+    let mut lines = step.lines();
+    lines
+        .by_ref()
+        .find(|line| line.starts_with("```"))
+        .expect("step 8 output fence");
+    let body: Vec<&str> = lines.take_while(|line| *line != "```").collect();
+    body.join("\n")
 }
 
 #[test]
