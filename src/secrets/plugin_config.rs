@@ -1039,8 +1039,8 @@ const ENUMERATED_SELECTORS: &[(&str, &[&str], &[&str])] = &[
 /// the sibling `value` field, which the schema rules and
 /// [`SIBLING_NAMED_VALUES`] still judge by this name.
 ///
-/// Matched only where the gateway would load the rule and read the field as a
-/// name: the exact field spellings, `rules` (and a dispatch rule's
+/// Matched only where the rule passes the gateway's shape checks and the
+/// field reads as a name: the exact field spellings, `rules` (and a dispatch rule's
 /// `request_transform`) an array of rule objects, a rule whose fields, `target`
 /// and `operation` that plugin accepts together ([`transformer_rule_shape`],
 /// [`route_transform_is_well_formed`]), and a string in that target's name
@@ -1133,10 +1133,10 @@ fn rule_text<'a>(rule: &'a Map<String, Value>, field: &str) -> Option<&'a str> {
 /// carry; the gateway refuses any other.
 const TRANSFORMER_RULE_FIELDS: [&str; 5] = ["operation", "target", "key", "value", "new_key"];
 
-/// The name syntax of a transformer rule the gateway would load, and whether
-/// it is a `rename`: `None` when the rule has a field that plugin refuses, a
-/// target or operation it does not accept, or lacks or carries a field its
-/// operation requires or forbids. `add` and `update` need a `value` (a string
+/// The name syntax of a transformer rule that passes the gateway's shape
+/// checks, and whether it is a `rename`: `None` when the rule has a field
+/// that plugin refuses, a target or operation it does not accept, or lacks or
+/// carries a field its operation requires or forbids. `add` and `update` need a `value` (a string
 /// for header and query rules; any JSON, null included, for body rules) and
 /// no `new_key`; `rename` needs a string `new_key` and no `value`; `remove`
 /// takes neither. A field written as `null` counts as present.
@@ -1212,33 +1212,28 @@ enum NameSyntax {
 ///   65,535 bytes.
 /// - Query: what the gateway accepts, any string without CR or LF, the empty
 ///   name included (it matches a `?=value` pair).
-/// - Body: no control character and no whitespace but the ordinary space
-///   (`person.first name`), and every dot-separated segment non-empty, as
-///   the gateway requires.
+/// - Body: what the gateway accepts, a path whose dot-separated segments are
+///   all non-empty (`person.first name`, `user.api\.key`).
 ///
 /// Every syntax refuses URL userinfo and the credential shapes the display
-/// sink recognizes (a JWT, a GitHub token, a word after `Bearer`), wherever
-/// they appear in the string, inside a body path segment or split by its
-/// escapes included ([`crate::display::embeds_credential_shape`]): those
-/// keep the heuristic's verdict. An unstructured credential pasted into a
-/// name field cannot be told from a name and is exempt like one.
+/// sink recognizes (a JWT, a GitHub token, a word after `Bearer`) wherever
+/// they appear in the string ([`crate::display::embeds_credential_shape`]),
+/// and a body path also on each decoded segment: those keep the heuristic's
+/// verdict. An unstructured credential pasted into a name field cannot be
+/// told from a name and is exempt like one.
 fn is_rule_name(text: &str, syntax: NameSyntax) -> bool {
-    if super::url_userinfo::url_has_userinfo(text)
-        || crate::display::has_credential_shape(text)
-        || crate::display::embeds_credential_shape(text)
-    {
+    let credential = |text: &str| {
+        super::url_userinfo::url_has_userinfo(text) || crate::display::embeds_credential_shape(text)
+    };
+    if credential(text) {
         return false;
     }
     match syntax {
         NameSyntax::Header => reqwest::header::HeaderName::from_bytes(text.as_bytes()).is_ok(),
         NameSyntax::Query => !text.contains(['\r', '\n']),
-        NameSyntax::BodyPath => {
-            !text.chars().any(|character| {
-                character.is_control() || (character.is_whitespace() && character != ' ')
-            }) && body_path_segments(text).iter().all(|segment| {
-                !segment.is_empty() && !crate::display::has_credential_shape(segment)
-            })
-        }
+        NameSyntax::BodyPath => body_path_segments(text)
+            .iter()
+            .all(|segment| !segment.is_empty() && !credential(segment)),
     }
 }
 
@@ -2087,6 +2082,41 @@ mod tests {
                 "request_transformer",
                 serde_json::json!({"operation": "remove", "target": "header", "key": "x-eyJhbGciOiJub25lIn0.eyJzdWIiOiJvcGFxdWUtMDgwMSJ9.c3ludGhldGlj"}),
                 false,
+                true,
+            ),
+            // URL userinfo in a body path segment, where a parent field
+            // prefix hides it from a check of the whole string.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "cfg.https:opaque:material-0801@example"}),
+                false,
+                true,
+            ),
+            // An identifier that merely contains `eyJ` is a name, and a body
+            // path takes any non-empty segments, Unicode spaces and tabs
+            // included.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "keyJSON.user.name"}),
+                true,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "keyJSON.user.name"}),
+                true,
+                true,
+            ),
+            (
+                "response_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "person.first\u{a0}name"}),
+                true,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "rename", "target": "body", "key": "a\tb", "new_key": "c"}),
+                true,
                 true,
             ),
             // A malformed body path: empty segment, or an index in a rename.

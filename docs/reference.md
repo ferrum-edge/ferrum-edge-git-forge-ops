@@ -767,22 +767,22 @@ unchanged. File-mode drift jobs still skip before receiving gateway credentials.
   The key-name heuristic skips a transformer rule's name: the `key` of a
   `request_transformer` or `response_transformer` rule (and a `rename` rule's
   `new_key`), and a `mesh_route_dispatch` request transform's `key`, written
-  in the shape the gateway loads: `rules` a list of rule objects, each with
+  in the rule shape checked locally: `rules` a list of rule objects, each with
   only the fields that plugin accepts, a `target` and `operation` it accepts,
   and the fields that operation requires and none it forbids (`add` and
   `update` need a `value`, `rename` a `new_key` and no `value`, `remove`
   neither). A mesh request transform may omit `target`, which defaults to
   `header`. These fields name the header, query parameter or body field the
-  rule acts on. Only a string the gateway reads as such a name is skipped: a
+  rule acts on. Only a string that passes the local name checks is skipped: a
   valid header name, a query name without CR or LF (the empty name
-  included), or a body field path with no control characters or whitespace
-  other than spaces, no empty segment, and no array index in a `rename`; a
-  `rename` needs both names valid. Anything else there, including a JWT, a
-  GitHub token or a `Bearer …` value anywhere in a name (inside a body path
-  segment or split by its `\.` escapes included), is judged like any other
-  secret-looking value. These are shape checks only: the gateway still
-  applies its own rules, such as refusing a gateway-owned header
-  destination, when `validate` loads the config. A credential with no
+  included), or a body field path with no empty segment and no array index
+  in a `rename`; a `rename` needs both names valid. Anything else there,
+  including URL userinfo, a JWT, a GitHub token or a `Bearer …` value
+  anywhere in a name (in a body path segment or split by its `\.` escapes
+  included), is judged like any other secret-looking value. These checks
+  cover the rule's shape and name syntax only: the gateway's own rules, such
+  as refusing a gateway-owned header destination, are applied when
+  `validate` loads the config. A credential with no
   recognizable shape cannot be told from a name, so check rule names before
   importing. The URL-userinfo and TLS private-key checks still apply, and the
   rule's `value` is judged as above.

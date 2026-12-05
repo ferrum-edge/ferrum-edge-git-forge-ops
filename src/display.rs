@@ -1067,12 +1067,6 @@ macro_rules! eout {
     };
 }
 
-/// Whether `text` holds a credential-shaped word [`redact_credential_shapes`]
-/// would replace: the word after a `Bearer` scheme, a JWT, or a GitHub token.
-pub(crate) fn has_credential_shape(text: &str) -> bool {
-    redact_credential_shapes(text) != text
-}
-
 /// GitHub token prefixes, each followed by at least 16 token characters.
 const GITHUB_TOKEN_PREFIXES: [&str; 6] = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"];
 
@@ -1080,29 +1074,20 @@ const GITHUB_TOKEN_PREFIXES: [&str; 6] = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"
 /// recognizes appears anywhere in `text`, including inside a longer word or
 /// split by backslash escapes, which the display sink's word boundaries miss:
 /// `field.ghp_…`, `a.eyJ….eyJ….…`, `eyJ…\.eyJ…\.…`, `x.Bearer token`.
-/// Stricter than [`has_credential_shape`], for callers that exempt a string
-/// from secret handling only when it carries none of them.
+/// An embedded JWT needs a real JWT header (base64url JSON naming its `alg`),
+/// so an identifier such as `keyJSON.user.name` is not one. For callers that
+/// exempt a string from secret handling only when it carries none of these.
+/// Linear in the length of `text`.
 pub(crate) fn embeds_credential_shape(text: &str) -> bool {
     let flat: String = text.chars().filter(|&c| c != '\\').collect();
-    let base64url = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-    let jwt = flat.match_indices("eyJ").any(|(at, _)| {
-        let run = flat[at..]
-            .split(|c: char| !base64url(c) && c != '.')
-            .next()
-            .unwrap_or_default();
-        run.split('.')
-            .take(3)
-            .filter(|part| !part.is_empty())
-            .count()
-            == 3
-    });
     let github = GITHUB_TOKEN_PREFIXES.iter().any(|prefix| {
         flat.match_indices(prefix).any(|(at, _)| {
             flat[at + prefix.len()..]
                 .chars()
                 .take_while(|&c| c.is_ascii_alphanumeric() || c == '_')
+                .take(16)
                 .count()
-                >= 16
+                == 16
         })
     });
     // ASCII lowercasing keeps byte offsets.
@@ -1112,7 +1097,46 @@ pub(crate) fn embeds_credential_shape(text: &str) -> bool {
         let word = rest.trim_start_matches([' ', '\t']);
         word.len() < rest.len() && word.chars().next().is_some_and(|c| !c.is_whitespace())
     });
-    jwt || github || bearer
+    github || bearer || embeds_jwt(&flat)
+}
+
+/// Header candidates checked in one dot-separated part before the part
+/// counts as carrying a JWT anyway: bounds the decoding a long part full of
+/// `eyJ` costs, erring toward the guard.
+const JWT_HEADER_CANDIDATES_PER_PART: usize = 8;
+
+/// Whether `text` holds a JWT: a part from an `eyJ` to the next dot that is a
+/// JWT header ([`is_jwt_header`]), followed by two non-empty dot-separated
+/// parts of base64url characters. Each run of candidate characters is split
+/// once.
+fn embeds_jwt(text: &str) -> bool {
+    let base64url = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    text.split(|c: char| !base64url(c) && c != '.').any(|run| {
+        let parts: Vec<&str> = run.split('.').collect();
+        parts.iter().enumerate().any(|(index, part)| {
+            let followed = parts
+                .get(index + 1..index + 3)
+                .is_some_and(|next| next.iter().all(|part| !part.is_empty()));
+            followed
+                && part
+                    .match_indices("eyJ")
+                    .enumerate()
+                    .any(|(candidate, (at, _))| {
+                        candidate == JWT_HEADER_CANDIDATES_PER_PART || is_jwt_header(&part[at..])
+                    })
+        })
+    })
+}
+
+/// A JWT header part: base64url (unpadded) of a JSON object naming its `alg`.
+fn is_jwt_header(part: &str) -> bool {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(part)
+        .ok()
+        .and_then(|bytes| {
+            serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes).ok()
+        })
+        .is_some_and(|header| header.contains_key("alg"))
 }
 
 /// Replace credential-shaped words with [`REDACTION`]: the word after a
@@ -1504,6 +1528,45 @@ mod tests {
 
     fn enable() {
         enable_display_scrubbing_on_this_thread();
+    }
+
+    #[test]
+    fn embedded_credential_shapes_are_found_anywhere_in_a_name() {
+        const JWT: &str = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJvcGFxdWUtMDgwMSJ9.c3ludGhldGlj";
+        const GITHUB: &str = "ghp_0123456789abcdefghijABCDEFGHIJ012345";
+        for text in [
+            JWT.to_string(),
+            format!("user.{JWT}"),
+            format!("x-{JWT}"),
+            JWT.replace('.', "\\."),
+            format!("auth.{}", JWT.replace('.', "\\.")),
+            GITHUB.to_string(),
+            format!("user.{GITHUB}"),
+            "Bearer opaque".to_string(),
+            "user.bearer\topaque".to_string(),
+        ] {
+            assert!(embeds_credential_shape(&text), "{text}");
+        }
+        for text in [
+            "keyJSON.user.name",
+            "eyJSON.user.name",
+            "x-frame-options",
+            "ghp_short",
+            "bearer",
+            "bearer.token",
+            "person.first name",
+        ] {
+            assert!(!embeds_credential_shape(text), "{text}");
+        }
+        // Linear: a long part full of `eyJ` costs a bounded number of header
+        // decodes, and one with no following parts costs none.
+        let long = "eyJ".repeat(1 << 20);
+        assert!(!embeds_credential_shape(&long));
+        assert!(embeds_credential_shape(&format!("{long}.a.b")));
+        assert!(!embeds_credential_shape(&format!(
+            "{}.a.b",
+            "ey".repeat(1 << 20)
+        )));
     }
 
     #[test]

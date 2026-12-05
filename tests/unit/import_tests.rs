@@ -3568,7 +3568,11 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             {"operation": "rename", "target": "header", "key": "x-old", "new_key": "x-new"},
             {"operation": "rename", "target": "body", "key": "auth.key", "new_key": "auth.key_id"},
             {"operation": "rename", "target": "body", "key": "person.first name",
-             "new_key": "person.given name"}
+             "new_key": "person.given name"},
+            // Any non-empty body path segment is a name, a non-breaking space
+            // or an identifier containing `eyJ` included.
+            {"operation": "remove", "target": "body", "key": "person.middle\u{a0}name"},
+            {"operation": "remove", "target": "body", "key": "keyJSON.user.name"}
         ]),
     ));
     config.plugin_configs.push(plugin(
@@ -3618,6 +3622,7 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
         "auth.key_id",
         "person.first name",
         "person.given name",
+        "keyJSON.user.name",
     ] {
         assert!(response.contains(name), "{response}");
     }
@@ -3690,6 +3695,12 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             serde_json::json!({"operation": "rename", "target": "body", "key": "auth.id",
                                "new_key": "auth.eyJhbGciOiJub25lIn0\\.eyJzdWIiOiJ0cmFuc2Zvcm1lciJ9\\.c3ludGhldGlj"}),
             "rules.[0].new_key",
+        ),
+        // URL userinfo in a body path segment behind a parent field.
+        (
+            serde_json::json!({"operation": "remove", "target": "body",
+                               "key": "cfg.https:synthetic:transformer-credential-0801@example"}),
+            "rules.[0].key",
         ),
         // A rule the gateway refuses: a header add without its `value`, a
         // body rename carrying `value: null`.
