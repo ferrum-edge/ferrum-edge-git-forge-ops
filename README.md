@@ -577,9 +577,10 @@ fields: [Credential identities](docs/credential-identities.md).
 ## Mesh configuration
 
 `kind: MeshConfig` fragments under `resources/<namespace>/mesh/` merge into one
-standalone `{version, mesh}` document, validated with
-`ferrum-edge validate -m mesh` and published by `export` or a file-mode apply
-to `FERRUM_MESH_FILE_OUTPUT_PATH`. There is no mesh admin API, so mesh config
+standalone `{version, mesh}` document. `validate`, `plan` and `apply` check it
+with `ferrum-edge validate -m mesh`; `export` and a file-mode apply publish it
+to `FERRUM_MESH_FILE_OUTPUT_PATH` (`export` does not run the validator, so run
+`validate` first). There is no mesh admin API, so mesh config
 never appears in `diff`. Removing the last fragment rewrites the file as
 `mesh: {}` rather than deleting it. See
 [Mesh configuration](docs/resources.md#mesh-configuration).

@@ -1022,6 +1022,16 @@ fn shipped_examples_load_when_renamed_and_uncommented() {
     assert_eq!(assembled.gateway.consumers.len(), 1);
     assert_eq!(assembled.gateway.upstreams.len(), 1);
     assert_eq!(assembled.gateway.plugin_configs.len(), 1);
+    // The gateway requires a peer authentication's `scope`; the mesh body is
+    // opaque to assembly, so check it here, where CI runs without Edge.
+    let mesh = assembled
+        .mesh
+        .expect("the mesh example declares a fragment");
+    assert_eq!(mesh.peer_authentications.len(), 1);
+    assert_eq!(
+        mesh.peer_authentications[0]["scope"],
+        serde_json::json!({"kind": "namespace", "namespace": "ferrum"})
+    );
 }
 
 /// The pinned gateway validator accepts every shipped example, renamed and

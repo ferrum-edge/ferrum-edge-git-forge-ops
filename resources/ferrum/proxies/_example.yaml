@@ -4,8 +4,11 @@
 # (remove one leading `# ` per line).
 #
 # It delegates its destination to the sibling upstream example
-# (resources/ferrum/upstreams/_example.yaml, id `upstream-api-cluster`), so
-# enable that file too. For a direct backend instead, drop `upstream_id` and
+# (resources/ferrum/upstreams/_example.yaml, id `upstream-api-cluster`) and
+# attaches the sibling plugin example (resources/ferrum/plugins/_example.yaml,
+# id `plugin-my-keyauth`), so enable those two files with it: the gateway
+# refuses the proxy without either. (To use the proxy alone, also drop its
+# `plugins` entry.) For a direct backend instead, drop `upstream_id` and
 # set `backend_host` (say "api.internal") with `backend_port: 8443`. Set one
 # or the other: a placeholder host left beside `upstream_id` stays a real dial
 # target, and the `allowed_backend_domains` policy checks it as one.
