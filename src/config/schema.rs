@@ -486,6 +486,8 @@ pub enum BackoffStrategy {
 
 impl Serialize for BackoffStrategy {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStructVariant;
+
         #[derive(Serialize)]
         struct FixedBody {
             delay_ms: u64,
@@ -495,32 +497,32 @@ impl Serialize for BackoffStrategy {
             base_ms: u64,
             max_ms: u64,
         }
-        #[derive(Serialize)]
-        #[serde(rename_all = "snake_case")]
-        enum Tagged {
-            Fixed(FixedBody),
-            Exponential(ExponentialBody),
-        }
 
-        let (tag, tagged) = match *self {
-            Self::Fixed { delay_ms } => (
-                crate::yaml::BACKOFF_FIXED_TAG,
-                Tagged::Fixed(FixedBody { delay_ms }),
-            ),
-            Self::Exponential { base_ms, max_ms } => (
-                crate::yaml::BACKOFF_EXPONENTIAL_TAG,
-                Tagged::Exponential(ExponentialBody { base_ms, max_ms }),
-            ),
-        };
-        if !crate::yaml::yaml_enum_tags_for::<S>() {
-            return tagged.serialize(serializer);
-        }
-        match tagged {
-            Tagged::Fixed(body) => {
-                serde_saphyr::Tagged(body, Some(tag.to_string())).serialize(serializer)
+        let tags = crate::yaml::yaml_enum_tags_for::<S>();
+        match *self {
+            Self::Fixed { delay_ms } if tags => serde_saphyr::Tagged(
+                FixedBody { delay_ms },
+                Some(crate::yaml::BACKOFF_FIXED_TAG.to_string()),
+            )
+            .serialize(serializer),
+            Self::Exponential { base_ms, max_ms } if tags => serde_saphyr::Tagged(
+                ExponentialBody { base_ms, max_ms },
+                Some(crate::yaml::BACKOFF_EXPONENTIAL_TAG.to_string()),
+            )
+            .serialize(serializer),
+            // Everywhere else, exactly what `#[derive(Serialize)]` emits.
+            Self::Fixed { delay_ms } => {
+                let mut variant =
+                    serializer.serialize_struct_variant("BackoffStrategy", 0, "fixed", 1)?;
+                variant.serialize_field("delay_ms", &delay_ms)?;
+                variant.end()
             }
-            Tagged::Exponential(body) => {
-                serde_saphyr::Tagged(body, Some(tag.to_string())).serialize(serializer)
+            Self::Exponential { base_ms, max_ms } => {
+                let mut variant =
+                    serializer.serialize_struct_variant("BackoffStrategy", 1, "exponential", 2)?;
+                variant.serialize_field("base_ms", &base_ms)?;
+                variant.serialize_field("max_ms", &max_ms)?;
+                variant.end()
             }
         }
     }

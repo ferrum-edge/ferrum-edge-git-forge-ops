@@ -758,14 +758,14 @@ impl Composer {
         };
         // The copy keeps its tags' meaning only if each tagged backoff in it
         // lands at a backoff position, as the gateway reads the tag there.
-        let lands = match self.pending_path() {
-            Some(destination) => tagged.iter().all(|inner| {
-                let mut path = destination.clone();
-                path.extend(inner.iter().map(Option::as_deref));
-                self.backoff_position(&path)
-            }),
-            None => tagged.is_empty(),
-        };
+        let lands = tagged.is_empty()
+            || self.pending_path().is_some_and(|destination| {
+                tagged.iter().all(|inner| {
+                    let mut path = destination.clone();
+                    path.extend(inner.iter().map(Option::as_deref));
+                    self.backoff_position(&path)
+                })
+            });
         if !lands {
             return Err(YamlError::at(
                 format!(
@@ -842,7 +842,9 @@ impl Composer {
             }
             Some(frame) => {
                 frame.size.add(size);
+                // Untagged children (nearly all) cost nothing here.
                 let segment = match &frame.body {
+                    _ if tagged.is_empty() => None,
                     Body::Sequence(_) => None,
                     Body::Mapping { key, .. } => key.clone(),
                 };
