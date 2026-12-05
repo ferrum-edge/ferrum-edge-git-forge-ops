@@ -236,6 +236,8 @@ def check(root: Path, release_ref: str | None = None) -> list[str]:
         )
     if f"# GitForgeOps v{version} release notes" not in notes:
         issues.append("release notes must name the recorded version")
+    if f"# Release baseline: GitForgeOps v{version}" not in release_readme:
+        issues.append("release/README.md must name the recorded GitForgeOps version")
 
     pin = validator.get("sha256")
     gateway_binary = gateway.get("binary_sha256")
@@ -338,8 +340,27 @@ def check(root: Path, release_ref: str | None = None) -> list[str]:
     )
     if exact_gateway_arg not in workflow:
         issues.append("release lifecycle gate must use the exact tested gateway binary")
-    if "create-release:" not in workflow or "gh release create" not in workflow:
+    create_release = re.search(
+        r"^  create-release:[ \t]*\n(?P<body>(?:(?:    .*)?\n)*)",
+        workflow,
+        re.MULTILINE,
+    )
+    if create_release is None:
         issues.append("release.yml must publish the GitHub Release automatically")
+    else:
+        body = create_release.group("body")
+        active_lines = [
+            line.strip()
+            for line in body.splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        if (
+            "needs: [authorize-release, docker]" not in active_lines
+            or any(line.startswith("if:") and "false" in line.lower() for line in active_lines)
+            or not any(line.startswith("gh release create ") for line in active_lines)
+            or not any(line.startswith("gh release edit ") for line in active_lines)
+        ):
+            issues.append("release.yml must publish the GitHub Release automatically")
     return issues
 
 

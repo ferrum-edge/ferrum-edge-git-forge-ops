@@ -166,6 +166,19 @@ jobs:
               echo "No result artifact." >> "$GITHUB_STEP_SUMMARY"
               continue
             fi
+            # A run that recorded any failed scenario (including an attested
+            # failure merged via workflow_dispatch) must fail closed right away
+            # instead of falling back to an older passing run for the same SHA.
+            if jq -e '[.scenarios[]? | select(.status == "failed")] | length > 0' \
+              "${dir}/lifecycle-result.json" >/dev/null 2>&1; then
+              python3 -I .github/scripts/lifecycle_result.py verify \
+                --result "${dir}/lifecycle-result.json" \
+                --revision "$RELEASE_SHA" \
+                "${gateway_args[@]}" \
+                --summary "$GITHUB_STEP_SUMMARY" || true
+              echo "::error::Lifecycle run ${run_id} recorded a failed scenario for ${RELEASE_SHA}. Fix the failure instead of falling back to an older run."
+              exit 1
+            fi
             if python3 -I .github/scripts/lifecycle_result.py verify \
               --result "${dir}/lifecycle-result.json" \
               --revision "$RELEASE_SHA" \
@@ -379,7 +392,6 @@ jobs:
 
           ghcr_repo=$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')
           notes_file="${RUNNER_TEMP}/release-notes-${tag}.md"
-          err_file="${RUNNER_TEMP}/release-view-err.txt"
 
           if [ -f "release/notes-${tag}.md" ]; then
             cat "release/notes-${tag}.md" > "$notes_file"
@@ -431,22 +443,40 @@ jobs:
             prerelease_args+=(--prerelease)
           fi
 
-          status=0
-          gh api "repos/${REPO}/releases/tags/${tag}" >/dev/null 2>"$err_file" || status=$?
-          if [ "$status" -eq 0 ]; then
-            gh release edit "$tag" \
-              --repo "$REPO" \
-              --title "GitForgeOps ${tag}" \
-              --notes-file "$notes_file" \
-              "${prerelease_args[@]+"${prerelease_args[@]}"}"
-          elif grep -q 'HTTP 404' "$err_file"; then
+          # Query the releases list (which includes drafts) so existing drafts
+          # are updated and published rather than duplicated, transient API
+          # errors fail closed, and an already-published release never has its
+          # recorded OCI image digest silently overwritten on rerun.
+          existing=$(gh api "repos/${REPO}/releases?per_page=100" --paginate --slurp \
+            | jq -c --arg tag "$tag" '[.[][] | select(.tag_name == $tag)]')
+          existing_count=$(jq -r 'length' <<< "$existing")
+
+          if [ "$existing_count" -eq 0 ]; then
             gh release create "$tag" \
               --repo "$REPO" \
               --title "GitForgeOps ${tag}" \
               --notes-file "$notes_file" \
               --verify-tag \
               "${prerelease_args[@]+"${prerelease_args[@]}"}"
+          elif [ "$existing_count" -eq 1 ]; then
+            is_draft=$(jq -r '.[0].draft' <<< "$existing")
+            if [ "$is_draft" != "true" ]; then
+              recorded_digest=$(jq -r '
+                (.[0].body // "")
+                | [capture("Multi-arch OCI image digest[^\\n]*`(?<d>sha256:[0-9a-f]{64})`") | .d][0] // empty
+              ' <<< "$existing")
+              if [ -n "$recorded_digest" ] && [ "$recorded_digest" != "$IMAGE_DIGEST" ]; then
+                echo "::error::Refusing to overwrite published release ${tag}: existing digest ${recorded_digest} differs from ${IMAGE_DIGEST}."
+                exit 1
+              fi
+            fi
+            gh release edit "$tag" \
+              --repo "$REPO" \
+              --title "GitForgeOps ${tag}" \
+              --notes-file "$notes_file" \
+              --draft=false \
+              "${prerelease_args[@]+"${prerelease_args[@]}"}"
           else
-            cat "$err_file" >&2
-            exit "$status"
+            echo "::error::Found ${existing_count} existing releases or drafts for tag ${tag}; resolve the duplicate before publishing."
+            exit 1
           fi

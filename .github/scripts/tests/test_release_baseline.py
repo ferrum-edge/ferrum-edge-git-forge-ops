@@ -128,6 +128,14 @@ class ReleaseBaselineTests(unittest.TestCase):
             notes.replace(f"# GitForgeOps {TAG} release notes", f"# GitForgeOps v{version} release notes"),
             encoding="utf-8",
         )
+        release_readme = self.root / "release/README.md"
+        text = release_readme.read_text(encoding="utf-8")
+        changed = text.replace(
+            f"# Release baseline: GitForgeOps {TAG}",
+            f"# Release baseline: GitForgeOps v{version}",
+        )
+        self.assertNotEqual(changed, text)
+        release_readme.write_text(changed, encoding="utf-8")
         readme = self.root / "README.md"
         text = readme.read_text(encoding="utf-8")
         changed = text.replace(
@@ -475,12 +483,27 @@ class ReleaseBaselineTests(unittest.TestCase):
     def test_release_workflow_must_publish_github_release_automatically(self):
         workflow = self.root / ".github/workflows/release.yml"
         original = workflow.read_text(encoding="utf-8")
-        workflow.write_text(
-            original.replace("gh release create", "echo disabled"),
+        for label, mutated in (
+            ("missing create", original.replace("gh release create", "echo disabled")),
+            ("commented create", original.replace("gh release create", "# gh release create")),
+            ("disabled job", original.replace("needs: [authorize-release, docker]", "if: false\n    needs: [authorize-release, docker]")),
+        ):
+            with self.subTest(case=label):
+                workflow.write_text(mutated, encoding="utf-8")
+                self.assertIn(
+                    "release.yml must publish the GitHub Release automatically",
+                    check_release_baseline.check(self.root),
+                )
+        workflow.write_text(original, encoding="utf-8")
+
+        release_readme = self.root / "release/README.md"
+        readme_original = release_readme.read_text(encoding="utf-8")
+        release_readme.write_text(
+            readme_original.replace(f"# Release baseline: GitForgeOps {TAG}", "# Release baseline: GitForgeOps v0.0.1"),
             encoding="utf-8",
         )
         self.assertIn(
-            "release.yml must publish the GitHub Release automatically",
+            "release/README.md must name the recorded GitForgeOps version",
             check_release_baseline.check(self.root),
         )
 

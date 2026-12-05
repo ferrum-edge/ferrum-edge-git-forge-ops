@@ -21,10 +21,9 @@ informed until a fix or a documented decision is published.
 
 ## Supported versions
 
-A GitForgeOps release is supported only when its finalized record exists in
-[`release/records/`](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/tree/main/release/records/)
-on upstream `main` (read it there, not in a tag's or copy's own source tree).
-Until the first record exists, only the `main` branch receives security fixes.
+Published GitForgeOps releases live on
+[GitHub Releases](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases)
+with pinned multi-arch OCI image digests and signed SLSA build provenance.
 
 From 1.0.0 onward, one rule applies: **only the newest published 1.x release
 is supported.** A security fix ships in the next release, and you take it by

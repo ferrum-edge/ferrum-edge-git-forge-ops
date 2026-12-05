@@ -28,20 +28,21 @@ and the separate hosted qualification and first-release acceptance gates. The
 `backend-egress-policy` v2, `admin-deployment-snapshot` v2, deployment
 acknowledgement, and gateway-errors contract surfaces are not consumed here.
 
-A release is supported only when its finalized record exists in
-`release/records/<tag>.json` on `main` (`release/baseline.json` is the release
-being prepared). Until the first record exists, breaking changes are acceptable
-on `main`, without compatibility layers or upgrade guides for earlier
-unreleased revisions. From 1.0.0 onward, follow semantic versioning: within a
-major version the CLI (commands, flags, exit codes), repository configuration,
-resource and overlay files, the state ledger and the bundled workflows change
-only compatibly; an incompatible change needs a documented deprecation first
-and lands only in a new major version with migration steps (the one exception
-is a security fix that cannot be made compatibly, which may ship in a minor
-with an advisory and upgrade note). State ledger changes are forward-only
-migrations: an engine reads only its own ledger version, so a release that
-migrates the ledger documents that reverting past it is unsupported. Either
-way, update implementation, examples, fixtures, tests and docs together.
+Published releases live on GitHub Releases (`release.yml` creates them
+automatically on `v*` tags after verifying required PR checks, `release/baseline.json`,
+and automated exact-revision real-gateway lifecycle acceptance, and publishes
+multi-arch GHCR and Docker Hub images with signed SLSA provenance; no
+post-release record-only commit is required). From 1.0.0 onward, follow semantic
+versioning: within a major version the CLI (commands, flags, exit codes),
+repository configuration, resource and overlay files, the state ledger and the
+bundled workflows change only compatibly; an incompatible change needs a
+documented deprecation first and lands only in a new major version with
+migration steps (the one exception is a security fix that cannot be made
+compatibly, which may ship in a minor with an advisory and upgrade note). State
+ledger changes are forward-only migrations: an engine reads only its own ledger
+version, so a release that migrates the ledger documents that reverting past it
+is unsupported. Either way, update implementation, examples, fixtures, tests and
+docs together.
 
 There is no database, SQL schema or migration runner. Edit these definitions
 directly:
@@ -2130,33 +2131,41 @@ traffic. Details: `tests/lifecycle/README.md`. Invariants:
   README in step. Adding a fail-closed gate to `apply` needs a scenario, or the
   suite certifies less than ships.
 - `release.yml`'s `authorize-release` accepts the newest successful run for the
-  exact revision whose sealed result passes `lifecycle_result.py verify`. Only
-  `passed` certifies; an unrun suite, another revision or gateway build, an
-  unsealed (cancelled) record, a `skipped` scenario or a stale record is a
-  refusal. `--gateway-allowlist` binds the gateway build to the revision's own
-  checksum allowlist.
-- `release/baseline.json` is the release under preparation;
-  `release/records/<tag>.json` is each published release's finalized support
-  record (identical to the finalized baseline, `status` `supported`).
-  `check_release_baseline.py` validates both and ties the README's "First
-  supported baseline" to the lowest record; `check_supply_chain.py`
-  (`release_record_violations`) refuses a change that rewrites or deletes a
-  record already on the protected branch.
+  exact revision whose sealed result passes `lifecycle_result.py verify` (and
+  fails closed immediately if any run recorded a `failed` scenario). All nine
+  `AUTOMATED_SCENARIO_IDS` must be `passed`; an unrun suite, another revision
+  or gateway build, an unsealed (cancelled) record, a skipped automated
+  scenario, any `failed`/`not_run`/absent scenario, or a stale record is a
+  refusal. Upstream binds the exact pinned `tested_gateway.binary_sha256` from
+  `release/baseline.json`; opted-in copies use `--gateway-allowlist`.
+- `release/baseline.json` defines the version and paired Ferrum Edge pins;
+  `check_release_baseline.py` keeps `Cargo.toml`, `release/baseline.json`,
+  `release/notes-<tag>.md`, `release/README.md`, `README.md`,
+  `docs/quickstart.md`, `Dockerfile`, `.github/ferrum-edge-checksums.txt`,
+  `contracts/ferrum-contracts/PIN`, and `release.yml` in agreement. No
+  post-release `release/records/<tag>.json` commit is required (any optional
+  records committed there remain validated and immutable via
+  `check_supply_chain.py`). `release.yml`'s `create-release` job publishes the
+  GitHub Release automatically after `docker` pushes and signs the multi-arch
+  images, refusing to overwrite a published release's recorded digest with a
+  different one.
 - Not a per-PR required check: it needs a gateway build, and an often-red check
   trains people to override it.
 - `partial-failure-recovery` runs in CI through `tests/lifecycle/fault_proxy.py`,
   a loopback reverse proxy that injects a cached `/backup`, a refused write, a
   committed create answered 500, a lost `/batch` answer and a foreign row
   behind a dropped create. A fault that never fires fails the scenario.
-- Five scenarios (`credentials-generate-and-rotate`,
-  `ledger-publication-failure`, `runner-interruption`,
-  `scheduling-and-attribution`, `staged-promotion`) need a disposable GitHub
-  repository, so CI records them `skipped`. They
-  count only through an attestation: `lifecycle.yml` dispatched on the release
-  ref with the operator's sealed result as `github_acceptance`, merged by
-  `lifecycle_result.py attest` only into scenarios the run recorded `skipped`,
-  attributed to the dispatcher, and refused for another revision or gateway
-  build or when older than the `verify` freshness window.
+- Five optional GitHub-repository scenarios (`OPTIONAL_GITHUB_SCENARIO_IDS`:
+  `credentials-generate-and-rotate`, `ledger-publication-failure`,
+  `runner-interruption`, `scheduling-and-attribution`, `staged-promotion`) need
+  a disposable GitHub repository, so CI records them `skipped`. Default
+  `verify` accepts `skipped` or `passed` for these five (still failing on
+  `failed`, `not_run` or absent); pass `--require-all-scenarios` for strict
+  14/14 verification. Operators may optionally attach manual outcomes via
+  `lifecycle.yml` `workflow_dispatch` (`github_acceptance`), merged by
+  `lifecycle_result.py attest` ONLY into skipped `OPTIONAL_GITHUB_SCENARIO_IDS`
+  (never automated scenarios), attributed to the dispatcher, and refused for
+  another revision or gateway build or when older than the freshness window.
 - Redaction happens at capture: `Harness.redact` over captured streams, `run.sh`
   over the gateway log tail; the test upstream never echoes a header or logs a
   request line.

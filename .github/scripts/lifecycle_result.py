@@ -284,14 +284,15 @@ def attest(
     now: datetime | None = None,
     max_age_hours: int = DEFAULT_MAX_AGE_HOURS,
 ) -> list[str]:
-    """Fill the CI run's `skipped` scenarios from an operator's sealed result.
+    """Fill the CI run's skipped optional GitHub scenarios from an operator's sealed result.
 
     Returns the scenario ids that were filled. Refuses an attestation that is
     unsealed, sealed for a different revision or a different gateway build
     than the CI run it is merged into, or sealed outside the freshness window:
     each describes a run of something other than what is being certified.
-    Entries for scenarios the CI run did NOT skip are ignored — what the suite
-    ran itself is never replaced by what someone typed.
+    Only scenarios in `OPTIONAL_GITHUB_SCENARIO_IDS` that the CI run recorded
+    as `skipped` may be filled — automated real-gateway scenarios and anything
+    the suite actually ran can never be replaced by what someone typed.
     """
     if not attested_by.strip():
         raise ResultError("an attestation must name who attested it")
@@ -332,7 +333,7 @@ def attest(
         raise ResultError("the attestation or the result carries no scenario outcomes")
 
     filled: list[str] = []
-    for identifier in REQUIRED_SCENARIO_IDS:
+    for identifier in OPTIONAL_GITHUB_SCENARIO_IDS:
         current = ours.get(identifier)
         entry = theirs.get(identifier)
         if not isinstance(current, dict) or current.get("status") != SKIPPED:

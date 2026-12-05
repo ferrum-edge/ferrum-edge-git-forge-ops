@@ -258,6 +258,25 @@ class AttestationTests(unittest.TestCase):
             result["scenarios"]["create-and-route"]["status"], lifecycle_result.FAILED
         )
 
+    def test_an_attestation_never_fills_a_skipped_automated_scenario(self):
+        result = ci_result()
+        lifecycle_result.record(
+            result, "create-and-route", lifecycle_result.SKIPPED, "skipped automated"
+        )
+        attestation = operator_attestation()
+        lifecycle_result.record(
+            attestation, "create-and-route", lifecycle_result.PASSED, "trust me"
+        )
+        filled = attest(result, attestation)
+        self.assertNotIn("create-and-route", filled)
+        self.assertEqual(
+            result["scenarios"]["create-and-route"]["status"], lifecycle_result.SKIPPED
+        )
+        self.assertTrue(
+            any("create-and-route" in reason for reason in reasons(result)),
+            reasons(result),
+        )
+
     def test_an_attested_failure_is_recorded_as_a_failure(self):
         result = ci_result()
         attest(result, operator_attestation(status=lifecycle_result.FAILED))
@@ -791,6 +810,21 @@ class ReleaseGateRunSelectionTests(unittest.TestCase):
         self.assertIn("Lifecycle run 101 certifies", completed.stdout)
         self.assertIn("run_id=101\n", output_text)
 
+    def test_a_recorded_scenario_failure_blocks_fallback_to_an_older_passing_run(self):
+        attested_fail = ci_result()
+        attest(attested_fail, operator_attestation(status=lifecycle_result.FAILED))
+        completed, output_text = self._gate(
+            [
+                self._run(101, "2026-09-21T10:00:00Z"),
+                self._run(202, "2026-09-21T11:00:00Z"),
+            ],
+            {101: self._fresh(ci_result()), 202: self._fresh(attested_fail)},
+        )
+        self.assertEqual(completed.returncode, 1, completed.stdout)
+        self.assertIn("recorded a failed scenario", completed.stdout)
+        self.assertNotIn("Lifecycle run 101 certifies", completed.stdout)
+        self.assertEqual(output_text, "")
+
     def test_no_certifying_run_fails_closed(self):
         completed, output_text = self._gate(
             [
@@ -817,16 +851,12 @@ set -eu
 printf '%s\\n' "$*" >> "$STUB_LOG"
 case "$1" in
   api)
-    if [ "${STUB_API_MODE:-404}" = "200" ]; then
-      echo '{"id": 1}'
-      exit 0
-    elif [ "${STUB_API_MODE:-404}" = "502" ]; then
+    if [ "${STUB_API_MODE:-empty}" = "502" ]; then
       echo "gh: Bad Gateway (HTTP 502)" >&2
       exit 1
-    else
-      echo "gh: Not Found (HTTP 404)" >&2
-      exit 1
     fi
+    cat "$STUB_RELEASES_JSON"
+    exit 0
     ;;
   release)
     while [ $# -gt 0 ]; do
@@ -868,13 +898,15 @@ class CreateReleaseScriptTests(unittest.TestCase):
     """The automated GitHub Release job creates, updates, and fails closed cleanly."""
 
     DIGEST = "sha256:" + "d" * 64
+    OTHER_DIGEST = "sha256:" + "e" * 64
 
     def _run_create_release(
         self,
         *,
         ref="refs/tags/v1.0.1",
         digest=DIGEST,
-        api_mode="404",
+        api_mode="ok",
+        existing_releases=(),
         with_notes=True,
     ):
         with tempfile.TemporaryDirectory() as directory:
@@ -893,6 +925,8 @@ class CreateReleaseScriptTests(unittest.TestCase):
             (bin_dir / "gh").chmod(0o755)
             log_path = root / "gh.log"
             notes_path = root / "captured-notes.md"
+            releases_json = root / "releases.json"
+            releases_json.write_text(json.dumps([list(existing_releases)]), encoding="utf-8")
             completed = subprocess.run(
                 ["bash", "-c", create_release_script()],
                 cwd=root,
@@ -907,6 +941,7 @@ class CreateReleaseScriptTests(unittest.TestCase):
                     "DOCKERHUB_IMAGE": "ferrumedge/ferrum-edge-git-forge-ops",
                     "LIFECYCLE_RUN_ID": "987654",
                     "STUB_API_MODE": api_mode,
+                    "STUB_RELEASES_JSON": str(releases_json),
                     "STUB_LOG": str(log_path),
                     "STUB_CAPTURED_NOTES": str(notes_path),
                 },
@@ -920,7 +955,7 @@ class CreateReleaseScriptTests(unittest.TestCase):
             return completed, log, notes
 
     def test_creates_new_release_with_notes_digests_and_attestation_commands(self):
-        completed, log, notes = self._run_create_release(api_mode="404")
+        completed, log, notes = self._run_create_release(existing_releases=[])
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         self.assertIn("release create v1.0.1", log)
         self.assertIn("--verify-tag", log)
@@ -933,16 +968,68 @@ class CreateReleaseScriptTests(unittest.TestCase):
         self.assertIn("oci://ghcr.io/ferrum-edge/ferrum-edge-git-forge-ops@", notes)
         self.assertIn("oci://docker.io/ferrumedge/ferrum-edge-git-forge-ops@", notes)
 
-    def test_edits_existing_release_idempotently_on_rerun(self):
-        completed, log, notes = self._run_create_release(api_mode="200")
+    def test_publishes_existing_draft_release_with_draft_false(self):
+        completed, log, notes = self._run_create_release(
+            existing_releases=[
+                {
+                    "tag_name": "v1.0.1",
+                    "draft": True,
+                    "body": f"- **Multi-arch OCI image digest (`linux/amd64`, `linux/arm64`):** `{self.OTHER_DIGEST}`\n",
+                }
+            ]
+        )
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         self.assertIn("release edit v1.0.1", log)
+        self.assertIn("--draft=false", log)
         self.assertNotIn("release create", log)
         self.assertIn(self.DIGEST, notes)
 
+    def test_edits_published_release_when_digest_matches(self):
+        completed, log, notes = self._run_create_release(
+            existing_releases=[
+                {
+                    "tag_name": "v1.0.1",
+                    "draft": False,
+                    "body": f"- **Multi-arch OCI image digest (`linux/amd64`, `linux/arm64`):** `{self.DIGEST}`\n",
+                }
+            ]
+        )
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertIn("release edit v1.0.1", log)
+        self.assertIn("--draft=false", log)
+        self.assertNotIn("release create", log)
+        self.assertIn(self.DIGEST, notes)
+
+    def test_refuses_to_overwrite_published_release_with_different_digest(self):
+        completed, log, _ = self._run_create_release(
+            existing_releases=[
+                {
+                    "tag_name": "v1.0.1",
+                    "draft": False,
+                    "body": f"- **Multi-arch OCI image digest (`linux/amd64`, `linux/arm64`):** `{self.OTHER_DIGEST}`\n",
+                }
+            ]
+        )
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("Refusing to overwrite published release v1.0.1", completed.stdout)
+        self.assertNotIn("release edit", log)
+        self.assertNotIn("release create", log)
+
+    def test_refuses_ambiguous_duplicate_releases_for_tag(self):
+        completed, log, _ = self._run_create_release(
+            existing_releases=[
+                {"tag_name": "v1.0.1", "draft": True, "body": ""},
+                {"tag_name": "v1.0.1", "draft": False, "body": ""},
+            ]
+        )
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("Found 2 existing releases or drafts", completed.stdout)
+        self.assertNotIn("release edit", log)
+        self.assertNotIn("release create", log)
+
     def test_marks_prerelease_tags_as_prerelease(self):
         completed, log, notes = self._run_create_release(
-            ref="refs/tags/v1.0.1-rc.1", api_mode="404", with_notes=False
+            ref="refs/tags/v1.0.1-rc.1", existing_releases=[], with_notes=False
         )
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         self.assertIn("release create v1.0.1-rc.1", log)
