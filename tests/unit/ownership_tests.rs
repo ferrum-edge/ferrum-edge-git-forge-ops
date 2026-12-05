@@ -1180,6 +1180,27 @@ fn a_label_that_reads_like_the_withheld_marker_is_an_ordinary_label() {
         "{notice}"
     );
     let review = gitforgeops::review::render_foreign_provisioned_deletions(&result.diffs);
-    assert!(review.contains("`［label withheld］` (1)"), "{review}");
+    assert!(review.contains(&format!("`{marker}` (1)")), "{review}");
     assert!(!review.contains("*label withheld*"), "{review}");
+}
+
+#[test]
+fn a_label_that_reads_like_the_scrubbers_withheld_diagnostic_is_an_ordinary_label() {
+    gitforgeops::display::enable_display_scrubbing_on_this_thread();
+    let marker = gitforgeops::display::DISPLAY_WITHHELD;
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![labelled(proxy("row", "nexus"), |p| {
+        p.labels
+            .insert("provisioned-by".to_string(), marker.to_string());
+    })]);
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    let counts = gitforgeops::apply::foreign_provisioned_deletion_counts(&result.diffs);
+    assert_eq!(counts.len(), 1, "{counts:?}");
+    let shown = counts[0]
+        .tool
+        .as_deref()
+        .expect("an ordinary label, not withheld");
+    assert!(shown.starts_with("[diagnostic withheld"), "{shown}");
+    let json = gitforgeops::apply::foreign_provisioned_deletions_json(&result.diffs);
+    assert_eq!(json[0]["withheld"], serde_json::json!(false), "{json}");
 }

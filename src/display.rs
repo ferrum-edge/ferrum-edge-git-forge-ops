@@ -672,8 +672,14 @@ impl Registry {
         if let Some(reason) = &self.refusal {
             return reason.clone();
         }
-        if self.hazardous {
-            return DISPLAY_WITHHELD.to_string();
+        self.shown_peer_text(text)
+            .unwrap_or_else(|| DISPLAY_WITHHELD.to_string())
+    }
+
+    /// [`Self::peer_text`]'s excerpt, or `None` when it is withheld.
+    fn shown_peer_text(&self, text: &str) -> Option<String> {
+        if self.refusal.is_some() || self.hazardous {
+            return None;
         }
         // Only a bounded excerpt is ever shown, so only that much is
         // processed: an accepted response field can be tens of megabytes.
@@ -686,12 +692,12 @@ impl Registry {
         if self.has_leak(redacted.as_bytes(), &mut cache)
             || self.leaks_when_decoded(&redacted, &mut cache)
         {
-            return DISPLAY_WITHHELD.to_string();
+            return None;
         }
         if truncated {
             redacted.push_str(" [truncated]");
         }
-        redacted
+        Some(redacted)
     }
 }
 
@@ -887,6 +893,13 @@ pub fn scrub_output(text: &str) -> String {
 /// kept. Use it only on the displayed copy; decisions read the raw value.
 pub fn peer_text(text: &str) -> String {
     with_registry(|registry| registry.peer_text(text))
+}
+
+/// [`peer_text`] with the withholding outcome as data: `None` when the text
+/// is withheld (or a registration was refused), never a marker string a peer
+/// could also send.
+pub fn shown_peer_text(text: &str) -> Option<String> {
+    with_registry(|registry| registry.shown_peer_text(text))
 }
 
 /// Write `text` to stdout through the sink. Used by [`out!`](crate::out) and

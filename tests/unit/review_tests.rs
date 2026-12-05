@@ -2253,38 +2253,55 @@ fn a_complete_review_comment_keeps_the_warning_and_changes_with_long_labels() {
 }
 
 #[test]
-fn a_label_stays_inert_when_the_final_scrub_redacts_its_code_span() {
+fn a_label_is_withheld_when_the_final_scrub_would_cut_its_code_span() {
     use gitforgeops::review::render_foreign_provisioned_deletions;
 
     // A registered value that spans the opening backtick: the final scrub of
-    // the composed comment (PR post, step summary) redacts the delimiter with
-    // it, so the label text is left outside any code span.
+    // the composed comment (PR post, step summary) would redact the delimiter
+    // with it and leave the label as live Markdown. The review shows no label
+    // there instead, and the published text keeps no part of it.
     gitforgeops::display::enable_display_scrubbing_on_this_thread();
     gitforgeops::display::register_values("test", ["`Zq9tail"]).unwrap();
-    let label = "Zq9tail@team [x](https://e.example) <b>!</b> #12 `y`";
-    let diffs = vec![delete_of("row", Some(label))];
+    let label = "Zq9tail_x_ www.e.example GH-12 @team [x](https://e.example)";
+    let diffs = vec![
+        delete_of("row", Some(label)),
+        delete_of("other", Some("ferrum-nexus")),
+    ];
     let mut comment = review_comment(true, "", &diffs, &[], &[], &[], None);
     comment.push_str(&render_foreign_provisioned_deletions(&diffs));
     let published = gitforgeops::display::scrub_text(&comment);
-    assert_eq!(published.matches("[REDACTED]").count(), 2, "{published}");
-    for active in ["@team", "[x]", "](", "https://", "<b>", "#12", "`y`"] {
-        assert!(!published.contains(active), "{active}: {published}");
+    assert_eq!(
+        published, comment,
+        "the final scrub must find nothing left to cut"
+    );
+    for part in [
+        "Zq9tail", "_x_", "www.", "GH-12", "@team", "[x]", "https://",
+    ] {
+        assert!(!published.contains(part), "{part}: {published}");
     }
+    let row = published
+        .lines()
+        .find(|line| line.contains("`row`"))
+        .expect("row");
     assert!(
-        published.contains("＠team ［x］（https：//e.example）"),
+        row.ends_with("| provisioned-by: *label withheld* |"),
+        "{row}"
+    );
+    // An unaffected row keeps its label; the warning withholds every label.
+    assert!(
+        published.contains("| `other` | provisioned-by: `ferrum-nexus` |"),
+        "{published}"
+    );
+    assert!(
+        published.contains("another tool: *label withheld* (2)."),
         "{published}"
     );
 }
 
 #[test]
-fn review_labels_keep_name_characters_and_show_withheld_as_plain_text() {
+fn review_labels_are_code_spans_and_withheld_is_plain_text() {
     use gitforgeops::review::review_provisioner;
 
     assert_eq!(review_provisioner(Some("ferrum-nexus")), "`ferrum-nexus`");
-    assert_eq!(
-        review_provisioner(Some("team_a/tool.v2")),
-        "`team_a/tool.v2`"
-    );
-    assert_eq!(review_provisioner(Some("a@b")), "`a＠b`");
     assert_eq!(review_provisioner(None), "*label withheld*");
 }

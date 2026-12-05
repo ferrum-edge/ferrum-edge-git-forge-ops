@@ -105,9 +105,10 @@ therefore look alike), and redacts a registered secret. When a registered
 secret cannot be redacted safely, every label is withheld and the reports
 count those rows in one entry: bare `[label withheld]` in the terminal,
 `{"tool": null, "withheld": true, …}` in JSON, and *label withheld* in the
-review. In the review, a label's ASCII punctuation other than `-`, `.`, `_` and
-`/` is shown in its fullwidth form (`＠`, `［`, `（`), so the label stays inert
-Markdown even if the final output scrub redacts the code span around it. In
+review. The review shows a label only inside a code span, where Markdown is
+inert; if the output scrub run on the comment before it is posted would cut
+into that code span (a registered secret that spans its delimiter), the label
+is shown as *label withheld* instead. In
 terminal output, a label holding brackets, parentheses, commas, quotes,
 backslashes or edge spaces is printed in double quotes. A blank label names no
 tool. The warning never blocks an apply. If you see it and the other tool
@@ -163,15 +164,20 @@ If an exclusive apply already deleted Nexus rows:
 1. Stop the deletions before anything is restored. The bundled
    `apply-on-merge.yml` applies as soon as the change merges, so check the
    switch on its branch first. Set the environment to `shared` with
-   `incremental` apply, as above, run `gitforgeops plan --env <env>` against
-   the live gateway (with a live comparison and the apply's scope, as in
-   step 3), and read
-   `.state/<env>.json` on `main`. Shared mode still deletes a row the ledger
+   `incremental` apply, as above. Shared mode still deletes a row the ledger
    records as applied or adopted by this repository once it is no longer
-   declared. If the plan shows a `DELETE` of a Nexus row, or the ledger
-   records one, do not merge yet: remove that ledger entry in the same pull
-   request through the state override ([State file trust
-   model](#state-file-trust-model)), then merge.
+   declared, and still overwrites a row the repository declares. Before
+   merging, check all three:
+   - **Ledger:** read `.state/<env>.json` on `main`. If it records a Nexus
+     row, remove that entry in the same pull request through the state
+     override ([State file trust model](#state-file-trust-model)).
+   - **Declarations:** run `gitforgeops export --env <env>` on the branch (it
+     writes the assembled resources, overlays included) and check that it
+     declares none of the Nexus rows' ids. A declaration that stays lets a
+     later apply overwrite or reclaim the row.
+   - **Plan:** run `gitforgeops plan --env <env>` against the live gateway,
+     with a live comparison and the apply's scope as in step 3, and check that
+     it shows no `DELETE`, `MODIFY` or adoption of a Nexus row.
 2. If you have an Edge backup taken before the prune, restoring it is a
    point-in-time rollback, and its scope depends on the method: Edge's
    `POST /restore?confirm=true` replaces the whole namespace, and restoring

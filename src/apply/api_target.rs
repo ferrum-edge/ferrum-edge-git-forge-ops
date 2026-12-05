@@ -434,10 +434,7 @@ pub const PROVISIONER_WITHHELD: &str = "[label withheld]";
 /// nor reorder one, and a workflow-command introducer is neutralized.
 /// Decisions read the raw label.
 pub fn display_provisioner(tool: &str) -> Option<String> {
-    let peer = crate::display::peer_text(tool);
-    if peer == crate::display::DISPLAY_WITHHELD {
-        return None;
-    }
+    let peer = crate::display::shown_peer_text(tool)?;
     let mut characters = peer.chars();
     let mut shown: String = characters
         .by_ref()
@@ -595,7 +592,8 @@ pub const FOREIGN_DELETION_ADVICE: &str = "The label is attribution, not ownersh
      manages them, do not apply: give an exclusive namespace `shared` ownership with \
      `incremental` apply; in a shared repository, release the rows from the ledger with the \
      state override instead of declaring them again (a declaration overwrites the other \
-     tool's version), and confirm the plan neither declares nor deletes them before merging. \
+     tool's version), and before merging confirm that `gitforgeops export` on the branch \
+     declares none of them and that the live plan writes none of them. \
      Recovering deleted rows can cost credentials: Ferrum Nexus's repair recreates a deleted \
      client consumer but revokes the keys it held, while restoring an Edge backup taken before \
      the prune rolls back everything the restore covers to that point (follow Nexus's backup \

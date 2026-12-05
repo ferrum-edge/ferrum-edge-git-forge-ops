@@ -247,13 +247,20 @@ fn build_review_comment_inner(
                 }
                 fields
             };
-            md.push_str(&format!(
-                "| {} | {} | {} | {} |\n",
-                action,
-                bounded_markdown_text(&diff.kind),
-                bounded_inline_code(&diff.id),
-                details
-            ));
+            let row = |details: &str| {
+                format!(
+                    "| {} | {} | {} | {} |\n",
+                    action,
+                    bounded_markdown_text(&diff.kind),
+                    bounded_inline_code(&diff.id),
+                    details
+                )
+            };
+            let mut line = row(&details);
+            if diff.foreign_provisioner().is_some() && !survives_final_scrub(&line) {
+                line = row(&format!("provisioned-by: {}", review_provisioner(None)));
+            }
+            md.push_str(&line);
         }
         append_omitted_table_row(&mut md, diffs.len(), "change");
         md.push('\n');
@@ -950,12 +957,22 @@ pub fn render_foreign_provisioned_deletions(diffs: &[ResourceDiff]) -> String {
     if by_tool.is_empty() {
         return String::new();
     }
+    let warning = render_foreign_deletion_warning(&by_tool);
+    if survives_final_scrub(&warning) {
+        return warning;
+    }
+    // The final scrub would cut into a label's code span: show no label.
+    let count = by_tool.iter().map(|entry| entry.count).sum();
+    render_foreign_deletion_warning(&[crate::apply::ForeignProvisionerCount { tool: None, count }])
+}
+
+fn render_foreign_deletion_warning(by_tool: &[crate::apply::ForeignProvisionerCount]) -> String {
     let total: usize = by_tool.iter().map(|entry| entry.count).sum();
     // Bounded by rendered bytes, not by item count: escaping can more than
     // double a label, and the advice after the list must always fit.
     let mut tools = String::new();
     let mut listed = 0;
-    for entry in &by_tool {
+    for entry in by_tool {
         let item = format!(
             "{} ({})",
             review_provisioner(entry.tool.as_deref()),
@@ -980,31 +997,29 @@ pub fn render_foreign_provisioned_deletions(diffs: &[ResourceDiff]) -> String {
     )
 }
 
-/// A `provisioned-by` label in its [`crate::apply::display_provisioner`] form
-/// as review Markdown; `None` (withheld) renders as plain *label withheld*.
+/// Whether the final scrub of the composed comment (before it is posted or
+/// written to the step summary) leaves `text` unchanged.
 ///
-/// The composed comment is scrubbed once more before it is posted or written
-/// to the step summary, and a registered value that spans a code-span
-/// delimiter is redacted with it, which would leave the label outside any
-/// code span. So the label must be inert on its own: every ASCII punctuation
-/// character other than `-`, `.`, `_` and `/` is shown in its fullwidth form
-/// (`@` as `＠`, `[` as `［`), which Markdown never interprets, and the result
-/// still goes in a bounded code span.
+/// A label is only inert inside its code span, and a registered value that
+/// spans a code-span delimiter would be redacted together with it, leaving
+/// the label as live Markdown (links, mentions, autolinks, references).
+/// Scrubbing cannot match across lines: a registered value holding a line
+/// break is a re-encoding hazard, and then every label is withheld anyway.
+/// So a line that scrubs to itself here keeps its code spans in the
+/// published comment.
+fn survives_final_scrub(text: &str) -> bool {
+    crate::display::scrub_text(text) == text
+}
+
+/// A `provisioned-by` label in its [`crate::apply::display_provisioner`] form
+/// as review Markdown: a bounded code span, or plain *label withheld* for
+/// `None`. Callers check the composed line with [`survives_final_scrub`] and
+/// fall back to `None` when the code span would not survive.
 pub fn review_provisioner(shown: Option<&str>) -> String {
-    let Some(shown) = shown else {
-        return String::from("*label withheld*");
-    };
-    let inert: String = shown
-        .chars()
-        .map(|character| {
-            if character.is_ascii_punctuation() && !matches!(character, '-' | '.' | '_' | '/') {
-                char::from_u32(u32::from(character) + 0xFEE0).unwrap_or('\u{fffd}')
-            } else {
-                character
-            }
-        })
-        .collect();
-    bounded_inline_code(&inert)
+    match shown {
+        Some(shown) => bounded_inline_code(shown),
+        None => String::from("*label withheld*"),
+    }
 }
 
 /// Rendered-byte budget for the tool list in the foreign-deletion warning.

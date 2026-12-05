@@ -1038,9 +1038,9 @@ and review print it per line and `apply::foreign_provisioned_deletion_notice`
 non-blocking warning. Labels are untrusted gateway text: render them only
 through `apply::display_provisioner` (peer text, bounded, one inert line;
 `None` when withheld, never a marker string; `terminal_provisioner` quotes it
-where delimiters surround it; review uses `pr_comment::review_provisioner`,
-whose fullwidth punctuation keeps it inert even if the final scrub of the
-composed comment redacts its code span), and emit JSON counts as values
+where delimiters surround it; review uses `pr_comment::review_provisioner`
+and withholds the label when the final scrub of the composed line would cut
+its code span), and emit JSON counts as values
 (`foreign_provisioned_deletions_json`), never as property names, which the
 output scrubber copies verbatim when schema-shaped.
 Coexistence guidance lives in `docs/ownership.md` "Sharing a namespace with

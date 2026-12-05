@@ -17,9 +17,9 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   label). Labels are untrusted live text: every display quotes them as peer
   text (registered secrets redacted), bounds each to 64 characters and
   replaces control, bidi and zero-width characters, terminal output
-  double-quotes a label holding delimiters, the review shows a label's
-  Markdown punctuation in fullwidth form so it stays inert after the final
-  output scrub, the review warning's tool list has a byte budget, labels the
+  double-quotes a label holding delimiters, the review shows a label only in
+  a code span the final output scrub leaves intact (otherwise *label
+  withheld*), the review warning's tool list has a byte budget, labels the
   scrubber withholds are counted together in one entry (`"tool": null,
   "withheld": true` in JSON), and a blank label names no tool. Pruning is
   unchanged: exclusive mode still deletes every undeclared row eligible for
