@@ -125,8 +125,13 @@ whitespace is shown in double quotes, with `"` and `\` escaped. A blank label
 names no tool. The warning never blocks an apply. If you see it and the other tool
 still manages those rows, do not apply.
 
-Deleting Nexus rows is not cleanly reversible. The published APIs answer
-`404`. Restoring an Edge backup taken before the prune brings the rows back
+Deleting Nexus rows is not cleanly reversible. An API Nexus published with
+the default `docs_only` enforcement loses its proxy and answers `404`. One
+published with `routes` enforcement has a proxy its API spec import owns,
+which an apply without `--confirm-api-spec-deletion` keeps, but the
+authentication and access-control configs Nexus attached to it are ordinary
+rows and are deleted, so the API keeps serving without them until an operator
+takes it down (step 2 of the recovery below). Restoring an Edge backup taken before the prune brings the rows back
 with the credentials they held at that point, and rolls back everything else
 the restore covers. Without one, Nexus's repair
 (`POST /api/admin/gateway/repair`, then "Restore gateway deployment" per API)
@@ -200,27 +205,35 @@ If an exclusive apply already deleted Nexus rows:
    to `shared` with `incremental` apply as in step 4 above (drain the old
    applies, run the three checks, merge), and confirm the first apply after
    the merge ran with the shared configuration.
-2. If you have an Edge backup taken before the prune, restoring it is a
+2. Take down every `routes` API that lost its authentication or
+   access-control config, before anything else: Nexus's
+   [runbook](https://github.com/ferrum-edge/ferrum-nexus/blob/main/docs/operations.md#sharing-the-namespace-with-gitforgeops)
+   (ferrum-edge/ferrum-nexus#790) says how to find them in the portal's
+   inventory and delete the spec that owns each proxy.
+3. If you have an Edge backup taken before the prune and the Nexus backup
+   taken with it, restoring the pair is a
    point-in-time rollback, and its scope depends on the method: Edge's
    `POST /restore?confirm=true` replaces the whole namespace, and restoring
    Edge's database with its own tooling rolls back every namespace in that
    database. Across that scope, rows any tool, GitForgeOps included, added
-   since disappear, and keys revoked or rotated since come back. Restore it
-   only as Nexus's
+   since disappear, and keys revoked or rotated since come back. Stopping
+   Nexus does not stop Edge serving, so take Edge's traffic for that whole
+   scope out of service before restoring. Restore it only as Nexus's
    [backup and restore runbook](https://github.com/ferrum-edge/ferrum-nexus/blob/main/docs/operations.md#5-backup-and-restore)
    describes, with the matching Nexus backup and its preserved secrets. Then
    reconcile every change made since the snapshot across the restored scope
    (re-run the GitForgeOps apply and any other tool's deployment, reapply
-   revocations and rotations) before reopening traffic. The restore also
+   revocations and rotations) before reopening the portal or traffic. The restore also
    brings back rows retired since the snapshot, routes and consumers any tool
    deleted. GitForgeOps's ledger no longer records the ones it deleted, so
    shared mode lists them as unmanaged and leaves them live. Compare the
    restored inventory, unmanaged rows included, with what should exist, and
    delete retired rows again.
-3. Otherwise follow the Nexus recovery in its operations guide ("Retargeting
+4. Otherwise follow the Nexus recovery in its operations guide ("Retargeting
    or rebuilding Ferrum Edge": the gateway repair, then "Restore gateway
-   deployment" per API). The repair revokes the credentials of every consumer
-   it recreates, so each affected client must issue new ones.
+   deployment" per API, then reconciliation scans that report `complete`).
+   The repair revokes the credentials of every consumer it recreates, so
+   each affected client must issue new ones.
 
 ## First apply
 

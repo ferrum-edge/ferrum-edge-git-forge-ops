@@ -36,8 +36,11 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   ownership table note and the `exclusive` comment in
   `.gitforgeops/config.example.yaml` state that a namespace Ferrum Nexus (or
   another tool) provisions into must use `shared` ownership with
-  `incremental` apply, explain why the prune guard does not catch it, when
-  deleted Nexus client consumers lose their credentials (repair) and what a
+  `incremental` apply, explain why the prune guard does not catch it, that a
+  Nexus API with `routes` enforcement keeps its spec-owned proxy but loses its
+  authentication and access-control configs (so it serves without them until
+  taken down), when deleted Nexus client consumers lose their credentials
+  (repair) and what a
   point-in-time Edge backup restore rolls back (the namespace, or every
   namespace for a database restore), how to check a switch to exclusive
   against a live plan with the apply's namespace scope, the ledger,
