@@ -1217,20 +1217,22 @@ enum NameSyntax {
 ///
 /// Every syntax refuses URL userinfo and the credential shapes the display
 /// sink recognizes (a JWT or other compact JOSE value, a GitHub token, a word
-/// after `Bearer`) wherever they appear in the string
-/// ([`crate::display::embeds_credential_shape`]). URL userinfo is checked on
-/// the whole string, on each decoded body path segment, and for every URL
-/// embedded anywhere in it ([`embeds_url_userinfo`], on a body path both as
-/// written and with its escapes decoded), since a parent field prefix or a
-/// dot in the userinfo can hide it from the other two. A string carrying the
-/// gateway's export redaction (an `hmac-sha256:` fingerprint or a
-/// `[REDACTED…]` placeholder) is refused too: a viewer export fingerprints
-/// every `key`, and importing one must not turn the fingerprint into a name.
+/// after `Bearer`, an HTTP Basic credential) wherever they appear in the
+/// string ([`crate::display::embeds_credential_shape`]). URL userinfo is
+/// checked for every URL starting anywhere in it, with one set of authority
+/// boundaries ([`embeds_url_userinfo`]; on a body path both as written and
+/// with its escapes decoded, and from each segment start, since a parent
+/// field prefix or a dot in the userinfo can hide it otherwise). A string
+/// carrying the gateway's export redaction (a complete `hmac-sha256:`
+/// fingerprint or one of its `[REDACTED…]` markers) is refused too: a viewer
+/// export fingerprints every `key`, and importing one must not turn the
+/// fingerprint into a name (import refuses those outright, see
+/// [`redacted_rule_name_paths`]).
 /// Those keep the heuristic's verdict. An unstructured credential pasted into
 /// a name field cannot be told from a name and is exempt like one.
 fn is_rule_name(text: &str, syntax: NameSyntax) -> bool {
-    if super::url_userinfo::url_has_userinfo(text)
-        || embeds_url_userinfo(text)
+    let body = syntax == NameSyntax::BodyPath;
+    if embeds_url_userinfo(text, body)
         || crate::display::embeds_credential_shape(text)
         || carries_export_redaction(text)
     {
@@ -1240,20 +1242,73 @@ fn is_rule_name(text: &str, syntax: NameSyntax) -> bool {
         NameSyntax::Header => reqwest::header::HeaderName::from_bytes(text.as_bytes()).is_ok(),
         NameSyntax::Query => !text.contains(['\r', '\n']),
         NameSyntax::BodyPath => {
-            !embeds_url_userinfo(&decode_body_path(text))
-                && all_body_path_segments(text, |segment| {
-                    !segment.is_empty() && !super::url_userinfo::url_has_userinfo(segment)
-                })
+            !embeds_url_userinfo(&decode_body_path(text), true)
+                && all_body_path_segments(text, |segment| !segment.is_empty())
         }
     }
 }
 
+/// The bracketed placeholders Ferrum Edge writes in place of a redacted
+/// value or URL part in an export or backup.
+const EXPORT_REDACTION_MARKERS: [&str; 4] = [
+    "[REDACTED]",
+    "[REDACTED_PATH]",
+    "[REDACTED_QUERY]",
+    "[REDACTED_FRAGMENT]",
+];
+
 /// Whether `text` carries what Ferrum Edge writes in place of a redacted
-/// value in an export or backup: an `hmac-sha256:` fingerprint, or one of its
-/// bracketed placeholders (`[REDACTED]`, `[REDACTED_PATH]`,
-/// `[REDACTED_QUERY]`, `[REDACTED_FRAGMENT]`).
+/// value in an export or backup: a complete `hmac-sha256:<64 lowercase hex>`
+/// fingerprint or one of the [`EXPORT_REDACTION_MARKERS`], anywhere in it.
+/// A string that only shares a prefix with one (`labels[REDACTED_COUNT]`,
+/// `hmac-sha256:` alone) is not.
 fn carries_export_redaction(text: &str) -> bool {
-    text.contains(crate::config_export::FINGERPRINT_PREFIX) || text.contains("[REDACTED")
+    let prefix = crate::config_export::FINGERPRINT_PREFIX;
+    EXPORT_REDACTION_MARKERS
+        .iter()
+        .any(|marker| text.contains(marker))
+        || text.match_indices(prefix).any(|(at, _)| {
+            text.get(at..at + prefix.len() + 64)
+                .is_some_and(crate::config_export::is_fingerprint)
+        })
+}
+
+/// Rule-name fields of a `request_transformer`, `response_transformer` or
+/// `mesh_route_dispatch` config that hold the gateway's export redaction
+/// ([`carries_export_redaction`]), rendered as `rules.[0].key`, whatever the
+/// rule's shape. A viewer export fingerprints every rule `key`: the original
+/// name cannot be recovered from it, and publishing the fingerprint would
+/// replace the name, so import refuses these outright, with or without
+/// `--allow-plaintext-plugin-config`.
+pub(crate) fn redacted_rule_name_paths(plugin_name: &str, config: &Value) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut check = |rule: &Map<String, Value>, field: &str, at: String| {
+        if rule_text(rule, field).is_some_and(carries_export_redaction) {
+            found.push(format!("{at}.{field}"));
+        }
+    };
+    match plugin_name {
+        "request_transformer" | "response_transformer" => {
+            for (index, rule) in rule_objects(config.get("rules")) {
+                for field in ["key", "new_key"] {
+                    check(rule, field, format!("rules.[{index}]"));
+                }
+            }
+        }
+        "mesh_route_dispatch" => {
+            for (index, rule) in rule_objects(config.get("rules")) {
+                for (step, transform) in rule_objects(rule.get("request_transform")) {
+                    check(
+                        transform,
+                        "key",
+                        format!("rules.[{index}].request_transform.[{step}]"),
+                    );
+                }
+            }
+        }
+        _ => {}
+    }
+    found
 }
 
 /// A body rule path with its escapes decoded as the gateway decodes them
@@ -1289,15 +1344,19 @@ const USERINFO_SPECIAL_SCHEMES: [&str; 5] = ["http", "https", "ws", "wss", "ftp"
 /// Whether a URL with userinfo (an `@` in its authority, even with an empty
 /// user) starts anywhere in `text`, as a WHATWG URL parser would read it from
 /// that point: tabs and newlines dropped and schemes in any case. A scheme is
-/// the scheme characters before a `:`. A special scheme counts at the start
-/// of that run or after a `.`, `+` or `-` in it (a parent field prefix such
-/// as `cfg.` joins the run, while `sftp` does not hold `ftp`); its authority
-/// follows any run of `/` or `\` and ends at `/`, `\`, `?` or `#`. Any other
-/// scheme with a letter needs `//`, and its authority ends at `/`, `?` or
-/// `#`. So an `@` in a path, query or fragment is not userinfo. Linear:
-/// authorities are scanned left to right, and a scan is reused while the
-/// next one starts inside it.
-fn embeds_url_userinfo(text: &str) -> bool {
+/// the run of scheme characters before a `:`, read from the start of the run.
+/// A special scheme is that whole run; with `segments` (a body rule path,
+/// where the gateway reads each dot-separated segment on its own) it may also
+/// be the part of the run after a `.`, so a parent field prefix such as
+/// `cfg.` does not hide it. Its authority follows any run of `/` or `\` and
+/// ends at `/`, `\`, `?` or `#`. Any other scheme (`web+https`, `cfg.https`
+/// outside a body path, even an empty or numeric run) needs `//`, and its
+/// authority ends at `/`, `?` or `#`; `file` has no userinfo. So an `@` in a
+/// path, query or fragment is not userinfo, and a scheme read as special at
+/// a segment start is not also read as a custom one. Linear: authorities are
+/// scanned left to right, and a scan is reused while the next one starts
+/// inside it.
+fn embeds_url_userinfo(text: &str, segments: bool) -> bool {
     let plain: Vec<u8> = text
         .bytes()
         .filter(|c| !matches!(c, b'\t' | b'\n' | b'\r'))
@@ -1338,7 +1397,7 @@ fn embeds_url_userinfo(text: &str) -> bool {
             run.len() >= scheme.len()
                 && run.ends_with(scheme.as_bytes())
                 && (run.len() == scheme.len()
-                    || matches!(run[run.len() - scheme.len() - 1], b'.' | b'+' | b'-'))
+                    || (segments && run[run.len() - scheme.len() - 1] == b'.'))
         });
         if special {
             let slashes = after
@@ -1348,11 +1407,7 @@ fn embeds_url_userinfo(text: &str) -> bool {
             if authority_has_at(colon + 1 + slashes, true) {
                 return true;
             }
-        }
-        if run.iter().any(u8::is_ascii_alphabetic)
-            && after.starts_with(b"//")
-            && authority_has_at(colon + 3, false)
-        {
+        } else if run != b"file" && after.starts_with(b"//") && authority_has_at(colon + 3, false) {
             return true;
         }
     }
@@ -2223,9 +2278,30 @@ mod tests {
                 false,
                 true,
             ),
+            // Outside a body path the whole run is the scheme: `cfg.https`
+            // is a custom one, whose opaque path has no userinfo.
             (
                 "request_transformer",
                 serde_json::json!({"operation": "remove", "target": "query", "key": "cfg.ht\ttps:opaque:material.0801@example"}),
+                true,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "web+https:owner@example.invalid"}),
+                true,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "cfg.web+https:owner@example.invalid"}),
+                true,
+                true,
+            ),
+            // ... but with `//` its authority still carries userinfo.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "cfg.https://opaque:material-0801@example"}),
                 false,
                 true,
             ),
@@ -2254,8 +2330,33 @@ mod tests {
             ),
             (
                 "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "https://schema.example\\profile\\@id"}),
+                true,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "cfg.https://schema\\.example\\profile\\@id"}),
+                true,
+                true,
+            ),
+            (
+                "request_transformer",
                 serde_json::json!({"operation": "remove", "target": "query", "key": "sftp:owner@example.invalid"}),
                 true,
+                true,
+            ),
+            // An HTTP Basic credential is never a name.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "Basic dXNlcjpwYXNz"}),
+                false,
+                true,
+            ),
+            (
+                "response_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "auth.basic dXNlcjpwYXNzd29yZA"}),
+                false,
                 true,
             ),
             // Userinfo whose dot a body path escapes.
@@ -2276,6 +2377,25 @@ mod tests {
                 "response_transformer",
                 serde_json::json!({"operation": "remove", "target": "body", "key": "user.[REDACTED]"}),
                 false,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "path[REDACTED_QUERY]"}),
+                false,
+                true,
+            ),
+            // A shared prefix alone is not the redaction.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "labels[REDACTED_COUNT]"}),
+                true,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "hmac-sha256:mode"}),
+                true,
                 true,
             ),
             // A compact JWE under direct encryption (empty encrypted key).

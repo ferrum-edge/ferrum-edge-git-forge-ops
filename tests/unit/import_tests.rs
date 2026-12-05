@@ -3589,10 +3589,16 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             {"operation": "remove", "target": "query", "key": ""},
             {"operation": "rename", "target": "query", "key": "q", "new_key": ""},
             {"operation": "remove", "target": "query", "key": "page\tsize"},
-            // An `@` in a URL path is not userinfo, and `sftp` is not `ftp`.
+            // An `@` in a URL path is not userinfo, and `sftp` is not `ftp`
+            // nor `web+https` `https`.
             {"operation": "remove", "target": "query", "key": "https://schema.example/profile/@id"},
             {"operation": "remove", "target": "query", "key": "https:\\schema.example\\profile\\@id"},
-            {"operation": "remove", "target": "query", "key": "sftp:owner@example.invalid"}
+            {"operation": "remove", "target": "query", "key": "https://schema.example\\profile\\@id"},
+            {"operation": "remove", "target": "query", "key": "sftp:owner@example.invalid"},
+            {"operation": "remove", "target": "query", "key": "web+https:owner@example.invalid"},
+            // A bracketed name that only shares a prefix with a redaction
+            // marker.
+            {"operation": "remove", "target": "query", "key": "labels[REDACTED_COUNT]"}
         ]),
     ));
     std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
@@ -3718,16 +3724,16 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
                                "key": "cfg_data.redis:\t//synthetic.user:transformer-0801@example.invalid"}),
             "rules.[0].key",
         ),
-        // What a viewer export or backup writes in place of a redacted
-        // `key`: a fingerprint, or a placeholder.
+        // An HTTP Basic credential in a query name or body path.
         (
             serde_json::json!({"operation": "remove", "target": "query",
-                               "key": "hmac-sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}),
+                               "key": "Basic c3ludGhldGljOnRyYW5zZm9ybWVyLTA4MDE="}),
             "rules.[0].key",
         ),
         (
-            serde_json::json!({"operation": "remove", "target": "body", "key": "user.[REDACTED]"}),
-            "rules.[0].key",
+            serde_json::json!({"operation": "rename", "target": "body", "key": "auth.id",
+                               "new_key": "auth.basic c3ludGhldGljOnRyYW5zZm9ybWVyLTA4MDE"}),
+            "rules.[0].new_key",
         ),
         // Userinfo whose dot a body path escapes.
         (
@@ -3795,5 +3801,52 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
                 .any(|finding| finding.message.contains(&expected)),
             "{rule}: {blockers:#?}"
         );
+    }
+    // What a viewer export or backup writes in place of a redacted `key` (a
+    // fingerprint, or a marker) is refused before anything is staged, even
+    // with the plugin's plaintext allowance: the original name is gone.
+    for (rule, path) in [
+        (
+            serde_json::json!({"operation": "remove", "target": "query",
+                               "key": "hmac-sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}),
+            "config.rules.[0].key",
+        ),
+        (
+            serde_json::json!({"operation": "remove", "target": "body", "key": "user.[REDACTED]"}),
+            "config.rules.[0].key",
+        ),
+        (
+            serde_json::json!({"operation": "rename", "target": "header", "key": "x-id",
+                               "new_key": "hmac-sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}),
+            "config.rules.[0].new_key",
+        ),
+    ] {
+        let mut config = make_test_config();
+        config.plugin_configs.push(plugin(
+            "pasted",
+            "request_transformer",
+            serde_json::json!([rule]),
+        ));
+        std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
+        for allowance in [vec![], vec!["request_transformer".to_string()]] {
+            let output = destination.path().join("redacted");
+            let bundle = destination.path().join("redacted-bundle.json");
+            let error = gitforgeops::import::from_file::import_from_file(
+                &backup_path,
+                &output,
+                Some(&bundle),
+                &strict_passthrough(),
+                &allowance,
+            )
+            .expect_err("a redacted rule name is never imported")
+            .to_string();
+            assert!(
+                error.contains("redacted on export")
+                    && error.contains(path)
+                    && error.contains("unredacted backup"),
+                "{error}"
+            );
+            assert!(!output.exists() && !bundle.exists());
+        }
     }
 }

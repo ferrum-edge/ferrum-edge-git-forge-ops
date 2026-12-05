@@ -595,6 +595,7 @@ pub(crate) fn split_config_with_inventory(
     reject_import_unknown_credential_types(&safe_config)?;
     crate::config::schema::validate_credential_entry_shapes(&safe_config)?;
     reject_import_trigger_placeholders(&safe_config)?;
+    reject_import_redacted_rule_names(&safe_config)?;
     if inventory.live_source {
         reject_live_marker_trigger_operands(&safe_config)?;
     }
@@ -954,6 +955,42 @@ fn reject_import_trigger_placeholders(config: &GatewayConfig) -> crate::error::R
         })?;
     }
     Ok(())
+}
+
+/// Refuse a transformer or mesh rule name that holds the gateway's export
+/// redaction: a viewer `GET /config/export` replaces every rule `key` with an
+/// `hmac-sha256:` fingerprint, and a backup may carry a `[REDACTED]` marker.
+/// The original name cannot be recovered from either, and publishing one
+/// would make the rule act on the fingerprint, so no plaintext allowance
+/// accepts it (#801). Names paths, never values.
+fn reject_import_redacted_rule_names(config: &GatewayConfig) -> crate::error::Result<()> {
+    let mut found = Vec::new();
+    for plugin in config
+        .plugin_configs
+        .iter()
+        .filter(|plugin| plugin.api_spec_id.is_none())
+    {
+        for path in crate::secrets::plugin_config::redacted_rule_name_paths(
+            &plugin.plugin_name,
+            &plugin.config,
+        ) {
+            found.push(format!(
+                "plugin '{}' ({}) config.{path}",
+                plugin.id, plugin.plugin_name
+            ));
+        }
+    }
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(crate::error::Error::Config(format!(
+        "refusing to import: these rule names hold a value Ferrum Edge redacted on export \
+         (a key fingerprint or [REDACTED] marker), not the name the rule acts on: {}. \
+         The original names cannot be recovered from this input, and \
+         --allow-plaintext-plugin-config does not accept them. Import from an unredacted \
+         backup instead (`GET /backup` with the admin credential). Nothing has been written.",
+        found.join(", ")
+    )))
 }
 
 /// Refuse a live trigger operand that spells broker-placeholder text.

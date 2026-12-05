@@ -1349,13 +1349,15 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
   ones absent) and a string in that target's name syntax (`is_rule_name`:
   `HeaderName::from_bytes` for headers; query names without CR/LF, empty
   included; body paths with no empty segment or, in a rename, an index; a
-  rename needs both names valid; never URL userinfo (whole string, each
-  decoded body segment, or any URL embedded in it, `embeds_url_userinfo`) or
-  a credential shape anywhere in it, `display::embeds_credential_shape`,
-  which finds compact JOSE by decoding each part for an `alg` member name,
-  escapes included; never an `hmac-sha256:` fingerprint or `[REDACTED…]`
-  placeholder, which a viewer export writes for each `key`) (#801); their sibling `value` is still
-  judged. Shape checks only: Edge's own rule checks still run in `validate`.
+  rename needs both names valid; never URL userinfo (any URL starting in it,
+  `embeds_url_userinfo`: a special scheme is the whole scheme run, or in a
+  body path the part after a `.`; other schemes need `//`) or a credential
+  shape anywhere in it, `display::embeds_credential_shape`, which finds
+  compact JOSE by decoding each part for an `alg` member name, escapes
+  included, and `Basic` + base64 of `user:pass`). A rule name carrying a
+  complete `hmac-sha256:` fingerprint or an exact Edge `[REDACTED…]` marker
+  (`redacted_rule_name_paths`) is refused by import before staging, with no
+  allowance (#801); their sibling `value` is still judged. Shape checks only: Edge's own rule checks still run in `validate`.
   `export_redacted_paths` keeps each `key` there as a site, because Edge's
   `/config/export` name heuristic fingerprints any field spelled `key`.
 - Custom plugins: heuristic matches are brokered; unflagged strings need review.

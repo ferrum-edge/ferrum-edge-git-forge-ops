@@ -1100,7 +1100,33 @@ pub(crate) fn embeds_credential_shape(text: &str) -> bool {
         let word = rest.trim_start_matches([' ', '\t']);
         word.len() < rest.len() && word.chars().next().is_some_and(|c| !c.is_whitespace())
     });
-    github || bearer || embeds_compact_jose(&flat)
+    github || bearer || embeds_basic_credential(&flat, &lower) || embeds_compact_jose(&flat)
+}
+
+/// Whether `text` holds an HTTP Basic credential: the `basic` scheme in any
+/// case (`lower` is `text` ASCII-lowercased, so offsets agree), blanks, then
+/// a base64 token decoding to `user-id:password` (RFC 7617 §2; the colon is
+/// required, padding optional). Tokens following different `basic` words do
+/// not overlap, so each character is decoded at most once.
+fn embeds_basic_credential(text: &str, lower: &str) -> bool {
+    use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
+    const STANDARD_ANY_PADDING: GeneralPurpose = GeneralPurpose::new(
+        &base64::alphabet::STANDARD,
+        GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
+    );
+    lower.match_indices("basic").any(|(at, _)| {
+        let rest = &text[at + "basic".len()..];
+        let token = rest.trim_start_matches([' ', '\t']);
+        if token.len() == rest.len() {
+            return false;
+        }
+        let token = &token[..token
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=')))
+            .unwrap_or(token.len())];
+        STANDARD_ANY_PADDING
+            .decode(token)
+            .is_ok_and(|decoded| decoded.contains(&b':'))
+    })
 }
 
 /// Whether `text` holds a compact JOSE value (a JWS or JWE, such as a JWT):
@@ -1614,6 +1640,13 @@ mod tests {
             format!("user.{GITHUB}"),
             "Bearer opaque".to_string(),
             "user.bearer\topaque".to_string(),
+            // HTTP Basic `user:pass` and `user:password`, padded or not, in
+            // any case, behind a prefix or split by a body path escape.
+            "Basic dXNlcjpwYXNz".to_string(),
+            "user.basic\tdXNlcjpwYXNz".to_string(),
+            "x.BASIC  dXNlcjpwYXNzd29yZA==".to_string(),
+            "auth.Basic dXNlcjpwYXNzd29yZA".to_string(),
+            "auth.Basic dXNlcjpw\\YXNz".to_string(),
         ] {
             assert!(embeds_credential_shape(&text), "{text}");
         }
@@ -1627,6 +1660,11 @@ mod tests {
             "bearer",
             "bearer.token",
             "person.first name",
+            "basic_auth",
+            "x-basic-auth",
+            "Basic realm",
+            "basic dXNlcg",
+            "basic",
         ] {
             assert!(!embeds_credential_shape(text), "{text}");
         }
@@ -1638,6 +1676,11 @@ mod tests {
         // A header deep inside a long part is still decoded and found.
         let header = URL_SAFE_NO_PAD.encode("{\"alg\":\"none\"}");
         assert!(embeds_credential_shape(&format!("{long}{header}.a.b")));
+        assert!(!embeds_credential_shape(&"basic ".repeat(1 << 20)));
+        assert!(!embeds_credential_shape(&format!(
+            "basic {}",
+            "A".repeat(1 << 20)
+        )));
         let parts = "a.".repeat(1 << 20);
         assert!(!embeds_credential_shape(&parts));
         assert!(embeds_credential_shape(&format!("{parts}{header}.{parts}")));

@@ -1644,20 +1644,27 @@ fn importing_a_viewer_export_never_treats_a_key_fingerprint_as_a_name() {
         serde_json::to_string(&document("ferrum", KEY_ID, json!([]), plugins)).unwrap(),
     )
     .unwrap();
-    let output = source.path().join("resources");
-    let error = gitforgeops::import::from_file::import_from_file(
-        &export_path,
-        &output,
-        None,
-        &gitforgeops::import::ImportPassthroughPolicy::strict(),
-        &[],
-    )
-    .expect_err("a fingerprint at a rule name needs the allowance")
-    .to_string();
-    assert!(
-        error.contains("refusing to import plaintext plugin config")
-            && error.contains("rules.[0].key"),
-        "{error}"
-    );
-    assert!(!output.exists());
+    // Refused before anything is staged, with or without the plugin's
+    // plaintext allowance: the fingerprint is not the name, and the name
+    // cannot be recovered from it.
+    for allowance in [vec![], vec!["request_transformer".to_string()]] {
+        let output = source.path().join("resources");
+        let bundle = source.path().join("migration.json");
+        let error = gitforgeops::import::from_file::import_from_file(
+            &export_path,
+            &output,
+            Some(&bundle),
+            &gitforgeops::import::ImportPassthroughPolicy::strict(),
+            &allowance,
+        )
+        .expect_err("a fingerprint at a rule name is never imported")
+        .to_string();
+        assert!(
+            error.contains("redacted on export")
+                && error.contains("config.rules.[0].key")
+                && error.contains("unredacted backup"),
+            "{error}"
+        );
+        assert!(!output.exists() && !bundle.exists());
+    }
 }
