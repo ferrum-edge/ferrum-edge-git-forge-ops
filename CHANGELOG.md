@@ -15,10 +15,10 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   only rows that already carry `provisioned-by`. The guide now previews with
   the `shared`/`incremental` settings the first apply uses, runs `plan` and an
   admin-backed `diff` with the credential bundle exported against a fresh live
-  read, accepts a label
-  `MODIFY` only when it adds `provisioned-by` and keeps every existing label,
-  and confirms every imported row is in the ledger: `updated + adopted` equals
-  the import total when the apply changed only those rows (#805).
+  read, accepts a label `MODIFY` only when it adds `provisioned-by` and keeps
+  every existing label, and confirms every imported row is in the ledger:
+  `updated + adopted` equals the import total when the apply changed only those
+  rows (#805).
 
 ## [1.0.1] - 2026-12-05
 
