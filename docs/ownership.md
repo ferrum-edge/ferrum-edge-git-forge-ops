@@ -144,30 +144,22 @@ To run GitForgeOps next to Nexus on one gateway:
 2. Do not declare a resource Nexus created (its live row carries
    `provisioned-by: ferrum-nexus`). A declared row is reconciled to the
    repository's version, which overwrites what Nexus deployed.
-3. Before switching a namespace from `shared` to `exclusive`, run
-   `gitforgeops plan --env <env>` with the new setting against the gateway,
-   with the same scope the apply will have: the same environment, gateway and
-   credentials, and the same namespace selection. The bundled workflow sets
-   no namespace filter, so unset `FERRUM_NAMESPACE` locally (a local value
-   narrows the comparison to that one namespace and can hide the one being
-   switched) and keep any `namespace_filter` the environment configures.
-   The plan counts only if it compared live state: its `=== Changes ===`
-   section must list changes or `None (in sync)`, not
-   `SKIPPED (no live config available)`, and it must carry no
-   `=== Live Data Provenance ===` warning. Then check every `DELETE` against
-   the live rows, not only the attributed ones: a `[provisioned-by: <tool>]`
-   suffix shows another tool's row, but a missing or withheld label does not
-   prove the row is yours.
-
-If an exclusive apply already deleted Nexus rows:
-
-1. Stop the deletions before anything is restored. The bundled
-   `apply-on-merge.yml` applies as soon as the change merges, so check the
-   switch on its branch first. Set the environment to `shared` with
-   `incremental` apply, as above. Shared mode still deletes a row the ledger
-   records as applied or adopted by this repository once it is no longer
-   declared, and still overwrites a row the repository declares. Before
-   merging, check all three:
+3. Run every plan you rely on below against the gateway with the scope the
+   apply will have: the same environment, gateway and credentials, and the
+   same namespace selection. The bundled workflow sets no namespace filter,
+   so unset `FERRUM_NAMESPACE` locally (a local value narrows the comparison
+   to that one namespace and can hide the one that matters) and keep any
+   `namespace_filter` the environment configures. A plan counts only if it
+   compared live state: its `=== Changes ===` section must list changes or
+   `None (in sync)`, not `SKIPPED (no live config available)`, and it must
+   carry no `=== Live Data Provenance ===` warning.
+4. When an existing environment switches to `shared` (from `exclusive`, or
+   when it stops declaring rows Nexus now manages), switching is not enough:
+   shared mode still deletes a row the ledger records as applied or adopted
+   by this repository once it is no longer declared, and still overwrites a
+   row the repository declares. The bundled `apply-on-merge.yml` applies as
+   soon as the change merges, so check all three on the branch before
+   merging:
    - **Ledger:** read `.state/<env>.json` on `main`. If it records a Nexus
      row, remove that entry in the same pull request through the state
      override ([State file trust model](#state-file-trust-model)).
@@ -175,9 +167,25 @@ If an exclusive apply already deleted Nexus rows:
      writes the assembled resources, overlays included) and check that it
      declares none of the Nexus rows' ids. A declaration that stays lets a
      later apply overwrite or reclaim the row.
-   - **Plan:** run `gitforgeops plan --env <env>` against the live gateway,
-     with a live comparison and the apply's scope as in step 3, and check that
-     it shows no `DELETE`, `MODIFY` or adoption of a Nexus row.
+   - **Plan:** run `gitforgeops plan --env <env>` on the branch as in step 3
+     and check that it shows no `DELETE`, `MODIFY` or adoption of a Nexus
+     row.
+5. Before switching a namespace from `shared` to `exclusive`, run the plan
+   with the new setting as in step 3. Then check every `DELETE` against the
+   live rows, not only the attributed ones: a `[provisioned-by: <tool>]`
+   suffix shows another tool's row, but a missing or withheld label does not
+   prove the row is yours.
+
+If an exclusive apply already deleted Nexus rows:
+
+1. Stop the deletions before anything is restored. Switch the environment
+   to `shared` with `incremental` apply with the three checks of step 4
+   above on its branch, then merge. Then wait until the switch is on `main`
+   and every `apply-on-merge.yml` run for that environment that started
+   before it has finished: runs for one environment queue rather than cancel
+   each other (`cancel-in-progress: false`), and a run that already checked
+   out the old configuration still applies it, deleting again what you
+   restore.
 2. If you have an Edge backup taken before the prune, restoring it is a
    point-in-time rollback, and its scope depends on the method: Edge's
    `POST /restore?confirm=true` replaces the whole namespace, and restoring

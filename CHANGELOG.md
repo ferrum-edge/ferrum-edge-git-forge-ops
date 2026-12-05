@@ -36,7 +36,9 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   deleted Nexus client consumers lose their credentials (repair) and what a
   point-in-time Edge backup restore rolls back (the namespace, or every
   namespace for a database restore), how to check a switch to exclusive
-  against a live plan with the apply's namespace scope, and how to recover without
+  against a live plan with the apply's namespace scope, the ledger,
+  declaration and plan checks before any switch to shared merges, and how to
+  recover (waiting for in-flight applies) without
   letting the post-merge apply delete what is being restored (#808; Nexus
   side: ferrum-edge/ferrum-nexus#790).
 

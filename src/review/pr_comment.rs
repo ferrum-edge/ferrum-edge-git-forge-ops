@@ -450,6 +450,18 @@ fn bounded_markdown_text(value: &str) -> String {
 /// GFM table parsing, and line breaks are flattened so an identifier cannot
 /// terminate its surrounding list or row.
 fn inline_code_text(value: &str) -> String {
+    inline_code_plain_text(value)
+        // GFM's table parser processes backslash escapes before deciding
+        // whether a pipe ends the cell. Escape caller-supplied backslashes
+        // first so an input `\|` cannot consume the escape we add for `|`.
+        .replace('\\', "\\\\")
+        .replace('|', "\\|")
+}
+
+/// [`inline_code_text`] without the table escapes, for a code span outside a
+/// table (a blockquote, a list item), where a backslash before `|` would be
+/// shown literally.
+fn inline_code_plain_text(value: &str) -> String {
     let value: String = value
         .replace("\r\n", " ")
         .trim()
@@ -464,17 +476,11 @@ fn inline_code_text(value: &str) -> String {
         .collect();
     // An empty code span renders as an adjacent pair of backticks, which
     // swallows the text between it and the next one.
-    let value = if value.is_empty() {
+    if value.is_empty() {
         "(unnamed)".to_string()
     } else {
         value
-    };
-    value
-        // GFM's table parser processes backslash escapes before deciding
-        // whether a pipe ends the cell. Escape caller-supplied backslashes
-        // first so an input `\|` cannot consume the escape we add for `|`.
-        .replace('\\', "\\\\")
-        .replace('|', "\\|")
+    }
 }
 
 /// Exactly the payload spellings used by the review's two inline formatters.
@@ -495,7 +501,10 @@ pub(crate) fn secret_spellings(value: &str) -> [String; 4] {
 }
 
 fn inline_code(value: &str) -> String {
-    let value = inline_code_text(value);
+    fenced_inline_code(inline_code_text(value))
+}
+
+fn fenced_inline_code(value: String) -> String {
     let longest_run = value
         .split(|character| character != '`')
         .map(str::len)
@@ -537,6 +546,16 @@ fn bounded_inline_code(value: &str) -> String {
         inline_code(&format!("{bounded}…"))
     } else {
         inline_code(bounded)
+    }
+}
+
+/// [`bounded_inline_code`] for a code span outside a table.
+fn bounded_plain_inline_code(value: &str) -> String {
+    let (bounded, omitted) = truncate_utf8(value, MAX_INLINE_BYTES);
+    if omitted > 0 {
+        fenced_inline_code(inline_code_plain_text(&format!("{bounded}…")))
+    } else {
+        fenced_inline_code(inline_code_plain_text(bounded))
     }
 }
 
@@ -702,6 +721,20 @@ fn finalize_comment(md: String) -> String {
     }
     while end > 0 && md.as_bytes()[end - 1] == b'`' {
         end -= 1;
+    }
+    // Never keep part of an attributed Changes row. Its label's code span was
+    // checked against the final scrub with the row whole (see
+    // `survives_final_scrub`); a cut inside it would add a closing delimiter
+    // and a boundary that check never saw. Such rows are bounded, so dropping
+    // the partial one loses little.
+    let line_start = md[..end].rfind('\n').map_or(0, |newline| newline + 1);
+    if md[line_start..end].starts_with("| ")
+        && md[line_start..]
+            .lines()
+            .next()
+            .is_some_and(|row| row.contains("| provisioned-by: "))
+    {
+        end = line_start;
     }
     // Cut at a UTF-8 boundary rather than dropping a potentially enormous
     // table row. The complete verdict is already above all detail. Terminate
@@ -1000,7 +1033,7 @@ fn render_foreign_deletion_warning(by_tool: &[crate::apply::ForeignProvisionerCo
     for entry in by_tool {
         let item = format!(
             "{} ({})",
-            review_provisioner(entry.tool.as_deref()),
+            review_provisioner_in_text(entry.tool.as_deref()),
             entry.count
         );
         let separator = if listed == 0 { "" } else { ", " };
@@ -1040,9 +1073,20 @@ fn survives_final_scrub(text: &str) -> bool {
 /// as review Markdown: a bounded code span, or plain *label withheld* for
 /// `None`. Callers check the composed line with [`survives_final_scrub`] and
 /// fall back to `None` when the code span would not survive.
+/// This form is for a table cell; [`review_provisioner_in_text`] is for
+/// running text such as the warning.
 pub fn review_provisioner(shown: Option<&str>) -> String {
     match shown {
         Some(shown) => bounded_inline_code(shown),
+        None => String::from("*label withheld*"),
+    }
+}
+
+/// [`review_provisioner`] outside a table: no table escapes, so a label such
+/// as `north|south` renders as itself.
+pub fn review_provisioner_in_text(shown: Option<&str>) -> String {
+    match shown {
+        Some(shown) => bounded_plain_inline_code(shown),
         None => String::from("*label withheld*"),
     }
 }

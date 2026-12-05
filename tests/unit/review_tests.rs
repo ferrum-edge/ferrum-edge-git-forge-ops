@@ -2305,3 +2305,72 @@ fn review_labels_are_code_spans_and_withheld_is_plain_text() {
     assert_eq!(review_provisioner(Some("ferrum-nexus")), "`ferrum-nexus`");
     assert_eq!(review_provisioner(None), "*label withheld*");
 }
+
+#[test]
+fn truncation_never_keeps_part_of_an_attributed_row() {
+    // Whatever byte the size limit falls on, an attributed Changes row is
+    // kept whole or dropped: a cut inside one would add a code-span
+    // delimiter next to label text the final-scrub check never saw.
+    for extra in 0..40 {
+        let diffs: Vec<_> = (0..400)
+            .map(|n| {
+                delete_of(
+                    &format!("row-{n}-{}", "r".repeat(500 + extra * 7)),
+                    Some(&format!("tool-{n}-{}", "t".repeat(40))),
+                )
+            })
+            .collect();
+        let comment = build_review_comment_with_preview(
+            ReviewValidationStatus::Passed,
+            "",
+            &diffs,
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            None,
+            None,
+            None,
+            None,
+            &ResolveReport::default(),
+            false,
+            None,
+            &[],
+            &[],
+            false,
+        );
+        assert!(comment.contains("Review output was truncated"), "{extra}");
+        let rows = comment
+            .lines()
+            .filter(|line| line.starts_with("| Delete"))
+            .count();
+        assert!((1..100).contains(&rows), "{extra}: {rows}");
+        for line in comment.lines().filter(|line| line.starts_with("| Delete")) {
+            assert!(
+                line.ends_with("` |") && line.contains("| provisioned-by: `tool-"),
+                "{extra}: {line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_label_with_a_pipe_reads_the_same_in_the_table_and_the_warning() {
+    use gitforgeops::review::render_foreign_provisioned_deletions;
+
+    let diffs = vec![delete_of("row", Some("north|south"))];
+    let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
+    // The table cell needs the escape; GFM removes it there.
+    assert!(
+        comment.contains("| provisioned-by: `north\\|south` |"),
+        "{comment}"
+    );
+    // A blockquote code span would show the backslash, so it has none.
+    let warning = render_foreign_provisioned_deletions(&diffs);
+    assert!(
+        warning.contains("another tool: `north|south` (1)."),
+        "{warning}"
+    );
+}
