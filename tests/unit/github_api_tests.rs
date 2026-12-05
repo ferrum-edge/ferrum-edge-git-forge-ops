@@ -3512,3 +3512,51 @@ async fn a_plain_forbidden_key_lookup_is_not_reported_as_a_rate_limit() {
     assert_api_error(&error, 403, "Forbidden");
     assert!(!error.to_string().contains("rate limit"), "{error}");
 }
+
+/// #806: the rate-limit signal is read from GitHub's own message, not from
+/// the scrubbed display copy. With a registered value that makes display
+/// scrubbing withhold peer text, a secondary limit is still reported as one
+/// (with the one-minute wait) and not retried anonymously as a token refusal.
+#[tokio::test]
+async fn a_secondary_rate_limit_is_classified_before_display_scrubbing() {
+    use gitforgeops::secrets::discover_recipient_at;
+    gitforgeops::display::enable_display_scrubbing_on_this_thread();
+    gitforgeops::display::register_values("test", ["zq7-signing#key-value-0042"]).unwrap();
+    let (api_base, requests) = spawn_github_stub_with_headers(vec![(
+        keys_path(),
+        403,
+        "{\"message\":\"You have exceeded a secondary rate limit.\"}".to_string(),
+        "x-ratelimit-remaining: 4000\r\n".to_string(),
+    )]);
+    let error = discover_recipient_at(&test_client(), &api_base, RECIPIENT, Some(WORKFLOW_TOKEN))
+        .await
+        .expect_err("rate limited");
+    assert_api_error(&error, 403, "rate limit exhausted during SSH key discovery");
+    assert_api_error(&error, 403, "wait at least one minute");
+    assert_eq!(discovery_requests(&requests).len(), 1, "no anonymous retry");
+}
+
+/// #806: a token that cannot be sent as an Authorization header (a pasted
+/// newline) does not stop a lookup that needs no token.
+#[tokio::test]
+async fn a_malformed_workflow_token_falls_back_to_anonymous_discovery() {
+    use gitforgeops::secrets::discover_recipient_at;
+    let (public_key, _) = recipient_keypair();
+    let (api_base, requests) = spawn_github_stub(vec![(
+        keys_path(),
+        200,
+        serde_json::json!([{"key": public_key}]).to_string(),
+    )]);
+    discover_recipient_at(
+        &test_client(),
+        &api_base,
+        RECIPIENT,
+        Some("synthetic-token-part\nsecond-line"),
+    )
+    .await
+    .expect("anonymous discovery")
+    .expect("a compatible key");
+    let discovery = discovery_requests(&requests);
+    assert_eq!(discovery.len(), 1, "{discovery:?}");
+    assert_eq!(header_value(&discovery[0], "Authorization"), None);
+}

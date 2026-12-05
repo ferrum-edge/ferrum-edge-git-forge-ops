@@ -233,7 +233,8 @@ pub const MAX_SSH_KEY_PAGES: usize = 20;
 /// token, and for the rest of the walk after GitHub refuses the token with a
 /// 401 or a 403 that is not a rate limit (an expired or revoked
 /// `GITHUB_TOKEN`, or GitHub's temporary refusal after repeated bad
-/// credentials, must not break a lookup that needs none).
+/// credentials, must not break a lookup that needs none), and from the start
+/// when the token cannot be sent as a header at all (a pasted newline).
 ///
 /// An exhausted rate limit is reported as such, with when to retry (see
 /// [`rate_limit_retry`]).
@@ -247,6 +248,15 @@ pub async fn fetch_ssh_recipient(
     first_url.query_pairs_mut().append_pair("per_page", "100");
     let mut url = first_url.clone();
     let mut token = token.map(str::trim).filter(|token| !token.is_empty());
+    if token.is_some_and(|token| {
+        reqwest::header::HeaderValue::from_str(&format!("Bearer {token}")).is_err()
+    }) {
+        crate::eoutln!(
+            "warning: GITHUB_TOKEN is not a valid Authorization header value; SSH key \
+             discovery continues unauthenticated, under the anonymous rate limit"
+        );
+        token = None;
+    }
     for page in 0..MAX_SSH_KEY_PAGES {
         let mut resp = send_key_page(client, &url, token).await?;
         if !resp.status().is_success() {
@@ -342,8 +352,10 @@ impl KeyPageRefusal {
     async fn read(resp: reqwest::Response) -> Self {
         let status = resp.status().as_u16();
         let headers = resp.headers().clone();
-        let message = crate::http_client::read_error_body(resp).await;
-        let retry = rate_limit_retry(status, &headers, &message);
+        let (message, raw_message) =
+            crate::http_client::read_error_body_for_classification(resp).await;
+        // Classified on GitHub's own words: the display copy may be withheld.
+        let retry = rate_limit_retry(status, &headers, raw_message.as_deref().unwrap_or(""));
         Self {
             status,
             retry,

@@ -485,8 +485,10 @@ value is allocated:
 2. If a recipient is configured, find their first age-compatible SSH key
    (Ed25519 or RSA) from `GET /users/{login}/keys`, 100 keys per page, at most
    20 pages. This lookup runs once per apply. It authenticates with the
-   workflow's `GITHUB_TOKEN` when one is set (the bundled workflows bind it),
-   never with the provisioner token; without one it is anonymous, and
+   workflow's `GITHUB_TOKEN` when one is set (the bundled workflows bind it;
+   in `apply-on-merge.yml` it is the job token that also posts the delivery
+   comment, so it carries `pull-requests: write`, and it is sent only to
+   GitHub's own key endpoint), never with the provisioner token; without one it is anonymous, and
    GitHub's anonymous limit of 60 requests per hour is shared by every process
    behind the same egress IP. A token GitHub refuses (401, or a 403 that is not
    a rate limit) falls back to the anonymous lookup, and an exhausted rate
