@@ -161,9 +161,10 @@ To run GitForgeOps next to Nexus on one gateway:
    so unset `FERRUM_NAMESPACE` locally (a local value narrows the comparison
    to that one namespace and can hide the one that matters) and keep any
    `namespace_filter` the environment configures. A plan counts only if it
-   compared live state: its `=== Changes ===` section must list changes or
-   `None (in sync)`, not `SKIPPED (no live config available)`, and it must
-   carry no `=== Live Data Provenance ===` warning.
+   compared live state: its `=== Changes ===` section must list changes,
+   `ADOPT` lines only, or `None (in sync)`, not
+   `SKIPPED (no live config available)`, and it must carry no
+   `=== Live Data Provenance ===` warning.
 4. When an existing environment switches to `shared` (from `exclusive`, or
    when it stops declaring rows Nexus now manages), switching is not enough:
    shared mode still deletes a row the ledger records as applied or adopted

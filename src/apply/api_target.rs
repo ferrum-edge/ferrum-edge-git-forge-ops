@@ -568,6 +568,13 @@ pub fn foreign_provisioned_deletion_notice(diffs: &[ResourceDiff]) -> Option<Str
     if by_tool.is_empty() {
         return None;
     }
+    Some(render_with_surviving_labels(
+        &by_tool,
+        render_foreign_deletion_notice,
+    ))
+}
+
+fn render_foreign_deletion_notice(by_tool: &[ForeignProvisionerCount]) -> String {
     let total: usize = by_tool.iter().map(|entry| entry.count).sum();
     let mut tools = by_tool
         .iter()
@@ -579,10 +586,50 @@ pub fn foreign_provisioned_deletion_notice(diffs: &[ResourceDiff]) -> Option<Str
     if omitted > 0 {
         tools.push_str(&format!(" and {omitted} more tool(s)"));
     }
-    Some(format!(
+    format!(
         "WARNING: {total} deletion(s) remove rows whose provisioned-by label names another tool: \
          {tools}. {FOREIGN_DELETION_ADVICE}"
-    ))
+    )
+}
+
+/// `render(by_tool)`, unless the display sink would change the composed
+/// text: a registered value can span a label and the text around it (its
+/// count, a delimiter) even when the label alone passed
+/// [`display_provisioner`], and the sink would then withhold the whole
+/// warning, advice included. In that case the labels that survive on their
+/// own are kept, the rest are counted in the withheld entry, and if the
+/// survivors still combine into a match every label is withheld.
+pub fn render_with_surviving_labels(
+    by_tool: &[ForeignProvisionerCount],
+    render: impl Fn(&[ForeignProvisionerCount]) -> String,
+) -> String {
+    let rendered = render(by_tool);
+    if crate::display::displays_unchanged(&rendered) {
+        return rendered;
+    }
+    let total: usize = by_tool.iter().map(|entry| entry.count).sum();
+    let with_withheld = |shown: Vec<ForeignProvisionerCount>| {
+        let count = total - shown.iter().map(|entry| entry.count).sum::<usize>();
+        let mut entries = shown;
+        if count > 0 {
+            entries.push(ForeignProvisionerCount { tool: None, count });
+        }
+        render(&entries)
+    };
+    let survivors: Vec<_> = by_tool
+        .iter()
+        .filter(|entry| {
+            entry.tool.is_some()
+                && crate::display::displays_unchanged(&render(std::slice::from_ref(entry)))
+        })
+        .cloned()
+        .collect();
+    let rendered = with_withheld(survivors);
+    if crate::display::displays_unchanged(&rendered) {
+        rendered
+    } else {
+        with_withheld(Vec::new())
+    }
 }
 
 /// Most distinct tools the terminal warning names; the rest are counted.

@@ -10,9 +10,9 @@ pub use api_target::{
     incremental_consumer_rename_notice, incremental_plugin_attach_notice, incremental_prune_notice,
     large_prune_exceeds_threshold, operation_rank, order_diffs, order_incremental_diffs,
     pending_create_assertion_diffs, preflight_api_apply, preserve_spec_owned_graph,
-    quote_provisioner, spec_owned_skip_messages, stale_view_block, terminal_provisioner,
-    validate_no_desired_spec_tags, AdoptionCandidate, AppliedOp, ApplyOptions, ApplyResult,
-    BlockedNamespaces, ForeignProvisionerCount, FOREIGN_DELETION_ADVICE,
+    quote_provisioner, render_with_surviving_labels, spec_owned_skip_messages, stale_view_block,
+    terminal_provisioner, validate_no_desired_spec_tags, AdoptionCandidate, AppliedOp,
+    ApplyOptions, ApplyResult, BlockedNamespaces, ForeignProvisionerCount, FOREIGN_DELETION_ADVICE,
     MAX_PROVISIONER_DISPLAY_CHARS, PROVISIONER_WITHHELD,
 };
 pub use file_target::{

@@ -869,6 +869,16 @@ pub fn scrub_json_text(text: &str) -> String {
     with_registry(|registry| rewrite_json_strings(text, |value| registry.scrub_json_string(value)))
 }
 
+/// Whether the sink would show `text` unchanged, written as plain text or as
+/// a JSON string value. A caller that composes live text with its own prose
+/// (a label next to a count) checks the composed result, because a
+/// registered value can span the joint even when no part holds it alone.
+pub fn displays_unchanged(text: &str) -> bool {
+    with_registry(|registry| {
+        registry.scrub_text(text) == text && registry.scrub_json_string(text) == text
+    })
+}
+
 /// What the sink does to `text` before writing it: [`scrub_json_text`] for a
 /// JSON document, [`scrub_text`] for anything else.
 pub fn scrub_output(text: &str) -> String {

@@ -1207,3 +1207,42 @@ fn a_label_that_reads_like_the_scrubbers_withheld_diagnostic_is_an_ordinary_labe
     let json = gitforgeops::apply::foreign_provisioned_deletions_json(&result.diffs);
     assert_eq!(json[0]["withheld"], serde_json::json!(false), "{json}");
 }
+
+#[test]
+fn the_warning_survives_a_registered_value_that_spans_a_label_and_its_count() {
+    // `Atlas` alone holds no registered value, but next to its count it
+    // spells one. The sink would withhold the whole warning, advice and all;
+    // instead that label is withheld and the warning stays.
+    gitforgeops::display::enable_display_scrubbing_on_this_thread();
+    gitforgeops::display::register_values("test", ["Atlas (1)"]).unwrap();
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![
+        labelled(proxy("a", "nexus"), |p| {
+            p.labels
+                .insert("provisioned-by".to_string(), "Atlas".to_string());
+        }),
+        labelled(proxy("b", "nexus"), |p| {
+            p.labels
+                .insert("provisioned-by".to_string(), "ferrum-nexus".to_string());
+        }),
+    ]);
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    let notice =
+        gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs).expect("warning");
+    assert!(
+        notice.contains("another tool: ferrum-nexus (1), [label withheld] (1)."),
+        "{notice}"
+    );
+    assert!(
+        notice.contains("Sharing a namespace with other tools"),
+        "{notice}"
+    );
+    assert_eq!(gitforgeops::display::scrub_output(&notice), notice);
+    let review = gitforgeops::review::render_foreign_provisioned_deletions(&result.diffs);
+    // The review's code-span delimiters break that value, so it keeps both.
+    assert!(
+        review.contains("`Atlas` (1), `ferrum-nexus` (1)."),
+        "{review}"
+    );
+    assert_eq!(gitforgeops::display::scrub_text(&review), review);
+}

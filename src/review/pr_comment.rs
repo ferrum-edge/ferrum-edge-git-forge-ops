@@ -1067,38 +1067,7 @@ pub fn render_foreign_provisioned_deletions(diffs: &[ResourceDiff]) -> String {
     if by_tool.is_empty() {
         return String::new();
     }
-    let warning = render_foreign_deletion_warning(&by_tool);
-    if survives_final_scrub(&warning) {
-        return warning;
-    }
-    // The final scrub would cut into a label's code span. Keep the labels
-    // that survive on their own, count the rest as withheld, and withhold
-    // every label if two survivors still combine into a cut.
-    let shown: Vec<_> = by_tool
-        .iter()
-        .filter(|entry| entry.tool.is_some())
-        .filter(|entry| {
-            survives_final_scrub(&render_foreign_deletion_warning(std::slice::from_ref(
-                entry,
-            )))
-        })
-        .cloned()
-        .collect();
-    let total: usize = by_tool.iter().map(|entry| entry.count).sum();
-    let withheld_of = |shown: &[crate::apply::ForeignProvisionerCount]| {
-        let mut entries = shown.to_vec();
-        let count = total - shown.iter().map(|entry| entry.count).sum::<usize>();
-        if count > 0 {
-            entries.push(crate::apply::ForeignProvisionerCount { tool: None, count });
-        }
-        render_foreign_deletion_warning(&entries)
-    };
-    let warning = withheld_of(&shown);
-    if survives_final_scrub(&warning) {
-        warning
-    } else {
-        withheld_of(&[])
-    }
+    crate::apply::render_with_surviving_labels(&by_tool, render_foreign_deletion_warning)
 }
 
 fn render_foreign_deletion_warning(by_tool: &[crate::apply::ForeignProvisionerCount]) -> String {
@@ -1143,7 +1112,7 @@ fn render_foreign_deletion_warning(by_tool: &[crate::apply::ForeignProvisionerCo
 /// So a line that scrubs to itself here keeps its code spans in the
 /// published comment.
 fn survives_final_scrub(text: &str) -> bool {
-    crate::display::scrub_text(text) == text
+    crate::display::displays_unchanged(text)
 }
 
 /// A `provisioned-by` label in its [`crate::apply::display_provisioner`] form
