@@ -304,47 +304,6 @@ fn the_bootstrap_explicitly_protects_production_before_secrets_are_set() {
     );
 }
 
-/// The first fenced block of the guide's step 8, raw: the sample output a
-/// successful apply prints.
-fn step_8_sample_output() -> String {
-    let raw = std::fs::read_to_string(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/quickstart.md"),
-    )
-    .expect("read docs/quickstart.md");
-    let step = raw
-        .split_once("## 8. Approve the apply")
-        .expect("step 8 heading")
-        .1;
-    // The sample is the first fence of the step. CommonMark opens a fence with
-    // three or more backticks after at most three spaces of indentation, and
-    // closes it with a line of at least as many backticks and nothing else but
-    // whitespace. Read only through that line and fail if the fence never
-    // closes, so prose after the sample cannot satisfy the test.
-    fn fence(line: &str) -> Option<(usize, &str)> {
-        let indent = line.len() - line.trim_start_matches(' ').len();
-        if indent > 3 {
-            return None;
-        }
-        let rest = &line[indent..];
-        let ticks = rest.chars().take_while(|c| *c == '`').count();
-        (ticks >= 3).then(|| (ticks, &rest[ticks..]))
-    }
-    let mut lines = step.lines();
-    let ticks = lines
-        .by_ref()
-        .find_map(|line| fence(line).map(|(ticks, _)| ticks))
-        .expect("step 8 output fence");
-    let mut body = Vec::new();
-    for line in lines {
-        if matches!(fence(line), Some((closing, after)) if closing >= ticks && after.trim().is_empty())
-        {
-            return body.join("\n");
-        }
-        body.push(line);
-    }
-    panic!("step 8's sample output fence is never closed");
-}
-
 #[test]
 fn the_guides_sample_apply_output_shows_the_convergence_line_the_pinned_gateway_produces() {
     // The apply mints a namespace-scoped admin token, and Ferrum Edge v0.9.16
@@ -352,15 +311,36 @@ fn the_guides_sample_apply_output_shows_the_convergence_line_the_pinned_gateway_
     // `GET /cluster` with 403 for it. The quickstart once showed a node-count
     // summary that this pairing can never print, so a first-time operator saw
     // a different line and suspected a failed convergence (issue #804).
-    let sample = step_8_sample_output();
-    assert!(
-        sample
-            .lines()
-            .any(|line| line == gitforgeops::http_client::CONVERGENCE_NAMESPACE_BOUNDED),
-        "step 8's sample output must carry the namespace-bounded convergence line verbatim:\n{sample}"
+    //
+    // The whole sample block is compared byte for byte, from the sentence that
+    // introduces it through its closing fence, as the copyable fixtures are:
+    // a partial match could be satisfied by prose or a neighbouring block.
+    let raw = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/quickstart.md"),
+    )
+    .expect("read docs/quickstart.md");
+    let expected = format!(
+        "Once approved, a successful run prints, among other lines:\n\n\
+         ```\n\
+         Triggering commit: 4f2c…\n\
+         Protected main HEAD: 4f2c…\n\
+         ...\n\
+         Allocated 1 credential slot(s):\n\
+         \x20 ferrum/orders-client/keyauth/key -> @you (ssh SHA256:…)\n\
+         Applied: 4 created, 0 updated, 0 deleted, 0 deletes deferred, 0 unmanaged skipped, 0 spec-owned skipped\n\
+         {}\n\
+         ...\n\
+         Pushed state on attempt 1.\n\
+         ```\n",
+        gitforgeops::http_client::CONVERGENCE_NAMESPACE_BOUNDED
+    );
+    assert_eq!(
+        raw.matches(&expected).count(),
+        1,
+        "step 8's sample apply output must be exactly this block:\n{expected}"
     );
     assert!(
-        !sample.contains("convergence: mode="),
-        "step 8's sample output must not promise a cluster summary the scoped token cannot read:\n{sample}"
+        !raw.contains("convergence: mode="),
+        "the guide must not promise a cluster summary the scoped token cannot read"
     );
 }

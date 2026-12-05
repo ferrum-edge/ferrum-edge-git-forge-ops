@@ -444,12 +444,11 @@ After a successful api-mode apply, GitForgeOps calls `GET /cluster` and prints
 one advisory line; it never fails the apply. The line reports only what the
 answer contains:
 
-- When the gateway serves the call, a `convergence: mode=…` summary. It gives
-  connected data-plane and mesh-node counts with the oldest `last_sync_at`
-  when nodes report one. A data plane reports its control-plane connection
-  and, when known, when it last received config. A database- or file-mode
-  gateway reports its message that there is no cluster. Any node or
-  connection that reports `config_diverged` adds a warning.
+- When the gateway serves the call, a `convergence: mode=…` summary of what
+  its answer reports: for example connected data-plane and mesh-node counts
+  with the oldest `last_sync_at`, a data plane's control-plane connection, a
+  database- or file-mode gateway's message that there is no cluster, or
+  `no connected nodes reported`. A `config_diverged` flag adds a warning.
 - A `403` to the run's namespace-scoped token, which is what Ferrum Edge
   v0.9.16 and later answer, because `GET /cluster` is fleet-global:
   `convergence status unavailable: GET /cluster is fleet-global, and the
