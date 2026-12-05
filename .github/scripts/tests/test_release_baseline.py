@@ -493,7 +493,8 @@ class ReleaseBaselineTests(unittest.TestCase):
             ("create as -d draft", original.replace("gh release create \"$tag\" \\", "gh release create \"$tag\" -d \\")),
             ("create as -d=true draft", original.replace("gh release create \"$tag\" \\", "gh release create \"$tag\" -d=true \\")),
             ("create as --draft=1 draft", original.replace("gh release create \"$tag\" \\", "gh release create \"$tag\" --draft=1 \\")),
-            ("create as draft after inline hash", original.replace("--title \"GitForgeOps ${tag}\" \\", "--title foo#bar --draft \\")),
+            ("create as draft after inline hash", original.replace("--title \"GitForgeOps ${tag}\" \\", "--title foo#bar --draft \\", 1)),
+            ("edit as draft after inline hash", original.replace("--draft=false \\", "--draft=false --title foo#bar --draft \\", 1)),
             ("edit without draft=false", original.replace("--draft=false \\", "--draft \\")),
             ("draft=false only in comment", original.replace("--draft=false \\", "# --draft=false\n              --latest \\")),
         ):

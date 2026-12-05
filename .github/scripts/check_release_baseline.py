@@ -197,6 +197,35 @@ def _parse_workflow(text: str) -> dict | None:
         return None
 
 
+def _strip_bash_comment(line: str) -> str:
+    """Strip an unquoted Bash comment (`#` at start of line or after whitespace)."""
+    in_single = False
+    in_double = False
+    escaped = False
+    for index, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if in_single:
+            if ch == "'":
+                in_single = False
+            continue
+        if ch == "\\":
+            escaped = True
+            continue
+        if in_double:
+            if ch == '"':
+                in_double = False
+            continue
+        if ch == "'":
+            in_single = True
+        elif ch == '"':
+            in_double = True
+        elif ch == "#" and (index == 0 or line[index - 1].isspace()):
+            return line[:index]
+    return line
+
+
 def _active_shell_commands(script: str) -> list[list[str]]:
     """Non-comment logical commands (joining backslash continuations) split with shlex."""
     logical: list[str] = []
@@ -216,13 +245,13 @@ def _active_shell_commands(script: str) -> list[list[str]]:
         logical.append(current.strip())
     commands: list[list[str]] = []
     for line in logical:
+        uncommented = _strip_bash_comment(line).strip()
+        if not uncommented:
+            continue
         try:
-            lexer = shlex.shlex(line, posix=True)
-            lexer.whitespace_split = True
-            lexer.commenters = "#"
-            tokens = list(lexer)
+            tokens = shlex.split(uncommented, comments=False)
         except ValueError:
-            tokens = line.split()
+            tokens = uncommented.split()
         if tokens:
             commands.append(tokens)
     return commands
