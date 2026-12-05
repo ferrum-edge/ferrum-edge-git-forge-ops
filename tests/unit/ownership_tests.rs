@@ -880,3 +880,54 @@ fn a_prune_of_only_gitforgeops_rows_raises_no_warning() {
         None
     );
 }
+
+#[test]
+fn shared_mode_attributes_a_ledger_delete_of_a_foreign_labelled_row() {
+    // A Nexus row the repository once adopted, then dropped from the tree, is
+    // deleted by shared mode because the ledger records it. The preview names
+    // its provisioner all the same.
+    let desired = gateway_with(vec![proxy("from-repo", "nexus")]);
+    let actual = nexus_labelled_gateway();
+    let mut managed = HashSet::new();
+    managed.insert(state_key("nexus", "Proxy", "from-repo"));
+    managed.insert(state_key("nexus", "Proxy", "nexus-api"));
+
+    let result = compute_diff_with_ownership(&desired, &actual, Some(&managed)).unwrap();
+
+    let deletes: Vec<_> = result
+        .diffs
+        .iter()
+        .filter(|d| matches!(d.action, DiffAction::Delete))
+        .collect();
+    assert_eq!(deletes.len(), 1);
+    assert_eq!(deletes[0].id, "nexus-api");
+    assert_eq!(deletes[0].foreign_provisioner(), Some("ferrum-nexus"));
+    let notice = gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs)
+        .expect("a ledger delete of a foreign row must warn");
+    assert!(notice.contains("ferrum-nexus (1)"), "{notice}");
+    assert!(notice.contains("restore the declarations"), "{notice}");
+}
+
+#[test]
+fn the_terminal_warning_bounds_its_tool_list() {
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(
+        (0..25)
+            .map(|n| {
+                labelled(proxy(&format!("row-{n}"), "nexus"), |p| {
+                    p.labels
+                        .insert("provisioned-by".to_string(), format!("tool-{n:02}"));
+                })
+            })
+            .collect(),
+    );
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    let notice =
+        gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs).expect("warning");
+    assert!(notice.starts_with("WARNING: 25 deletion(s)"), "{notice}");
+    assert!(
+        notice.contains("tool-19 (1) and 5 more tool(s)"),
+        "{notice}"
+    );
+    assert!(!notice.contains("tool-20"), "{notice}");
+}

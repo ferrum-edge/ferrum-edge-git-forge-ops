@@ -936,11 +936,6 @@ pub fn render_probe_bindings(
     md
 }
 
-/// The "Spec-owned resources" section, or an empty string when there are none.
-///
-/// Split out from `build_review_comment_with_preview` so the wording is testable on its
-/// own, and so conflicts (the repo declares a row an API spec owns) get louder
-/// treatment than the merely-informational entries.
 /// Warning for deletions of rows another tool provisioned, per their live
 /// `provisioned-by` label. Empty when there are none.
 ///
@@ -953,22 +948,28 @@ pub fn render_foreign_provisioned_deletions(diffs: &[ResourceDiff]) -> String {
         return String::new();
     }
     let total: usize = by_tool.values().sum();
-    let tools = by_tool
+    let mut tools = by_tool
         .iter()
         .take(MAX_SECTION_ITEMS)
         .map(|(tool, count)| format!("{} ({count})", bounded_inline_code(tool)))
         .collect::<Vec<_>>()
         .join(", ");
+    let omitted = by_tool.len().saturating_sub(MAX_SECTION_ITEMS);
+    if omitted > 0 {
+        tools.push_str(&format!(" and {omitted} more tool(s)"));
+    }
     format!(
         "\n\n> **Warning:** {total} deletion(s) remove rows whose `provisioned-by` label names \
-         another tool: {tools}. The label is attribution, not ownership, so they are deleted \
-         like any other row this run owns. If that tool still manages them, do not merge: give \
-         this namespace `shared` ownership instead. A deleted Ferrum Nexus client consumer, \
-         for example, cannot be restored with its credentials. See \"Sharing a namespace with \
-         other tools\" in `docs/ownership.md`."
+         another tool: {tools}. {}",
+        crate::apply::FOREIGN_DELETION_ADVICE
     )
 }
 
+/// The "Spec-owned resources" section, or an empty string when there are none.
+///
+/// Split out from `build_review_comment_with_preview` so the wording is testable on its
+/// own, and so conflicts (the repo declares a row an API spec owns) get louder
+/// treatment than the merely-informational entries.
 pub fn render_spec_owned(spec_owned: &[SpecOwnedResource]) -> String {
     if spec_owned.is_empty() {
         return String::new();

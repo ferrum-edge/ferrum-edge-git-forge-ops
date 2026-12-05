@@ -2150,3 +2150,21 @@ fn foreign_provisioned_deletion_warning_names_each_tool_and_escapes_labels() {
     assert!(!warning.contains("\n### Fake pass"), "{warning}");
     assert_eq!(warning.trim().lines().count(), 1, "{warning}");
 }
+
+#[test]
+fn foreign_provisioned_deletion_warning_bounds_the_tool_list() {
+    use gitforgeops::review::render_foreign_provisioned_deletions;
+
+    // More tools than the comment lists in one section: the count stays exact
+    // and the rest is summarized instead of growing the banner without bound.
+    let diffs: Vec<_> = (0..120)
+        .map(|n| delete_of(&format!("row-{n}"), Some(&format!("tool-{n:03}"))))
+        .collect();
+    let warning = render_foreign_provisioned_deletions(&diffs);
+    assert!(warning.contains("120 deletion(s)"), "{warning}");
+    assert!(
+        warning.contains("`tool-099` (1) and 20 more tool(s)"),
+        "{warning}"
+    );
+    assert!(!warning.contains("tool-100"), "{warning}");
+}

@@ -434,21 +434,35 @@ pub fn foreign_provisioned_deletion_notice(diffs: &[ResourceDiff]) -> Option<Str
         return None;
     }
     let total: usize = by_tool.values().sum();
-    let tools = by_tool
+    let mut tools = by_tool
         .iter()
+        .take(FOREIGN_DELETION_TOOLS_LISTED)
         .map(|(tool, count)| format!("{tool} ({count})"))
         .collect::<Vec<_>>()
         .join(", ");
+    let omitted = by_tool.len().saturating_sub(FOREIGN_DELETION_TOOLS_LISTED);
+    if omitted > 0 {
+        tools.push_str(&format!(" and {omitted} more tool(s)"));
+    }
     Some(format!(
         "WARNING: {total} deletion(s) remove rows whose provisioned-by label names another tool: \
-         {tools}. The label is attribution, not ownership, so they are deleted like any other \
-         row this run owns. If that tool still manages them, do not apply: give this namespace \
-         `shared` ownership instead. A deleted Ferrum Nexus client consumer, for example, \
-         cannot be restored with its credentials: the Nexus repair recreates it and revokes \
-         every key it held. See docs/ownership.md, \"Sharing a namespace \
-         with other tools\"."
+         {tools}. {FOREIGN_DELETION_ADVICE}"
     ))
 }
+
+/// Most distinct tools the terminal warning names; the rest are counted.
+const FOREIGN_DELETION_TOOLS_LISTED: usize = 20;
+
+/// What a foreign-provisioned deletion warning tells the operator, shared by
+/// the terminal notice and the PR review banner.
+pub const FOREIGN_DELETION_ADVICE: &str = "The label is attribution, not ownership, so this run \
+     deletes them like any other row it owns: in `exclusive` mode every undeclared row of an \
+     owned namespace, in `shared` mode rows the ledger records as applied or adopted by this \
+     repository. If that tool still manages them, do not apply: give an exclusive namespace \
+     `shared` ownership, or restore the declarations a shared repository removed. A deleted \
+     Ferrum Nexus client consumer, for example, cannot be restored with its credentials: the \
+     Nexus repair recreates it and revokes every key it held. See docs/ownership.md, \
+     \"Sharing a namespace with other tools\".";
 
 /// Everything `apply_api` materializes before its first write.
 #[derive(Default)]
