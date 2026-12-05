@@ -390,9 +390,9 @@ impl KeyPageRefusal {
 /// or a "rate limit" message (a secondary limit may send neither header).
 /// `None` for any other failure.
 ///
-/// The wait follows GitHub's documented order: `retry-after` seconds; else,
-/// when the primary quota is spent, its `x-ratelimit-reset` time; else at
-/// least one minute.
+/// The wait follows GitHub's guidance: `retry-after` seconds and, when the
+/// primary quota is spent, its `x-ratelimit-reset` time (the later of the
+/// two when both apply); else at least one minute.
 pub fn rate_limit_retry(
     status: u16,
     headers: &reqwest::header::HeaderMap,
@@ -412,23 +412,33 @@ pub fn rate_limit_retry(
     if !limited {
         return None;
     }
-    if let Some(seconds) = retry_after {
-        return Some(format!("retry after {seconds} second(s)"));
-    }
-    if remaining_zero {
-        if let Some(reset) = header("x-ratelimit-reset").and_then(|value| value.parse::<u64>().ok())
-        {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_secs())
-                .unwrap_or(0);
-            return Some(format!(
-                "retry after the quota resets at unix time {reset} (in {} second(s))",
-                reset.saturating_sub(now)
-            ));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    // A spent primary quota stays spent until its reset, whatever a shorter
+    // `retry-after` says, so the later of the two applicable deadlines wins.
+    let reset = if remaining_zero {
+        header("x-ratelimit-reset").and_then(|value| value.parse::<u64>().ok())
+    } else {
+        None
+    };
+    match (retry_after, reset) {
+        (Some(seconds), Some(reset)) if reset > now.saturating_add(seconds) => {
+            return Some(reset_message(reset, now));
         }
+        (Some(seconds), _) => return Some(format!("retry after {seconds} second(s)")),
+        (None, Some(reset)) => return Some(reset_message(reset, now)),
+        (None, None) => {}
     }
     Some("wait at least one minute before retrying".to_string())
+}
+
+fn reset_message(reset: u64, now: u64) -> String {
+    format!(
+        "retry after the quota resets at unix time {reset} (in {} second(s))",
+        reset.saturating_sub(now)
+    )
 }
 
 /// The next key page announced across every `Link` header of a response.

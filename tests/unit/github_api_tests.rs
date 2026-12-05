@@ -3368,6 +3368,20 @@ async fn an_exhausted_rate_limit_says_when_to_retry() {
             "quota resets at unix time 4102444800",
         ),
         (403, "retry-after: 60\r\n", None, "retry after 60 second(s)"),
+        // A short retry-after does not hide a spent primary quota's later
+        // reset; nor does a past reset hide a pending retry-after.
+        (
+            429,
+            "retry-after: 5\r\nx-ratelimit-remaining: 0\r\nx-ratelimit-reset: 4102444800\r\n",
+            None,
+            "quota resets at unix time 4102444800",
+        ),
+        (
+            403,
+            "retry-after: 30\r\nx-ratelimit-remaining: 0\r\nx-ratelimit-reset: 1\r\n",
+            None,
+            "retry after 30 second(s)",
+        ),
         (429, "", Some(WORKFLOW_TOKEN), "wait at least one minute"),
         // A 429 with primary quota left is a secondary limit: the primary
         // reset time is unrelated.
