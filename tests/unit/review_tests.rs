@@ -493,7 +493,8 @@ fn review_comment_preserves_table_cell_escape_after_an_input_backslash() {
     }];
 
     let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
-    assert!(comment.contains(r"left\\\|forged-cell"), "{comment}");
+    // Only the pipe is escaped: GFM keeps `\\|` in one cell and shows `\|`.
+    assert!(comment.contains(r"`left\\|forged-cell`"), "{comment}");
     let change_row = comment
         .lines()
         .find(|line| line.contains("forged-cell"))
@@ -2353,6 +2354,30 @@ fn truncation_never_keeps_part_of_an_attributed_row() {
                 "{extra}: {line}"
             );
         }
+    }
+}
+
+#[test]
+fn a_label_with_a_backslash_reads_the_same_in_the_table_and_the_warning() {
+    use gitforgeops::review::render_foreign_provisioned_deletions;
+
+    // GFM (cmark-gfm) removes only the backslash it needs before a table
+    // pipe, so a literal backslash is not doubled in the table.
+    for (label, cell, text) in [
+        (r"north\south", r"`north\south`", r"`north\south`"),
+        (r"north\|south", r"`north\\|south`", r"`north\|south`"),
+    ] {
+        let diffs = vec![delete_of("row", Some(label))];
+        let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
+        assert!(
+            comment.contains(&format!("| provisioned-by: {cell} |")),
+            "{label}: {comment}"
+        );
+        let warning = render_foreign_provisioned_deletions(&diffs);
+        assert!(
+            warning.contains(&format!("another tool: {text} (1).")),
+            "{label}: {warning}"
+        );
     }
 }
 

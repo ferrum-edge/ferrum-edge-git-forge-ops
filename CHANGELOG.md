@@ -37,10 +37,14 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   point-in-time Edge backup restore rolls back (the namespace, or every
   namespace for a database restore), how to check a switch to exclusive
   against a live plan with the apply's namespace scope, the ledger,
-  declaration and plan checks before any switch to shared merges, and how to
-  recover (waiting for in-flight applies) without
-  letting the post-merge apply delete what is being restored (#808; Nexus
-  side: ferrum-edge/ferrum-nexus#790).
+  declaration and plan checks (after draining older applies) before any
+  switch to shared merges, how to recover without letting the post-merge
+  apply delete what is being restored, and that a restore brings back rows
+  retired since the snapshot (#808; Nexus side:
+  ferrum-edge/ferrum-nexus#790).
+- PR review code spans in table cells no longer double a literal backslash:
+  GFM removes only the backslash before an escaped `|`, so `north\south`
+  showed as `north\\south` (#808).
 
 ## [1.0.1] - 2026-12-05
 

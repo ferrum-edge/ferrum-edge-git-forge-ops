@@ -158,8 +158,13 @@ To run GitForgeOps next to Nexus on one gateway:
    shared mode still deletes a row the ledger records as applied or adopted
    by this repository once it is no longer declared, and still overwrites a
    row the repository declares. The bundled `apply-on-merge.yml` applies as
-   soon as the change merges, so check all three on the branch before
-   merging:
+   soon as the change merges, and an apply still running the old
+   configuration can add to the ledger (an adoption, for example) after you
+   checked it. So first drain the old configuration: wait until no
+   `apply-on-merge.yml` run for the environment is running or queued, and
+   merge nothing else that triggers an apply for it until the switch has
+   merged (or pause the workflow meanwhile). Then check all three on the
+   branch, against the current `main`, and merge:
    - **Ledger:** read `.state/<env>.json` on `main`. If it records a Nexus
      row, remove that entry in the same pull request through the state
      override ([State file trust model](#state-file-trust-model)).
@@ -178,14 +183,10 @@ To run GitForgeOps next to Nexus on one gateway:
 
 If an exclusive apply already deleted Nexus rows:
 
-1. Stop the deletions before anything is restored. Switch the environment
-   to `shared` with `incremental` apply with the three checks of step 4
-   above on its branch, then merge. Then wait until the switch is on `main`
-   and every `apply-on-merge.yml` run for that environment that started
-   before it has finished: runs for one environment queue rather than cancel
-   each other (`cancel-in-progress: false`), and a run that already checked
-   out the old configuration still applies it, deleting again what you
-   restore.
+1. Stop the deletions before anything is restored: switch the environment
+   to `shared` with `incremental` apply as in step 4 above (drain the old
+   applies, run the three checks, merge), and confirm the first apply after
+   the merge ran with the shared configuration.
 2. If you have an Edge backup taken before the prune, restoring it is a
    point-in-time rollback, and its scope depends on the method: Edge's
    `POST /restore?confirm=true` replaces the whole namespace, and restoring
@@ -197,7 +198,12 @@ If an exclusive apply already deleted Nexus rows:
    describes, with the matching Nexus backup and its preserved secrets. Then
    reconcile every change made since the snapshot across the restored scope
    (re-run the GitForgeOps apply and any other tool's deployment, reapply
-   revocations and rotations) before reopening traffic.
+   revocations and rotations) before reopening traffic. The restore also
+   brings back rows retired since the snapshot, routes and consumers any tool
+   deleted. GitForgeOps's ledger no longer records the ones it deleted, so
+   shared mode lists them as unmanaged and leaves them live. Compare the
+   restored inventory, unmanaged rows included, with what should exist, and
+   delete retired rows again.
 3. Otherwise follow the Nexus recovery in its operations guide ("Retargeting
    or rebuilding Ferrum Edge": the gateway repair, then "Restore gateway
    deployment" per API). The repair revokes the credentials of every consumer

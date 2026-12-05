@@ -910,6 +910,9 @@ fn shared_mode_attributes_a_ledger_delete_of_a_foreign_labelled_row() {
         notice.contains("release the rows from the ledger with the state override"),
         "{notice}"
     );
+    // Also when the switch comes from exclusive: its ledger keeps the rows.
+    assert!(notice.contains("whatever the mode was"), "{notice}");
+    assert!(notice.contains("let older applies finish"), "{notice}");
     assert!(!notice.contains("restore the declarations"), "{notice}");
 }
 

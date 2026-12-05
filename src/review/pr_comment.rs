@@ -450,12 +450,12 @@ fn bounded_markdown_text(value: &str) -> String {
 /// GFM table parsing, and line breaks are flattened so an identifier cannot
 /// terminate its surrounding list or row.
 fn inline_code_text(value: &str) -> String {
-    inline_code_plain_text(value)
-        // GFM's table parser processes backslash escapes before deciding
-        // whether a pipe ends the cell. Escape caller-supplied backslashes
-        // first so an input `\|` cannot consume the escape we add for `|`.
-        .replace('\\', "\\\\")
-        .replace('|', "\\|")
+    // GFM's table parser treats only `\|` as an escape: it never splits a
+    // cell there and removes that one backslash before inline parsing. Other
+    // backslashes reach the code span unchanged and display literally, so
+    // they must not be doubled. An input `\|` becomes `\\|`, which still
+    // cannot end the cell and displays as `\|` (checked with cmark-gfm).
+    inline_code_plain_text(value).replace('|', "\\|")
 }
 
 /// [`inline_code_text`] without the table escapes, for a code span outside a

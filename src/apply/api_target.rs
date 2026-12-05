@@ -589,15 +589,16 @@ pub const FOREIGN_DELETION_ADVICE: &str = "The label is attribution, not ownersh
      deletes them like any other row it owns: in `exclusive` mode every undeclared row of an \
      owned namespace (API-spec-owned rows only with `--confirm-api-spec-deletion`), in `shared` \
      mode rows the ledger records as applied or adopted by this repository. If that tool still \
-     manages them, do not apply: give an exclusive namespace `shared` ownership with \
-     `incremental` apply; in a shared repository, release the rows from the ledger with the \
-     state override instead of declaring them again (a declaration overwrites the other \
-     tool's version), and before merging confirm that `gitforgeops export` on the branch \
-     declares none of them and that the live plan writes none of them. \
-     Recovering deleted rows can cost credentials: Ferrum Nexus's repair recreates a deleted \
-     client consumer but revokes the keys it held, while restoring an Edge backup taken before \
-     the prune rolls back everything the restore covers to that point (follow Nexus's backup \
-     and restore runbook). See docs/ownership.md, \"Sharing a namespace with other tools\".";
+     manages them, do not apply. Use `shared` ownership with `incremental` apply for that \
+     namespace, and in the same change, whatever the mode was, release the rows from the \
+     ledger with the state override instead of declaring them again (a declaration overwrites \
+     the other tool's version). Before merging, let older applies finish, then confirm that \
+     `gitforgeops export` on the branch declares none of them and that the live plan writes \
+     none of them. Recovering deleted rows can cost credentials: Ferrum Nexus's repair \
+     recreates a deleted client consumer but revokes the keys it held, while restoring an Edge \
+     backup taken before the prune rolls back everything the restore covers to that point \
+     (follow Nexus's backup and restore runbook). See docs/ownership.md, \"Sharing a namespace \
+     with other tools\".";
 
 /// Everything `apply_api` materializes before its first write.
 #[derive(Default)]
