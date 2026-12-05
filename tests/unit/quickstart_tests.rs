@@ -315,15 +315,34 @@ fn step_8_sample_output() -> String {
         .split_once("## 8. Approve the apply")
         .expect("step 8 heading")
         .1;
-    // The sample is the first fence of the step: find its opening line (any
-    // info string), then read only through its own closing fence.
+    // The sample is the first fence of the step. CommonMark opens a fence with
+    // three or more backticks after at most three spaces of indentation, and
+    // closes it with a line of at least as many backticks and nothing else but
+    // whitespace. Read only through that line and fail if the fence never
+    // closes, so prose after the sample cannot satisfy the test.
+    fn fence(line: &str) -> Option<(usize, &str)> {
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        if indent > 3 {
+            return None;
+        }
+        let rest = &line[indent..];
+        let ticks = rest.chars().take_while(|c| *c == '`').count();
+        (ticks >= 3).then(|| (ticks, &rest[ticks..]))
+    }
     let mut lines = step.lines();
-    lines
+    let ticks = lines
         .by_ref()
-        .find(|line| line.starts_with("```"))
+        .find_map(|line| fence(line).map(|(ticks, _)| ticks))
         .expect("step 8 output fence");
-    let body: Vec<&str> = lines.take_while(|line| *line != "```").collect();
-    body.join("\n")
+    let mut body = Vec::new();
+    for line in lines {
+        if matches!(fence(line), Some((closing, after)) if closing >= ticks && after.trim().is_empty())
+        {
+            return body.join("\n");
+        }
+        body.push(line);
+    }
+    panic!("step 8's sample output fence is never closed");
 }
 
 #[test]

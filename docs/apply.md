@@ -441,16 +441,15 @@ that form. See also
 ## Post-apply convergence
 
 After a successful api-mode apply, GitForgeOps calls `GET /cluster` and prints
-one advisory line; it never fails the apply. What the line holds depends on
-the answer:
+one advisory line; it never fails the apply. The line reports only what the
+answer contains:
 
-- A control plane that serves the call: gateway mode, connected data-plane
-  and mesh-node counts, the oldest `last_sync_at`, and a warning if any node
-  reports `config_diverged`.
-- A data plane: its control-plane connection and when it last received
-  config.
-- A database- or file-mode gateway: its mode and the gateway's message that
-  there is no cluster.
+- When the gateway serves the call, a `convergence: mode=…` summary. It gives
+  connected data-plane and mesh-node counts with the oldest `last_sync_at`
+  when nodes report one. A data plane reports its control-plane connection
+  and, when known, when it last received config. A database- or file-mode
+  gateway reports its message that there is no cluster. Any node or
+  connection that reports `config_diverged` adds a warning.
 - A `403` to the run's namespace-scoped token, which is what Ferrum Edge
   v0.9.16 and later answer, because `GET /cluster` is fleet-global:
   `convergence status unavailable: GET /cluster is fleet-global, and the
