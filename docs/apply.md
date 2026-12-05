@@ -27,7 +27,10 @@ Apply works one namespace at a time (`apply_api` over
   Each restore is atomic for its namespace, but **not across namespaces**: a
   runtime failure on `beta` after `alpha` succeeded leaves `alpha` replaced.
   Scope `full_replace` to one namespace if you need environment-wide
-  atomicity. Namespaces that completed keep their ledger results.
+  atomicity. Namespaces that completed keep their ledger results. The
+  `Applied:` counts are the rows the restore changed, from the same diff
+  `plan` shows: a pruned live row counts as deleted, and a namespace already
+  in sync reports nothing, although its restore is still sent.
 
 Set the strategy per environment with `apply_strategy` in
 `.gitforgeops/config.yaml`, or with `FERRUM_APPLY_STRATEGY` when no

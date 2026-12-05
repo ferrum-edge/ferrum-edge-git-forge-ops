@@ -5,6 +5,17 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A `full_replace` apply now reports the changes its restore made (#803). It
+  printed every desired row as created and nothing as updated or deleted, so
+  a run that pruned an unmanaged row said `0 deleted`, and an in-sync re-run
+  said `4 created` again. The created, updated and deleted counts now come
+  from the same exclusive-scope diff `plan` previews (with
+  `--confirm-api-spec-deletion`, the pruned spec-owned rows count as deleted),
+  so an in-sync re-run reports `0 created, 0 updated, 0 deleted`. The restore
+  itself is unchanged.
+
 ## [1.0.1] - 2026-12-05
 
 ### Changed
