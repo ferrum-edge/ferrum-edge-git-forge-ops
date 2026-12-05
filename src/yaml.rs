@@ -47,17 +47,19 @@
 //!   indicator to libyaml), and a clipped or kept block scalar (`|`, `>`,
 //!   `|+`; not `|-`) that runs to the end of a file without a line break.
 //!
-//! One application tag is understood: the gateway's YAML loader reads a
+//! One application tag pair is understood: the gateway's YAML loader reads a
 //! proxy's retry backoff only as `!fixed {delay_ms: …}` or
 //! `!exponential {base_ms: …, max_ms: …}` and refuses the one-key map the
-//! gateway's JSON readers take. [`parse_value`] accepts exactly those two local
-//! tags on a mapping at `spec.retry.backoff` (a Proxy resource or overlay
-//! file) or `proxies[N].retry.backoff` (an imported gateway document) and
-//! composes them as the map `{"fixed": {…}}`; anywhere else they are refused
-//! like every other application tag. [`to_string`] renders the typed
-//! [`crate::config::schema::BackoffStrategy`] in the tag form, so a document
-//! gitforgeops hands the gateway loads, and reads back through
-//! [`parse_value`] unchanged.
+//! gateway's JSON readers take. [`parse_value_with`] accepts exactly those two
+//! local tags on a mapping at `spec.retry.backoff` of a `kind: Proxy` resource
+//! or overlay file ([`BackoffTags::ProxyResource`]), or at
+//! `proxies[N].retry.backoff` of a gateway document given to file import
+//! ([`BackoffTags::GatewayDocument`]), and composes them as the map
+//! `{"fixed": {…}}`, charged like that map. Anywhere else, and always in
+//! [`parse_value`], they are refused like every other application tag, and an
+//! alias may not copy such a tagged node anywhere but another backoff.
+//! [`to_string`] renders the typed [`crate::config::schema::BackoffStrategy`]
+//! in the tag form, so a document gitforgeops hands the gateway loads.
 //!
 //! The merge key `<<` is an ordinary string key, as it is for the gateway, so
 //! in a typed section it surfaces as the unknown field `<<`.
@@ -89,15 +91,24 @@ thread_local! {
 }
 
 /// Whether the current thread is inside [`to_string`]'s YAML rendering.
-///
-/// `Serialize` cannot tell YAML from JSON: both serializers are
-/// self-describing and human-readable. The gateway's YAML loader nevertheless
-/// needs its externally tagged enums written as YAML tags, while its JSON
-/// readers (and every JSON document gitforgeops builds) need the one-key map.
-/// A type with that split, such as
-/// [`crate::config::schema::BackoffStrategy`], reads this flag.
 pub fn yaml_enum_tags_active() -> bool {
     YAML_ENUM_TAGS.with(Cell::get)
+}
+
+/// Whether a value serialized through `S` should write the gateway's YAML
+/// tag form of an externally tagged enum.
+///
+/// `Serialize` cannot tell YAML from JSON through the `Serializer` API: both
+/// are self-describing and human-readable. The gateway's YAML loader
+/// nevertheless needs such enums written as YAML tags, while its JSON readers
+/// (and every JSON document gitforgeops builds) need the one-key map. So the
+/// tag form needs both: [`to_string`]'s render scope
+/// ([`yaml_enum_tags_active`]), and `S` being that render's `serde-saphyr`
+/// serializer. A JSON serializer a `Serialize` impl runs inside the render
+/// (`serde_json::to_string` on a nested value) keeps the map.
+/// [`crate::config::schema::BackoffStrategy`] uses this.
+pub fn yaml_enum_tags_for<S: serde::Serializer>() -> bool {
+    yaml_enum_tags_active() && std::any::type_name::<S>().contains("serde_saphyr::")
 }
 
 /// Turns [`yaml_enum_tags_active`] on for its lifetime and restores the
@@ -185,13 +196,43 @@ impl fmt::Display for YamlError {
 
 impl std::error::Error for YamlError {}
 
-/// Compose one YAML document into a JSON value under `limits`.
+/// Where [`parse_value_with`] reads the gateway's retry-backoff YAML tags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackoffTags {
+    /// Refuse them like every other application tag.
+    Refuse,
+    /// A repository resource or overlay file: only at `spec.retry.backoff`,
+    /// and only in a document whose `kind` is `Proxy`.
+    ProxyResource,
+    /// A gateway document given to `import --from-file`: only at
+    /// `proxies[N].retry.backoff`.
+    GatewayDocument,
+}
+
+/// Compose one YAML document into a JSON value under `limits`, refusing every
+/// application tag.
 ///
 /// An empty stream (or one holding only comments) is `null`.
 pub fn parse_value(contents: &str, limits: Limits) -> Result<Value, YamlError> {
+    parse_value_with(contents, limits, BackoffTags::Refuse)
+}
+
+/// [`parse_value`], also reading the gateway's `!fixed` / `!exponential`
+/// retry-backoff tags at the one position `tags` names, as the one-key map
+/// the gateway's JSON readers take. An alias may copy such a tagged node
+/// only to another backoff position; an alias of an enclosing node that
+/// holds one is refused, since the copy would land where the tag means
+/// something else to the gateway.
+pub fn parse_value_with(
+    contents: &str,
+    limits: Limits,
+    tags: BackoffTags,
+) -> Result<Value, YamlError> {
     refuse_reader_disagreements(contents, limits.max_depth)?;
     let mut composer = Composer {
         limits,
+        tags,
+        converted: false,
         nodes: 0,
         scalar_bytes: 0,
         stack: Vec::new(),
@@ -228,7 +269,17 @@ pub fn parse_value(contents: &str, limits: Limits) -> Result<Value, YamlError> {
             _ => return Err(YamlError::at("unsupported YAML construct", &span)),
         }
     }
-    Ok(composer.root.unwrap_or(Value::Null))
+    let root = composer.root.unwrap_or(Value::Null);
+    if composer.converted
+        && tags == BackoffTags::ProxyResource
+        && root.get("kind").and_then(Value::as_str) != Some("Proxy")
+    {
+        return Err(YamlError::new(
+            "a `!fixed` or `!exponential` retry backoff tag is accepted only in a `kind: Proxy` \
+             resource or overlay file",
+        ));
+    }
+    Ok(root)
 }
 
 /// Deserialize repository settings into `T` with the shared limits.
@@ -449,13 +500,29 @@ struct Size {
     scalar_bytes: usize,
     /// Collection nesting inside the node: 0 for a scalar.
     height: usize,
+    /// The subtree holds a retry backoff read from its YAML tag.
+    backoff_tag: bool,
 }
 
 impl Size {
+    const SCALAR: Size = Size {
+        nodes: 1,
+        scalar_bytes: 0,
+        height: 0,
+        backoff_tag: false,
+    };
+    const COLLECTION: Size = Size {
+        nodes: 1,
+        scalar_bytes: 0,
+        height: 1,
+        backoff_tag: false,
+    };
+
     fn add(&mut self, child: Size) {
         self.nodes = self.nodes.saturating_add(child.nodes);
         self.scalar_bytes = self.scalar_bytes.saturating_add(child.scalar_bytes);
         self.height = self.height.max(child.height + 1);
+        self.backoff_tag |= child.backoff_tag;
     }
 }
 
@@ -472,17 +539,29 @@ struct Frame {
     body: Body,
     anchor: usize,
     size: Size,
-    /// Variant name of a tagged retry backoff (`!fixed` → `fixed`); the
-    /// finished mapping is wrapped as `{variant: mapping}`.
-    variant: Option<&'static str>,
+    /// The one-key `{variant: …}` mapping composed for a tagged retry
+    /// backoff. It is opened with its variant key in place, receives the
+    /// tagged mapping as its only value, and closes with it.
+    backoff_wrapper: bool,
+}
+
+/// A recorded anchor: its value, the size an alias copy is charged, and
+/// whether the anchored node is itself a tagged retry backoff.
+struct Anchored {
+    value: Value,
+    size: Size,
+    backoff: bool,
 }
 
 struct Composer {
     limits: Limits,
+    tags: BackoffTags,
+    /// A retry backoff tag was read (or copied by an alias).
+    converted: bool,
     nodes: usize,
     scalar_bytes: usize,
     stack: Vec<Frame>,
-    anchors: HashMap<usize, (Value, Size)>,
+    anchors: HashMap<usize, Anchored>,
     root: Option<Value>,
 }
 
@@ -515,13 +594,12 @@ impl Composer {
         span: &Span,
     ) -> Result<(), YamlError> {
         let size = Size {
-            nodes: 1,
             scalar_bytes: text.len(),
-            height: 0,
+            ..Size::SCALAR
         };
         self.charge(size, span)?;
         let value = resolve_scalar(text, style, tag, span)?;
-        self.attach(value, size, anchor, span)
+        self.attach(value, size, anchor, false, span)
     }
 
     fn open(
@@ -531,22 +609,45 @@ impl Composer {
         tag: Option<&Tag>,
         span: &Span,
     ) -> Result<(), YamlError> {
-        let mut variant = None;
+        let mut anchor = anchor;
         if let Some(tag) = tag {
             let accepted = match kind {
                 Kind::Sequence => "seq",
                 Kind::Mapping => "map",
             };
             if tag.core_suffix() != Some(accepted) {
-                variant = match kind {
+                let variant = match kind {
                     Kind::Mapping => self.backoff_variant(tag),
                     Kind::Sequence => None,
                 };
-                if variant.is_none() {
+                let Some(variant) = variant else {
                     return Err(unsupported_tag(tag, span));
-                }
+                };
+                // Compose `{variant: <mapping>}` exactly as the map spelling
+                // would be composed: a wrapper mapping (which owns the
+                // anchor), its variant key, then the tagged mapping itself,
+                // each charged and depth-checked like any other node.
+                self.push(Kind::Mapping, anchor, true, span)?;
+                let key = Size {
+                    scalar_bytes: variant.len(),
+                    ..Size::SCALAR
+                };
+                self.charge(key, span)?;
+                self.attach(Value::String(variant.to_string()), key, 0, false, span)?;
+                self.converted = true;
+                anchor = 0;
             }
         }
+        self.push(kind, anchor, false, span)
+    }
+
+    fn push(
+        &mut self,
+        kind: Kind,
+        anchor: usize,
+        backoff_wrapper: bool,
+        span: &Span,
+    ) -> Result<(), YamlError> {
         if self.awaiting_key() {
             return Err(self.non_string_key(
                 match kind {
@@ -556,14 +657,7 @@ impl Composer {
                 span,
             ));
         }
-        self.charge(
-            Size {
-                nodes: 1,
-                scalar_bytes: 0,
-                height: 1,
-            },
-            span,
-        )?;
+        self.charge(Size::COLLECTION, span)?;
         let body = match kind {
             Kind::Sequence => Body::Sequence(Vec::new()),
             Kind::Mapping => Body::Mapping {
@@ -575,19 +669,17 @@ impl Composer {
             body,
             anchor,
             size: Size {
-                nodes: 1,
-                scalar_bytes: 0,
-                height: 1,
+                backoff_tag: backoff_wrapper,
+                ..Size::COLLECTION
             },
-            variant,
+            backoff_wrapper,
         });
         Ok(())
     }
 
     /// The variant a local `!fixed` / `!exponential` tag names, when the
-    /// mapping it tags is a proxy's retry backoff: `spec.retry.backoff` in a
-    /// resource or overlay file, `proxies[N].retry.backoff` in a gateway
-    /// document. `None` everywhere else, so the tag is refused there.
+    /// mapping it tags is a proxy's retry backoff ([`Self::at_backoff`]).
+    /// `None` everywhere else, so the tag is refused there.
     fn backoff_variant(&self, tag: &Tag) -> Option<&'static str> {
         if tag.handle() != "!" || tag.original_handle() != "!" {
             return None;
@@ -597,20 +689,34 @@ impl Composer {
             "exponential" => "exponential",
             _ => return None,
         };
+        self.at_backoff().then_some(variant)
+    }
+
+    /// Whether the next node is the value of a proxy's retry backoff at the
+    /// position [`BackoffTags`] allows: `spec.retry.backoff` in a resource or
+    /// overlay file, `proxies[N].retry.backoff` in a gateway document.
+    fn at_backoff(&self) -> bool {
         let mut keys = Vec::with_capacity(self.stack.len());
         for frame in &self.stack {
             match &frame.body {
                 Body::Mapping { key: Some(key), .. } => keys.push(Some(key.as_str())),
                 Body::Sequence(_) => keys.push(None),
-                Body::Mapping { key: None, .. } => return None,
+                Body::Mapping { key: None, .. } => return false,
             }
         }
-        let at_backoff = matches!(
-            keys.as_slice(),
-            [Some("spec"), Some("retry"), Some("backoff")]
-                | [Some("proxies"), None, Some("retry"), Some("backoff")]
-        );
-        at_backoff.then_some(variant)
+        match self.tags {
+            BackoffTags::Refuse => false,
+            BackoffTags::ProxyResource => {
+                matches!(
+                    keys.as_slice(),
+                    [Some("spec"), Some("retry"), Some("backoff")]
+                )
+            }
+            BackoffTags::GatewayDocument => matches!(
+                keys.as_slice(),
+                [Some("proxies"), None, Some("retry"), Some("backoff")]
+            ),
+        }
     }
 
     fn close(&mut self, span: &Span) -> Result<(), YamlError> {
@@ -618,47 +724,53 @@ impl Composer {
             .stack
             .pop()
             .ok_or_else(|| YamlError::at("unbalanced collection end", span))?;
-        let mut value = match frame.body {
+        let value = match frame.body {
             Body::Sequence(items) => Value::Array(items),
             Body::Mapping { entries, key: None } => Value::Object(entries),
             Body::Mapping { key: Some(_), .. } => {
                 return Err(YamlError::at("mapping ended before a key's value", span));
             }
         };
-        let mut size = frame.size;
-        if let Some(variant) = frame.variant {
-            // The one-key wrapper is a node of its own: charge it before
-            // building it.
-            let wrapper = Size {
-                nodes: 1,
-                scalar_bytes: variant.len(),
-                height: 0,
-            };
-            self.charge(wrapper, span)?;
-            size.nodes = size.nodes.saturating_add(wrapper.nodes);
-            size.scalar_bytes = size.scalar_bytes.saturating_add(wrapper.scalar_bytes);
-            size.height = size.height.saturating_add(1);
-            let mut wrapped = Map::new();
-            wrapped.insert(variant.to_string(), value);
-            value = Value::Object(wrapped);
-        }
         // `frame.size` was charged as the children arrived; attaching must not
         // charge it again.
-        self.attach(value, size, frame.anchor, span)
+        self.attach(value, frame.size, frame.anchor, frame.backoff_wrapper, span)?;
+        // A backoff wrapper holds exactly the tagged mapping that just closed.
+        if matches!(
+            self.stack.last(),
+            Some(Frame {
+                backoff_wrapper: true,
+                body: Body::Mapping { key: None, .. },
+                ..
+            })
+        ) {
+            return self.close(span);
+        }
+        Ok(())
     }
 
     fn alias(&mut self, anchor: usize, span: &Span) -> Result<(), YamlError> {
-        let size = match self.anchors.get(&anchor) {
-            Some((_, size)) => *size,
+        let (size, backoff) = match self.anchors.get(&anchor) {
+            Some(anchored) => (anchored.size, anchored.backoff),
             None => return Err(YamlError::at("alias to an unknown anchor", span)),
         };
+        if size.backoff_tag && !(backoff && self.at_backoff()) {
+            return Err(YamlError::at(
+                format!(
+                    "alias in {} copies a retry backoff written as a `!fixed`/`!exponential` \
+                     tag; such an alias may only be another proxy's `retry.backoff`, so \
+                     repeat the value instead",
+                    location(&self.stack)
+                ),
+                span,
+            ));
+        }
         // Charge the whole copy before making it.
         self.charge(size, span)?;
         let value = match self.anchors.get(&anchor) {
-            Some((value, _)) => value.clone(),
+            Some(anchored) => anchored.value.clone(),
             None => return Err(YamlError::at("alias to an unknown anchor", span)),
         };
-        self.attach(value, size, 0, span)
+        self.attach(value, size, 0, false, span)
     }
 
     /// Place a finished node in its parent. Its size has already been charged.
@@ -667,6 +779,7 @@ impl Composer {
         value: Value,
         size: Size,
         anchor: usize,
+        backoff: bool,
         span: &Span,
     ) -> Result<(), YamlError> {
         if anchor != 0 {
@@ -675,7 +788,14 @@ impl Composer {
             // per enclosing anchor without counting it. A redefined anchor
             // replaces the earlier one, as YAML requires.
             self.charge(size, span)?;
-            self.anchors.insert(anchor, (value.clone(), size));
+            self.anchors.insert(
+                anchor,
+                Anchored {
+                    value: value.clone(),
+                    size,
+                    backoff,
+                },
+            );
         }
         if self.awaiting_key() {
             let Value::String(key) = value else {

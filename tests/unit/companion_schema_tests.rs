@@ -284,7 +284,12 @@ fn companion_schema_fixture_survives_an_export_round_trip() {
     let document = super::yaml_compat_tests::gateway_json(document);
     assert_eq!(
         document,
-        gitforgeops::yaml::parse_value(&exported, gitforgeops::yaml::RESOURCE_LIMITS).unwrap(),
+        gitforgeops::yaml::parse_value_with(
+            &exported,
+            gitforgeops::yaml::RESOURCE_LIMITS,
+            gitforgeops::yaml::BackoffTags::GatewayDocument,
+        )
+        .unwrap(),
         "the gateway and gitforgeops must read the export identically"
     );
     let reparsed: gitforgeops::config::GatewayConfig = serde_json::from_value(document).unwrap();

@@ -13,13 +13,17 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `!exponential {base_ms: …, max_ms: …}`) and refused the one-key map
   gitforgeops wrote, so `validate`, `plan` and file-mode `apply` failed and
   `export` wrote a document `ferrum-edge validate` rejected, even for a
-  `retry` block that omitted `backoff`. Every YAML document gitforgeops
-  renders now writes the tag form; JSON (Admin API bodies, diffs, state)
-  keeps the map. Resource files and `import --from-file` also accept the tag
-  form at a proxy's `retry.backoff`, so Edge-documented YAML and gitforgeops'
-  own export import cleanly; the imported tree keeps the map form. A new
-  real-validator test (`GITFORGEOPS_TEST_EDGE_BINARY`) covers every shared
-  command, the published document and the import round trip.
+  `retry` block that omitted `backoff`. The YAML gitforgeops hands the
+  gateway (the validator's spec, `export` and the file-mode document) now
+  writes the tag form; JSON (Admin API bodies, diffs) keeps the map. A
+  `kind: Proxy` resource or overlay file (at `spec.retry.backoff`) and
+  `import --from-file` (at `proxies[N].retry.backoff`) also accept the tag
+  form, so Edge-documented YAML and gitforgeops' own export import cleanly;
+  the imported tree keeps the map form. Everywhere else the tags are still
+  refused, and an alias may not copy a tagged backoff anywhere but another
+  backoff. A new real-validator test (`GITFORGEOPS_TEST_EDGE_BINARY`) covers
+  `validate`, `plan`, file-mode `apply`, `ferrum-edge validate` on the
+  published document and the import round trip.
 
 ## [1.0.1] - 2026-12-05
 

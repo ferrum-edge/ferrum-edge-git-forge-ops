@@ -473,8 +473,9 @@ pub struct ServiceDiscoveryConfig {
 /// write it. The gateway's YAML file loader reads this enum only in YAML tag
 /// form, `!fixed {delay_ms: 100}`, and refuses the map. Every YAML document
 /// gitforgeops renders goes through [`crate::yaml::to_string`], which switches
-/// this type to the tag form (see [`crate::yaml::yaml_enum_tags_active`]);
-/// [`crate::yaml::parse_value`] reads the tag form back as the map.
+/// this type to the tag form (see [`crate::yaml::yaml_enum_tags_for`]);
+/// [`crate::yaml::parse_value_with`] reads the tag form back as the map in
+/// Proxy resources and imported gateway documents.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BackoffStrategy {
@@ -510,7 +511,7 @@ impl Serialize for BackoffStrategy {
                 Tagged::Exponential(ExponentialBody { base_ms, max_ms }),
             ),
         };
-        if !crate::yaml::yaml_enum_tags_active() {
+        if !crate::yaml::yaml_enum_tags_for::<S>() {
             return tagged.serialize(serializer);
         }
         match tagged {

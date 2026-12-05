@@ -2005,10 +2005,13 @@ Only what the sections above do not already say.
   `SETTINGS_MAX_DEPTH`; never for `serde_json::Value`, whose inference is
   serde-saphyr's own); `to_string` renders every document (no block scalars,
   keys at most `MAX_RENDERED_KEY_BYTES`; a typed `BackoffStrategy` renders as
-  the gateway's `!fixed`/`!exponential` YAML tag through the
-  `yaml_enum_tags_active` flag, and stays a one-key map in JSON; `parse_value`
-  reads those two tags back as the map only at `spec.retry.backoff` and
-  `proxies[N].retry.backoff`, #800). `parse_value` messages name keys and
+  the gateway's `!fixed`/`!exponential` YAML tag only for `to_string`'s own
+  serializer (`yaml_enum_tags_for`), and stays a one-key map in JSON;
+  `parse_value_with` reads those two tags back as the map only at a
+  `kind: Proxy` file's `spec.retry.backoff` (`BackoffTags::ProxyResource`) or
+  an imported gateway document's `proxies[N].retry.backoff`
+  (`BackoffTags::GatewayDocument`), charged like the map, and refuses an alias
+  that would copy one elsewhere; `parse_value` refuses them, #800). `parse_value` messages name keys and
   key paths but never scalar values. `serde_yaml` is a dev-dependency only,
   the gateway oracle in `tests/unit/yaml_compat_tests.rs` and the export
   readback tests; `Dockerfile` fetches dev-dependencies so

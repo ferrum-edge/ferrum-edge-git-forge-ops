@@ -243,11 +243,13 @@ delete the declaration instead: in `exclusive` mode an undeclared live row is
     # backoff: !fixed {delay_ms: 250}
   ```
 
-  `!fixed` and `!exponential` are accepted only at `spec.retry.backoff` (and
-  `proxies[N].retry.backoff` in a file given to `import --from-file`). Every
-  YAML document gitforgeops hands the gateway (the validator's input and the
-  `export`/file-mode apply output) writes the tag form, because the gateway's
-  YAML loader reads this field only as a tag. `import` writes the map form.
+  `!fixed` and `!exponential` are accepted only at `spec.retry.backoff` of a
+  `kind: Proxy` resource or overlay file (and at `proxies[N].retry.backoff`
+  in a file given to `import --from-file`), and an alias may copy such a
+  tagged backoff only to another backoff. Every YAML document gitforgeops
+  hands the gateway (the validator's input and the `export`/file-mode apply
+  output) writes the tag form, because the gateway's YAML loader reads this
+  field only as a tag. `import` writes the map form.
   A `retry` block without `backoff` gets the gateway's default, `fixed` with
   `delay_ms: 100`, which `diff` and `export` then show.
 - **Refused because YAML readers disagree on them:** raw U+0085, U+2028,

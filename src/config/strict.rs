@@ -208,11 +208,14 @@ pub(crate) fn yaml_file_value(
     contents: &str,
     path: &Path,
 ) -> crate::error::Result<serde_json::Value> {
-    crate::yaml::parse_value(contents, crate::yaml::RESOURCE_LIMITS).map_err(|source| {
-        crate::error::Error::YamlParse {
-            path: path.to_path_buf(),
-            source,
-        }
+    crate::yaml::parse_value_with(
+        contents,
+        crate::yaml::RESOURCE_LIMITS,
+        crate::yaml::BackoffTags::ProxyResource,
+    )
+    .map_err(|source| crate::error::Error::YamlParse {
+        path: path.to_path_buf(),
+        source,
     })
 }
 
