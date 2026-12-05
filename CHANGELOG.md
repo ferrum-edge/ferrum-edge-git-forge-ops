@@ -8,11 +8,14 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - README "Adopting an existing gateway" now describes what adopting a gateway
-  that GitForgeOps did not create actually shows: one label-only `MODIFY`
-  (`labels: null -> {provisioned-by: ferrum-edge-git-forge-ops}`) per
-  unlabeled row in `plan`, an `N updated` first apply for those rows, and
-  `Adopted M` only for rows that already carry a `provisioned-by` label. The
-  ledger check now compares `updated + adopted` with the import total (#805).
+  that GitForgeOps did not create actually shows: `plan` lists one `MODIFY`
+  per unlabeled row, `diff` shows the label as its only change
+  (`labels: null -> {"provisioned-by":"ferrum-edge-git-forge-ops"}`), the
+  first apply reports those rows as `N updated`, and `Adopted M` counts only
+  rows that already carry a `provisioned-by` label. The guide now runs `plan`
+  and `diff` with the credential bundle exported, accepts a label `MODIFY` only
+  when it adds `provisioned-by` and keeps every existing label, and compares
+  `updated + adopted` with the import total (#805).
 
 ## [1.0.1] - 2026-12-05
 

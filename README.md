@@ -893,40 +893,50 @@ bundle.
    done
    ```
 
-5. **Check locally, then open the PR.** Every placeholder must resolve:
+5. **Check locally, then open the PR.** Every placeholder must resolve. Run
+   `plan` and `diff` in one shell with the bundle exported, so `diff` compares
+   the resolved credentials instead of masking them:
 
    ```bash
-   FERRUM_CREDS_JSON_FILE=/secure/scratch/credential-import.json gitforgeops plan --env production
+   export FERRUM_CREDS_JSON_FILE=/secure/scratch/credential-import.json
+   gitforgeops plan --env production
+   gitforgeops diff --env production
    ```
 
    `import` writes rows as the gateway holds them, and assembly then stamps
    `provisioned-by: ferrum-edge-git-forge-ops` on every row that has no
    `provisioned-by` label ([Resource labels](docs/resources.md#resource-labels)).
    So `plan` lists `MODIFY <Kind> <id>` for every row created by hand or by a
-   tool that does not label. `gitforgeops diff --env production` shows that
-   the label is the only change:
+   tool that does not label, and `diff` shows the label as the only change:
 
    ```
    MODIFY Proxy legacy-api (legacy)
      labels: null -> {"provisioned-by":"ferrum-edge-git-forge-ops"}
    ```
 
+   `diff` prints the whole `labels` map as one field. A row that already has
+   other labels shows them on both sides, with `provisioned-by` added only on
+   the right.
+
    A row that already carries a `provisioned-by` label (any value) and
    otherwise matches is listed as `ADOPT <Kind> <id>` instead. The plan is
-   as expected when its changes are only these label-only `MODIFY` entries and
-   `ADOPT` entries. Any other `ADD`, `DELETE`, or a `MODIFY` that `diff` shows
-   touching more than `labels`, means the tree and the gateway differ; resolve
-   it before merging.
+   as expected when its changes are only `ADOPT` entries and `MODIFY` entries
+   whose only `diff` change is that added `provisioned-by` entry, with every
+   existing label kept. Any other `ADD` or `DELETE`, a `MODIFY` that touches
+   another field, or a label that is removed or changes value means the tree
+   and the gateway differ; resolve it before merging.
 
-   After the first apply succeeds, securely delete `/secure/scratch`.
+   After the first apply succeeds, securely delete `/secure/scratch` and
+   `unset FERRUM_CREDS_JSON_FILE`.
 
 Start the adopted namespace in `shared` mode. Its first apply writes the label
 onto each unlabeled row, which counts as an update
 (`Applied: 0 created, N updated, …`), and claims each already-labeled matching
 row, printing `Adopted M already-matching resource(s) into the ledger`. Both
-end up in the ledger. Compare `updated + adopted` with the import total: a row
-skipped as changed or spec-owned is not in the ledger, and shared mode will not
-delete it later. A second apply should change nothing. Switch to `exclusive`
+end up in the ledger. Apply omits the `Adopted` line when M is 0, as it is
+when no imported row was labeled. Compare `updated + adopted` with the import
+total: a row skipped as changed or spec-owned is not in the ledger, and shared
+mode will not delete it later. A second apply should change nothing. Switch to `exclusive`
 only after a clean apply. More options: [Import details](docs/reference.md#import-details).
 
 ## CLI
