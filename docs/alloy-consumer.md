@@ -13,14 +13,15 @@ publication.
 When a manifest sets `gateway.otel_endpoint`, Alloy writes it as the
 `otel_tracing` plugin's `endpoint`. The shared ferrum-contracts sensitivity
 vocabulary classifies that field as an endpoint URL, and the broker never
-generates endpoints, so the committed value must be
-`${gh-env-secret:alloc=require}` with the real endpoint seeded in the bundle.
-A literal endpoint is schema-valid, so `validate` passes. By default, `plan`
-reports `Literal plugin-config secret in 'config.endpoint'` and blocks apply
-under `security`, and `apply` refuses the tree. Only the emergency policy
-override described in the
-[credential broker guide](credential-broker.md#placeholders) clears that
-finding.
+generates endpoints, so the committed value must be a broker placeholder
+backed by the real endpoint seeded in the bundle. Write it as
+`${gh-env-secret:alloc=require}`, which says the value must already be
+seeded. `validate` does not apply this literal-secret gate: an otherwise
+valid export with a literal endpoint passes it. By default, `plan` reports
+`Literal plugin-config secret in 'config.endpoint'` and blocks apply under
+`security`, and `apply` refuses the tree. Only the emergency policy override
+described in the [credential broker guide](credential-broker.md#placeholders)
+clears that finding.
 
 - Alloy releases that include
   [ferrum-alloy#373](https://github.com/ferrum-edge/ferrum-alloy/pull/373)

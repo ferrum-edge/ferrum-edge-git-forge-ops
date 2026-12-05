@@ -9,13 +9,14 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `docs/alloy-consumer.md` explains that when an Alloy manifest sets
   `gateway.otel_endpoint`, the tree's `otel_tracing` `endpoint` must be a
-  `${gh-env-secret:alloc=require}` placeholder with the endpoint seeded in the
-  credential bundle. Alloy releases that include
+  broker placeholder, written as `${gh-env-secret:alloc=require}`, with the
+  endpoint seeded in the credential bundle. Alloy releases that include
   [ferrum-alloy#373](https://github.com/ferrum-edge/ferrum-alloy/pull/373)
   write the placeholder and print the slot to seed. Earlier exports, including
-  Alloy v1.0.0 and the pinned qualification producer, write a schema-valid
-  literal that `validate` accepts and that `plan` and `apply` refuse by
-  default, so the guide gives the edit and the slot name
+  Alloy v1.0.0 and the pinned qualification producer, write a literal.
+  `validate` does not apply the literal-secret gate, so an otherwise valid
+  export passes it, while `plan` and `apply` refuse the literal by default.
+  The guide gives the edit and the slot name
   ([ferrum-alloy#366](https://github.com/ferrum-edge/ferrum-alloy/issues/366)).
 
 ## [1.0.1] - 2026-12-05
