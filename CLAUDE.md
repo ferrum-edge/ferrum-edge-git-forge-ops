@@ -1338,7 +1338,11 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
 
 - The rule table is deliberately incomplete. Builtin fallback also flags
   compound `*_key` names and extra/outbound/additional header maps. Other
-  builtin strings stay literal without a notice.
+  builtin strings stay literal without a notice. `NAME_FIELDS` exempts
+  fields that hold a header/parameter/body-field *name* (`request_transformer`
+  and `response_transformer` `rules[].key`/`new_key`, `mesh_route_dispatch`
+  `rules[].request_transform[].key`) from the key-name heuristic, unless the
+  name carries URL userinfo (#801); their sibling `value` is still judged.
 - Custom plugins: heuristic matches are brokered; unflagged strings need review.
 - Both kinds of unbrokered string **fail the import**
   (`import::enforce_plaintext_plugin_config_allowance`) unless

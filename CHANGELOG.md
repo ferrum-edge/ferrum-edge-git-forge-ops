@@ -5,6 +5,19 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `import` no longer refuses every `request_transformer` and
+  `response_transformer` plugin config, and `plan` and `apply` no longer block
+  them as literal secrets (#801). A rule's `key` (and a rename's `new_key`),
+  and a `mesh_route_dispatch` request transform's `key`, name the header,
+  query parameter or body field the rule acts on, but the builtin key-name
+  heuristic flagged them because the field is called `key`. Those name fields
+  are now exempt from the heuristic (a name holding URL userinfo is still
+  flagged); the rule's `value` is still brokered or warned on as before. Trees
+  from gateways and migration outputs that set or remove headers import
+  without `--allow-plaintext-plugin-config`.
+
 ## [1.0.1] - 2026-12-05
 
 ### Changed

@@ -788,12 +788,14 @@ pub(crate) fn classify_plugin_config(
     collect_heuristic_paths(config, &root, &mut heuristic, true, &literal_payloads);
     collect_credential_named_parameters(plugin_name, config, &mut heuristic);
     let selectors = enumerated_selector_paths(plugin_name, config);
+    let names = name_field_paths(plugin_name, config);
     let unbrokered = heuristic
         .into_iter()
         .filter(|path| {
             !sensitive.contains(path)
                 && !ordinary.contains(path)
                 && !selectors.contains(path)
+                && !names.contains(path)
                 && !unbrokerable.contains(path)
         })
         .collect();
@@ -1020,6 +1022,47 @@ const ENUMERATED_SELECTORS: &[(&str, &[&str], &[&str])] = &[
         &["static", "default_chain"],
     ),
 ];
+
+/// Built-in fields that hold the *name* of the header, query parameter or body
+/// field a rule acts on, never its value: a transformer rule's `key` (and the
+/// `new_key` a rename gives it), and a `mesh_route_dispatch` request
+/// transform's `key`. The builtin key-name heuristic flags them because the
+/// field is called `key`, which made every transformer rule a "secret-looking"
+/// path that import refused and the security scan blocked (#801). The value a
+/// rule sets sits in the sibling `value` field, which the schema rules and
+/// [`SIBLING_NAMED_VALUES`] still judge by this name.
+const NAME_FIELDS: &[(&str, &[&str])] = &[
+    ("request_transformer", &["rules", "*", "key"]),
+    ("request_transformer", &["rules", "*", "new_key"]),
+    ("response_transformer", &["rules", "*", "key"]),
+    ("response_transformer", &["rules", "*", "new_key"]),
+    (
+        "mesh_route_dispatch",
+        &["rules", "*", "request_transform", "*", "key"],
+    ),
+];
+
+/// [`NAME_FIELDS`] leaves of this plugin holding a string name. A name that
+/// embeds URL userinfo is left to the heuristics, which flag that shape
+/// anywhere.
+fn name_field_paths(plugin_name: &str, config: &Value) -> BTreeSet<Vec<ConfigPathComponent>> {
+    let mut found = BTreeSet::new();
+    for (_, path) in NAME_FIELDS
+        .iter()
+        .filter(|(plugin, _)| *plugin == plugin_name)
+    {
+        walk_rule(config, path, &[], &mut |node, at, complete| {
+            if complete
+                && node
+                    .as_str()
+                    .is_some_and(|name| !super::url_userinfo::url_has_userinfo(name))
+            {
+                found.insert(at.to_vec());
+            }
+        });
+    }
+    found
+}
 
 /// [`ENUMERATED_SELECTORS`] leaves of this plugin that hold an accepted value.
 fn enumerated_selector_paths(
@@ -1553,6 +1596,69 @@ mod tests {
                     .join(".")
             })
             .collect()
+    }
+
+    /// #801: transformer and mesh request-transform rule names are names,
+    /// not secrets, whatever they are called; the sibling `value` is still
+    /// judged, and a name carrying URL userinfo is still flagged.
+    #[test]
+    fn transformer_rule_names_are_not_secret_looking() {
+        let rules = serde_json::json!({"rules": [
+            {"operation": "update", "target": "header", "key": "x-frame-options", "value": "DENY"},
+            {"operation": "add", "target": "header", "key": "authorization", "value": "Bearer abcdefghijkl"},
+            {"operation": "rename", "target": "header", "key": "x-api-key", "new_key": "x-secret-token"},
+            {"operation": "add", "target": "query", "key": "https://u:p@example.test/", "value": "v"}
+        ]});
+        for plugin_name in ["request_transformer", "response_transformer"] {
+            let classification = classify_plugin_config(plugin_name, &rules);
+            let unbrokered = dotted(classification.unbrokered.clone());
+            for name in [
+                "rules.[0].key",
+                "rules.[1].key",
+                "rules.[2].key",
+                "rules.[2].new_key",
+            ] {
+                assert!(
+                    !unbrokered.contains(&name.to_string()),
+                    "{plugin_name}: {unbrokered:?}"
+                );
+            }
+            assert!(
+                unbrokered.contains(&"rules.[3].key".to_string()),
+                "{plugin_name}: {unbrokered:?}"
+            );
+            let sensitive = dotted(sensitive_string_paths(plugin_name, &rules));
+            assert!(
+                !sensitive.contains(&"rules.[0].key".to_string()),
+                "{sensitive:?}"
+            );
+            assert!(
+                !sensitive.contains(&"rules.[2].new_key".to_string()),
+                "{sensitive:?}"
+            );
+        }
+        // The request transformer's long value is a schema-declared secret.
+        let sensitive = dotted(sensitive_string_paths("request_transformer", &rules));
+        assert!(
+            sensitive.contains(&"rules.[1].value".to_string()),
+            "{sensitive:?}"
+        );
+
+        let mesh = serde_json::json!({"rules": [{"request_transform": [
+            {"operation": "add", "target": "header", "key": "x-api-key", "value": "short"}
+        ]}]});
+        let unbrokered = dotted(classify_plugin_config("mesh_route_dispatch", &mesh).unbrokered);
+        assert!(
+            !unbrokered.contains(&"rules.[0].request_transform.[0].key".to_string()),
+            "{unbrokered:?}"
+        );
+        // Only the listed plugins: an unrelated built-in's `key` stays flagged.
+        let other = serde_json::json!({"rules": [{"key": "opaque-material-0801"}]});
+        let unbrokered = dotted(classify_plugin_config("otel_tracing", &other).unbrokered);
+        assert!(
+            unbrokered.contains(&"rules.[0].key".to_string()),
+            "{unbrokered:?}"
+        );
     }
 
     #[test]

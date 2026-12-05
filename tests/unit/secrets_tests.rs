@@ -440,24 +440,14 @@ fn edge_0_9_19_redacted_plugin_paths_are_brokered_on_import() {
         let capture = capture_and_redact_import_plugin_config_secrets(&mut gateway).unwrap();
         let slots: Vec<&str> = capture.captured.keys().map(String::as_str).collect();
         assert_eq!(slots, expected, "{plugin_name}");
-        // A request transform's header name sits under `key`, which only the
-        // key-name heuristic flags; it stays a plaintext-allowance decision.
+        // A request transform's header name sits under `key`. It is a name,
+        // not a credential, so it needs no plaintext allowance (#801).
         let unbrokered: Vec<&str> = capture
             .unbrokered
             .iter()
             .flat_map(|plugin| plugin.paths.iter().map(String::as_str))
             .collect();
-        if plugin_name == "request_transformer" {
-            assert_eq!(unbrokered, ["rules.[0].key"], "{plugin_name}");
-        } else if plugin_name == "mesh_route_dispatch" {
-            assert_eq!(
-                unbrokered,
-                ["rules.[0].request_transform.[0].key"],
-                "{plugin_name}"
-            );
-        } else {
-            assert!(unbrokered.is_empty(), "{plugin_name}: {unbrokered:?}");
-        }
+        assert!(unbrokered.is_empty(), "{plugin_name}: {unbrokered:?}");
         let written = gateway.plugin_configs[0].config.to_string();
         assert!(!written.contains("synthetic-"), "{plugin_name}: {written}");
     }

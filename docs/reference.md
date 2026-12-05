@@ -764,6 +764,11 @@ unchanged. File-mode drift jobs still skip before receiving gateway credentials.
   `GET /backup`) and re-run.
 - A secret-looking value outside those rules, or any custom-plugin string the
   heuristics do not flag, **fails the import** before anything is written.
+  A transformer rule's `key` and `new_key` (`request_transformer`,
+  `response_transformer`, and a `mesh_route_dispatch` request transform's
+  `key`) name the header, query parameter or body field the rule acts on, so
+  they are never secret-looking, whatever the name; the rule's `value` is
+  judged as above.
   After confirming the named paths hold no credentials, re-run with
   `--allow-plaintext-plugin-config <plugin_name>`; accepted values stay literal
   and are listed in a review notice.

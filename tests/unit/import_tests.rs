@@ -3531,3 +3531,97 @@ fn backup_decode_records_unknown_keys_inside_identity_trigger_predicates() {
         .collect::<std::collections::BTreeSet<_>>()
     );
 }
+
+/// Issue #801: a transformer rule's `key` (and a rename's `new_key`) is the
+/// name of the header, query parameter or body field it acts on, not a
+/// credential. Import writes those rules without an allowance and nothing
+/// lists them for review; the plan-time security scan does not block them
+/// either. A credential-looking name still leaves its `value` judged by the
+/// schema rule (a long `request_transformer` value is brokered).
+#[test]
+fn transformer_rule_names_import_without_a_plaintext_allowance() {
+    let source = tempfile::tempdir().unwrap();
+    let backup_path = source.path().join("backup.yaml");
+    let mut config = make_test_config();
+    let plugin = |id: &str, plugin_name: &str, rules: serde_json::Value| PluginConfig {
+        labels: Default::default(),
+        extra: Default::default(),
+        id: id.to_string(),
+        plugin_name: plugin_name.to_string(),
+        namespace: "ferrum".to_string(),
+        config: serde_json::json!({ "rules": rules }),
+        scope: PluginScope::Global,
+        proxy_id: None,
+        enabled: true,
+        priority_override: None,
+        trigger: None,
+        api_spec_id: None,
+        created_at: None,
+        updated_at: None,
+    };
+    config.plugin_configs.push(plugin(
+        "web-headers",
+        "response_transformer",
+        serde_json::json!([
+            {"operation": "update", "target": "header", "key": "x-frame-options", "value": "DENY"},
+            {"operation": "remove", "target": "header", "key": "server"},
+            {"operation": "rename", "target": "header", "key": "x-old", "new_key": "x-new"}
+        ]),
+    ));
+    config.plugin_configs.push(plugin(
+        "api-headers",
+        "request_transformer",
+        serde_json::json!([
+            {"operation": "add", "target": "header", "key": "x-migrated", "value": "true"},
+            {"operation": "add", "target": "header", "key": "x-api-key",
+             "value": "synthetic-transformer-credential-0801"},
+            {"operation": "rename", "target": "query", "key": "apikey", "new_key": "api_key"}
+        ]),
+    ));
+    std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
+
+    let destination = tempfile::tempdir().unwrap();
+    let output = destination.path().join("resources");
+    let bundle_path = destination.path().join("migration.json");
+    let result = gitforgeops::import::from_file::import_from_file(
+        &backup_path,
+        &output,
+        Some(&bundle_path),
+        &strict_passthrough(),
+        &[],
+    )
+    .unwrap();
+    assert!(
+        result.custom_plugin_review_notice().is_none(),
+        "{:?}",
+        result.custom_plugin_review_notice()
+    );
+    // The long header value is brokered; every name stays literal.
+    assert_eq!(result.redacted_plugin_config_values, 1);
+    let response = std::fs::read_to_string(output.join("ferrum/plugins/web-headers.yaml")).unwrap();
+    for name in ["x-frame-options", "server", "x-old", "x-new", "DENY"] {
+        assert!(response.contains(name), "{response}");
+    }
+    let request = std::fs::read_to_string(output.join("ferrum/plugins/api-headers.yaml")).unwrap();
+    for name in ["x-migrated", "x-api-key", "apikey", "api_key"] {
+        assert!(request.contains(name), "{request}");
+    }
+    assert!(
+        !request.contains("synthetic-transformer-credential"),
+        "{request}"
+    );
+
+    // The imported names do not trip the security scan plan and apply run.
+    let mut audited = make_test_config();
+    audited.plugin_configs = config.plugin_configs.clone();
+    audited.plugin_configs[1].config["rules"][1]["value"] =
+        serde_json::json!("${gh-env-secret:alloc=require}");
+    let findings = gitforgeops::diff::security::audit_security(&audited);
+    let blockers = gitforgeops::diff::security::security_blockers(&findings);
+    assert!(
+        blockers
+            .iter()
+            .all(|finding| !finding.message.contains("Literal plugin-config secret")),
+        "{blockers:#?}"
+    );
+}
