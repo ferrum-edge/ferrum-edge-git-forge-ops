@@ -33,9 +33,11 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   names spelled like the gateway's redaction (`[REDACTED]`, an `hmac-sha256:`
   fingerprint) are ordinary names, but in a redacted `GET /config/export`
   document (one with a `redaction` section), which fingerprints every rule
-  `key` (never a rename's `new_key`), a fingerprinted `key` is refused before
-  anything is written, with or without the allowance: the original name cannot
-  be recovered, so import from an unredacted `GET /backup`. The gateway's own
+  `key` and a rename's `new_key` that holds URL userinfo and records no
+  per-field redaction, a fingerprint-shaped `key` or `new_key` is refused
+  before anything is written, with or without the allowance: it cannot be told
+  from a fingerprint that replaced the name, so import from an unredacted
+  `GET /backup`. The gateway's own
   rules, such as refusing a gateway-owned header destination, are not repeated
   here; `validate` applies them when it loads the config. A credential with no
   recognizable shape pasted into a name field cannot be told from a name.

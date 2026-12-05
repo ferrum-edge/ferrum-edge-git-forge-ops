@@ -1222,7 +1222,8 @@ enum NameSyntax {
 /// paths, the syntaxes that can hold a URL, refuse URL userinfo: in the whole
 /// query name or any body path segment as Edge's own URL parser reads it
 /// ([`super::url_userinfo::parsed_url_has_userinfo`], which accepts a space
-/// in userinfo), and in every URL starting anywhere in them, bounded by the
+/// in userinfo; a body path also as one string, as written and with escapes
+/// decoded, so userinfo a segment dot divides is read whole), and in every URL starting anywhere in them, bounded by the
 /// surrounding text ([`embeds_url_userinfo`]; a body path as the
 /// gateway reads it, [`segmented_body_path`], so each segment starts a
 /// reference, a literal `\.` stays inside one, and userinfo split by a
@@ -1244,7 +1245,16 @@ fn is_rule_name(text: &str, syntax: NameSyntax) -> bool {
                 && !embeds_url_userinfo(text)
         }
         NameSyntax::BodyPath => {
-            !embeds_url_userinfo(&segmented_body_path(text))
+            let segmented = segmented_body_path(text);
+            // Edge's URL parser reads the path as one string, so userinfo
+            // that a segment dot divides (and that a space keeps the
+            // embedded scan from bounding) is still userinfo: parse the path
+            // as written and with its escapes decoded.
+            !super::url_userinfo::parsed_url_has_userinfo(text)
+                && !super::url_userinfo::parsed_url_has_userinfo(
+                    &segmented.replace(char::from(SEGMENT_BREAK), "."),
+                )
+                && !embeds_url_userinfo(&segmented)
                 && all_body_path_segments(text, |segment| {
                     !segment.is_empty() && !super::url_userinfo::parsed_url_has_userinfo(segment)
                 })
@@ -1255,13 +1265,15 @@ fn is_rule_name(text: &str, syntax: NameSyntax) -> bool {
 /// Rule-name fields of a `request_transformer`, `response_transformer` or
 /// `mesh_route_dispatch` config that hold a complete `hmac-sha256:`
 /// fingerprint ([`crate::config_export::is_fingerprint`]), rendered as
-/// `rules.[0].key`, whatever the rule's shape. A redacted `GET
-/// /config/export` fingerprints every rule `key` (its name heuristic matches
-/// the field name), except one whose stored value is the literal
-/// `[REDACTED]`, which it keeps; a rename's `new_key` stays visible and is a
-/// literal name whatever it spells. A fingerprinted `key` cannot be
-/// recovered, and publishing it would replace the name, so import refuses
-/// these in such an export, with or without
+/// `rules.[0].key` or `rules.[0].new_key`, whatever the rule's shape. A
+/// redacted `GET /config/export` fingerprints every rule `key` (its name
+/// heuristic matches the field name), except one whose stored value is the
+/// literal `[REDACTED]`, which it keeps; its content sweep also fingerprints
+/// a rename's `new_key` when that parses as a URL with userinfo, and keeps
+/// any other `new_key` as stored. The export carries no per-field redaction
+/// record, so a fingerprint-shaped name there cannot be told from a
+/// fingerprint that replaced the name; publishing one would replace the
+/// name, so import refuses these in such an export, with or without
 /// `--allow-plaintext-plugin-config`.
 pub(crate) fn redacted_rule_name_paths(plugin_name: &str, config: &Value) -> Vec<String> {
     let mut found = Vec::new();
@@ -1274,6 +1286,7 @@ pub(crate) fn redacted_rule_name_paths(plugin_name: &str, config: &Value) -> Vec
         "request_transformer" | "response_transformer" => {
             for (index, rule) in rule_objects(config.get("rules")) {
                 check(rule, "key", format!("rules.[{index}]"));
+                check(rule, "new_key", format!("rules.[{index}]"));
             }
         }
         "mesh_route_dispatch" => {
@@ -2457,8 +2470,17 @@ mod tests {
             ),
             (
                 "request_transformer",
-                serde_json::json!({"operation": "remove", "target": "body", "key": "cfg.https://schema\\.example\\profile\\@id"}),
+                serde_json::json!({"operation": "remove", "target": "body", "key": "https://schema\\.example\\profile\\@id"}),
                 true,
+                true,
+            ),
+            // Behind a `cfg.` prefix, the whole path's scheme is `cfg.https`,
+            // not special, so Edge's parser reads `schema\.example\profile\`
+            // as userinfo: refused.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "cfg.https://schema\\.example\\profile\\@id"}),
+                false,
                 true,
             ),
             (
@@ -2606,6 +2628,20 @@ mod tests {
             (
                 "request_transformer",
                 serde_json::json!({"operation": "remove", "target": "body", "key": "cfg.https://opaque user:material-0801@example"}),
+                false,
+                true,
+            ),
+            // Userinfo a segment dot divides, with a space before its `@`:
+            // Edge's parser reads the whole path, as written or decoded.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "https://opaque.user name@example.invalid"}),
+                false,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "https://opaque\\.user name@example.invalid"}),
                 false,
                 true,
             ),

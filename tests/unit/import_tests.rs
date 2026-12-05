@@ -3741,6 +3741,13 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
                                "key": "https://synthetic user:transformer-0801@example.invalid"}),
             "rules.[0].key",
         ),
+        // A body path whose segment dot divides userinfo with a space in it:
+        // Edge's parser reads the whole path.
+        (
+            serde_json::json!({"operation": "remove", "target": "body",
+                               "key": "https://synthetic.transformer user@example.invalid"}),
+            "rules.[0].key",
+        ),
         // Userinfo in a network-path reference, with no scheme, bare or
         // delimited.
         (
@@ -3894,6 +3901,19 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
                                "new_key": "q2"}),
             "config.rules.[0].key",
         ),
+        // Edge keeps a stored `[REDACTED]` key, and fingerprints a rename
+        // destination only when it holds URL userinfo, so a fingerprint-shaped
+        // `new_key` may be a literal or a replacement: refused either way.
+        (
+            serde_json::json!({"operation": "rename", "target": "query", "key": "[REDACTED]",
+                               "new_key": fingerprint}),
+            "config.rules.[0].new_key",
+        ),
+        (
+            serde_json::json!({"operation": "rename", "target": "query", "key": "q",
+                               "new_key": fingerprint}),
+            "config.rules.[0].new_key",
+        ),
     ] {
         let mut config = make_test_config();
         config.plugin_configs.push(plugin(
@@ -3924,15 +3944,14 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
         }
     }
     // Edge's export keeps a `key` whose stored value is the literal
-    // `[REDACTED]` and never fingerprints `new_key`: such a rule imports from
-    // a redacted export as written, a fingerprint-shaped destination
-    // included.
+    // `[REDACTED]` and a rename destination that is not a URL with userinfo:
+    // such a rule imports from a redacted export as written.
     let mut config = make_test_config();
     config.plugin_configs.push(plugin(
         "visible",
         "request_transformer",
         serde_json::json!([
-            {"operation": "rename", "target": "query", "key": "[REDACTED]", "new_key": fingerprint}
+            {"operation": "rename", "target": "query", "key": "[REDACTED]", "new_key": "q2"}
         ]),
     ));
     std::fs::write(&backup_path, redacted_export(&config)).unwrap();
@@ -3947,7 +3966,7 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
     .expect("a redacted export's visible rule names import");
     let written = std::fs::read_to_string(output.join("ferrum/plugins/visible.yaml")).unwrap();
     assert!(
-        written.contains("[REDACTED]") && written.contains(fingerprint),
+        written.contains("[REDACTED]") && written.contains("q2"),
         "{written}"
     );
     // The refusal is bounded: paths are capped per plugin with a count of

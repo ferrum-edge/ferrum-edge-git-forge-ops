@@ -1360,10 +1360,11 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
   each part for an `alg` member name, escapes included, and `Bearer`/`Basic`
   only where the scheme starts a word, as written or with backslashes
   dropped; plus `url_userinfo::parsed_url_has_userinfo` on a whole query
-  name or body segment; a custom scheme counts only outside an open URL).
-  Redaction-shaped literals are names; import refuses a rule `key` that is a
-  fingerprint only in a redacted `/config/export` document (`redaction`
-  section; Edge fingerprints `key`, never `new_key`;
+  name or body segment, and on a whole body path as written and decoded; a custom scheme counts only outside an open URL).
+  Redaction-shaped literals are names; import refuses a rule `key` or rename
+  `new_key` that is fingerprint-shaped only in a redacted `/config/export`
+  document (`redaction` section; Edge fingerprints `key`, and `new_key` when
+  it holds URL userinfo, with no per-field record;
   `redacted_rule_name_paths`), before staging, with no allowance (#801); their sibling `value` is still judged. Shape checks only: Edge's own rule checks still run in `validate`.
   `export_redacted_paths` keeps each `key` there as a site, because Edge's
   `/config/export` name heuristic fingerprints any field spelled `key`.
