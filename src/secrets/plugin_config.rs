@@ -1090,17 +1090,26 @@ fn name_field_paths(plugin_name: &str, config: &Value) -> BTreeSet<Vec<ConfigPat
                 };
                 let key = text(&rule, "key");
                 let new_key = text(&rule, "new_key");
-                // The gateway refuses array indices in a body rename's paths.
-                let renamable = |name: &str| {
-                    !(rename && syntax == NameSyntax::BodyPath && body_path_has_index(name))
+                let is_name = |name: &Option<String>| {
+                    name.as_deref().is_some_and(|name| {
+                        is_rule_name(name, syntax)
+                            // The gateway refuses array indices in a body
+                            // rename's paths.
+                            && !(rename
+                                && syntax == NameSyntax::BodyPath
+                                && body_path_has_index(name))
+                    })
                 };
-                if key.is_some_and(|key| is_rule_name(&key, syntax) && renamable(&key)) {
+                // A rename names a source and a destination: both must read
+                // as names, or neither is exempt (the gateway refuses the
+                // rule, so neither is a name it would use).
+                if rename {
+                    if is_name(&key) && is_name(&new_key) {
+                        found.insert(at("key"));
+                        found.insert(at("new_key"));
+                    }
+                } else if is_name(&key) {
                     found.insert(at("key"));
-                }
-                if rename
-                    && new_key.is_some_and(|name| is_rule_name(&name, syntax) && renamable(&name))
-                {
-                    found.insert(at("new_key"));
                 }
             }
         }
@@ -1151,50 +1160,41 @@ enum NameSyntax {
 }
 
 /// Whether `text` reads as a rule name in `syntax`, so the gateway would take
-/// it as one. Every syntax also refuses whitespace and control characters
-/// (which the gateway refuses in a header name and a pasted credential such
-/// as `Bearer …` carries), and URL userinfo, which the heuristics flag
-/// anywhere. That is stricter than the gateway for a query name (it refuses
-/// only CR and LF) or a body field with a space: such a name keeps the
-/// heuristic's verdict, as before #801.
+/// it as one and it does not look like a credential.
+///
+/// - Header: what the gateway's header-name parser
+///   (`HeaderName::from_bytes`) accepts: RFC 9110 token characters, at most
+///   65,535 bytes.
+/// - Query and body: non-empty, no control character and no whitespace but
+///   the ordinary space (`search term`, `person.first name`); a body path
+///   also needs every dot-separated segment non-empty, as the gateway does.
+///
+/// Every syntax refuses URL userinfo and the credential shapes the display
+/// sink recognizes (a JWT, a GitHub token, a word after `Bearer`): those keep
+/// the heuristic's verdict. An unstructured credential pasted into a name
+/// field cannot be told from a name and is exempt like one.
 fn is_rule_name(text: &str, syntax: NameSyntax) -> bool {
     if text.is_empty()
-        || text
-            .chars()
-            .any(|character| character.is_whitespace() || character.is_control())
         || super::url_userinfo::url_has_userinfo(text)
+        || crate::display::has_credential_shape(text)
     {
         return false;
     }
+    let plain = || {
+        !text.chars().any(|character| {
+            character.is_control() || (character.is_whitespace() && character != ' ')
+        })
+    };
     match syntax {
-        NameSyntax::Header => text.bytes().all(is_header_token_byte),
-        NameSyntax::Query => true,
-        NameSyntax::BodyPath => body_path_segments(text)
-            .iter()
-            .all(|segment| !segment.is_empty()),
+        NameSyntax::Header => reqwest::header::HeaderName::from_bytes(text.as_bytes()).is_ok(),
+        NameSyntax::Query => plain(),
+        NameSyntax::BodyPath => {
+            plain()
+                && body_path_segments(text)
+                    .iter()
+                    .all(|segment| !segment.is_empty())
+        }
     }
-}
-
-/// RFC 9110 `tchar`, the bytes the gateway's header-name parser accepts.
-fn is_header_token_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric()
-        || matches!(
-            byte,
-            b'!' | b'#'
-                | b'$'
-                | b'%'
-                | b'&'
-                | b'\''
-                | b'*'
-                | b'+'
-                | b'-'
-                | b'.'
-                | b'^'
-                | b'_'
-                | b'`'
-                | b'|'
-                | b'~'
-        )
 }
 
 /// A body rule path's segments as the gateway splits them: on every `.` not
@@ -1882,6 +1882,7 @@ mod tests {
         // plugin accepts, and a string in that target's name syntax. A
         // pasted credential, an invalid header name or a malformed body path
         // keeps the heuristic verdict.
+        const SYNTHETIC_JWT: &str = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJvcGFxdWUtMDgwMSJ9.c3ludGhldGlj";
         let names = |plugin_name: &str, rule: serde_json::Value| {
             let config = serde_json::json!({"rules": [rule]});
             let unbrokered = dotted(classify_plugin_config(plugin_name, &config).unbrokered);
@@ -1922,7 +1923,20 @@ mod tests {
                 true,
                 true,
             ),
-            // Not a valid header name: whitespace, a separator, empty.
+            // Ordinary spaces in query and body names are names.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "search term"}),
+                true,
+                true,
+            ),
+            (
+                "response_transformer",
+                serde_json::json!({"operation": "rename", "target": "body", "key": "person.first name", "new_key": "person.given name"}),
+                true,
+                true,
+            ),
+            // Not a valid header name: whitespace, a separator, empty, too long.
             (
                 "request_transformer",
                 serde_json::json!({"operation": "add", "target": "header", "key": "Bearer opaque-material-0801", "value": "v"}),
@@ -1942,21 +1956,40 @@ mod tests {
                 true,
             ),
             (
-                "response_transformer",
-                serde_json::json!({"operation": "rename", "target": "header", "key": "x-old", "new_key": "Bearer opaque-material-0801"}),
-                true,
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "header", "key": "x".repeat(65_536)}),
                 false,
+                true,
             ),
-            // A query name with whitespace or a control character.
+            // Other whitespace or a control character in a query name.
             (
                 "request_transformer",
-                serde_json::json!({"operation": "remove", "target": "query", "key": "token opaque-material-0801"}),
+                serde_json::json!({"operation": "remove", "target": "query", "key": "opaque\tmaterial-0801"}),
                 false,
                 true,
             ),
             (
                 "request_transformer",
                 serde_json::json!({"operation": "remove", "target": "query", "key": "opaque\u{7}material-0801"}),
+                false,
+                true,
+            ),
+            // Credential shapes the display sink recognizes are never names.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "Bearer opaque-material-0801"}),
+                false,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "header", "key": SYNTHETIC_JWT}),
+                false,
+                true,
+            ),
+            (
+                "response_transformer",
+                serde_json::json!({"operation": "remove", "target": "header", "key": "ghp_0123456789abcdefghijABCDEFGHIJ012345"}),
                 false,
                 true,
             ),
@@ -1979,9 +2012,35 @@ mod tests {
                 false,
                 false,
             ),
+            // A rename qualifies its two names together: an invalid or missing
+            // counterpart leaves both to the heuristic.
             (
                 "request_transformer",
                 serde_json::json!({"operation": "rename", "target": "body", "key": "user.a", "new_key": "user..b"}),
+                false,
+                false,
+            ),
+            (
+                "response_transformer",
+                serde_json::json!({"operation": "rename", "target": "header", "key": "x-old", "new_key": "Bearer opaque-material-0801"}),
+                false,
+                false,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "rename", "target": "body", "key": "auth.id", "new_key": SYNTHETIC_JWT}),
+                false,
+                false,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "rename", "target": "body", "key": "user.token"}),
+                false,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "rename", "target": "body", "new_key": "user.token"}),
                 true,
                 false,
             ),

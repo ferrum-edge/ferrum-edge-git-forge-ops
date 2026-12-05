@@ -15,10 +15,13 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   heuristic flagged them because the field is called `key`. Those name fields
   are now exempt from that heuristic only where the gateway reads them as
   names: a rule with a `target` and `operation` the plugin accepts, and a
-  valid header name, a query name, or a well-formed body field path, with no
-  whitespace, control character or URL userinfo. A credential pasted into a
-  name field, an invalid header name or a malformed body path still needs the
-  allowance and is still a literal-secret finding. Value handling is
+  valid header name, or a query name or well-formed body field path (ordinary
+  spaces allowed, no other whitespace or control characters); a rename needs
+  both of its names valid. A name holding URL userinfo or a recognizable
+  credential shape (a JWT, a GitHub token, a word after `Bearer`), an invalid
+  header name or a malformed body path still needs the allowance and is still
+  a literal-secret finding. A credential with no recognizable shape pasted
+  into a name field cannot be told from a name. Value handling is
   unchanged; only ordinary rule names stop requiring
   `--allow-plaintext-plugin-config` (another field of the same plugin still
   can). Viewer drift checks still treat each `key` as the fingerprinted site

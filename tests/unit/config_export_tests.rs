@@ -570,10 +570,14 @@ fn transformer_rule_names_edge_fingerprints_are_not_false_drift() {
         ),
         (
             "mesh_route_dispatch",
-            json!({"rules": [{"request_transform": [
-                {"operation": "update", "target": "header", "key": "x-route",
-                 "value": "literal-dispatch-value"}
-            ]}]}),
+            json!({"rules": [{
+                "match": {"methods": ["GET"]},
+                "destination": {"backend_host": "dispatch.internal", "backend_port": 8080},
+                "request_transform": [
+                    {"operation": "update", "target": "header", "key": "x-route",
+                     "value": "literal-dispatch-value"}
+                ]
+            }]}),
             vec![
                 "/config/rules/0/request_transform/0/key",
                 "/config/rules/0/request_transform/0/value",

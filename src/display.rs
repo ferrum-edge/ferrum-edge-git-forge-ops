@@ -1067,6 +1067,12 @@ macro_rules! eout {
     };
 }
 
+/// Whether `text` holds a credential-shaped word [`redact_credential_shapes`]
+/// would replace: the word after a `Bearer` scheme, a JWT, or a GitHub token.
+pub(crate) fn has_credential_shape(text: &str) -> bool {
+    redact_credential_shapes(text) != text
+}
+
 /// Replace credential-shaped words with [`REDACTION`]: the word after a
 /// `Bearer` scheme, a JWT (`eyJ…` in three dot-separated parts, which is what
 /// the admin client sends), and a GitHub token by its documented prefix.

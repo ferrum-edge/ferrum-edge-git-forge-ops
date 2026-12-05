@@ -3566,7 +3566,9 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             {"operation": "update", "target": "header", "key": "x-frame-options", "value": "DENY"},
             {"operation": "remove", "target": "header", "key": "server"},
             {"operation": "rename", "target": "header", "key": "x-old", "new_key": "x-new"},
-            {"operation": "rename", "target": "body", "key": "auth.key", "new_key": "auth.key_id"}
+            {"operation": "rename", "target": "body", "key": "auth.key", "new_key": "auth.key_id"},
+            {"operation": "rename", "target": "body", "key": "person.first name",
+             "new_key": "person.given name"}
         ]),
     ));
     config.plugin_configs.push(plugin(
@@ -3576,7 +3578,8 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             {"operation": "add", "target": "header", "key": "x-migrated", "value": "true"},
             {"operation": "add", "target": "header", "key": "x-api-key",
              "value": "synthetic-transformer-credential-0801"},
-            {"operation": "rename", "target": "query", "key": "apikey", "new_key": "api_key"}
+            {"operation": "rename", "target": "query", "key": "apikey", "new_key": "api_key"},
+            {"operation": "remove", "target": "query", "key": "search term"}
         ]),
     ));
     std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
@@ -3608,11 +3611,19 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
         "DENY",
         "auth.key",
         "auth.key_id",
+        "person.first name",
+        "person.given name",
     ] {
         assert!(response.contains(name), "{response}");
     }
     let request = std::fs::read_to_string(output.join("ferrum/plugins/api-headers.yaml")).unwrap();
-    for name in ["x-migrated", "x-api-key", "apikey", "api_key"] {
+    for name in [
+        "x-migrated",
+        "x-api-key",
+        "apikey",
+        "api_key",
+        "search term",
+    ] {
         assert!(request.contains(name), "{request}");
     }
     assert!(
@@ -3647,6 +3658,20 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             serde_json::json!({"operation": "rename", "target": "body",
                                "key": "auth..synthetic-transformer-credential-0801",
                                "new_key": "auth.id"}),
+            "rules.[0].key",
+        ),
+        (
+            serde_json::json!({"operation": "remove", "target": "header",
+                               "key": "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0cmFuc2Zvcm1lciJ9.c3ludGhldGlj"}),
+            "rules.[0].key",
+        ),
+        (
+            serde_json::json!({"operation": "rename", "target": "body", "key": "auth.id",
+                               "new_key": "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0cmFuc2Zvcm1lciJ9.c3ludGhldGlj"}),
+            "rules.[0].new_key",
+        ),
+        (
+            serde_json::json!({"operation": "rename", "target": "body", "key": "auth.token"}),
             "rules.[0].key",
         ),
     ] {

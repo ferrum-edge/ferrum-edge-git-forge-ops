@@ -770,11 +770,13 @@ unchanged. File-mode drift jobs still skip before receiving gateway credentials.
   in the shape the gateway parses (`rules` a list of rule objects with a
   `target` and `operation` the plugin accepts). These name the header, query
   parameter or body field the rule acts on. Only a string the gateway reads as
-  such a name is skipped: a valid header name, a query name, or a body field
-  path without an empty segment (or an array index in a `rename`), with no
-  whitespace or control characters. Anything else there, such as a credential
-  pasted into a header-name field, is judged like any other secret-looking
-  value. The URL-userinfo and TLS private-key checks still apply, and the
+  such a name is skipped: a valid header name, or a query name or body field
+  path with no control characters or whitespace other than spaces (a body
+  path also without an empty segment, or an array index in a `rename`); a
+  `rename` needs both names valid. Anything else there, including a JWT, a
+  GitHub token or a `Bearer …` value pasted into a name field, is judged like
+  any other secret-looking value. A credential with no recognizable shape
+  cannot be told from a name, so check rule names before importing. The URL-userinfo and TLS private-key checks still apply, and the
   rule's `value` is judged as above.
   After confirming the named paths hold no credentials, re-run with
   `--allow-plaintext-plugin-config <plugin_name>`; accepted values stay literal

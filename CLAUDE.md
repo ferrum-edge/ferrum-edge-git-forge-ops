@@ -1344,9 +1344,11 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
   `mesh_route_dispatch` `rules[].request_transform[].key`; exact spellings in
   arrays of rule objects only) from the key-name heuristic, but only for a
   `target`/`operation` that plugin accepts and a string in that target's name
-  syntax (`is_rule_name`: header token, query name, or body path without an
-  empty segment, or an index in a rename; never whitespace, control
-  characters or URL userinfo) (#801); their sibling `value` is still judged.
+  syntax (`is_rule_name`: `HeaderName::from_bytes` for headers; query names
+  and body paths with no control characters or whitespace but spaces, body
+  paths without an empty segment or, in a rename, an index; a rename needs
+  both names valid; never URL userinfo or a `display::has_credential_shape`
+  word) (#801); their sibling `value` is still judged.
   `export_redacted_paths` keeps each `key` there as a site, because Edge's
   `/config/export` name heuristic fingerprints any field spelled `key`.
 - Custom plugins: heuristic matches are brokered; unflagged strings need review.
