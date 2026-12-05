@@ -47,6 +47,18 @@
 //!   indicator to libyaml), and a clipped or kept block scalar (`|`, `>`,
 //!   `|+`; not `|-`) that runs to the end of a file without a line break.
 //!
+//! One application tag is understood: the gateway's YAML loader reads a
+//! proxy's retry backoff only as `!fixed {delay_ms: …}` or
+//! `!exponential {base_ms: …, max_ms: …}` and refuses the one-key map the
+//! gateway's JSON readers take. [`parse_value`] accepts exactly those two local
+//! tags on a mapping at `spec.retry.backoff` (a Proxy resource or overlay
+//! file) or `proxies[N].retry.backoff` (an imported gateway document) and
+//! composes them as the map `{"fixed": {…}}`; anywhere else they are refused
+//! like every other application tag. [`to_string`] renders the typed
+//! [`crate::config::schema::BackoffStrategy`] in the tag form, so a document
+//! gitforgeops hands the gateway loads, and reads back through
+//! [`parse_value`] unchanged.
+//!
 //! The merge key `<<` is an ordinary string key, as it is for the gateway, so
 //! in a typed section it surfaces as the unknown field `<<`.
 //!
@@ -56,6 +68,7 @@
 //! an offending settings value (settings hold no credentials). Neither quotes
 //! source lines.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
 
@@ -63,6 +76,49 @@ use granit_parser::{Event, Parser, ScalarStyle, Scanner, Span, StrInput, Tag, To
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{Map, Number, Value};
+
+/// YAML tag the gateway's file loader requires on a fixed retry backoff.
+pub const BACKOFF_FIXED_TAG: &str = "!fixed";
+/// YAML tag the gateway's file loader requires on an exponential retry backoff.
+pub const BACKOFF_EXPONENTIAL_TAG: &str = "!exponential";
+
+thread_local! {
+    /// Set while [`render`] serializes, so [`yaml_enum_tags_active`] tells a
+    /// `Serialize` impl it is writing YAML rather than JSON.
+    static YAML_ENUM_TAGS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether the current thread is inside [`to_string`]'s YAML rendering.
+///
+/// `Serialize` cannot tell YAML from JSON: both serializers are
+/// self-describing and human-readable. The gateway's YAML loader nevertheless
+/// needs its externally tagged enums written as YAML tags, while its JSON
+/// readers (and every JSON document gitforgeops builds) need the one-key map.
+/// A type with that split, such as
+/// [`crate::config::schema::BackoffStrategy`], reads this flag.
+pub fn yaml_enum_tags_active() -> bool {
+    YAML_ENUM_TAGS.with(Cell::get)
+}
+
+/// Turns [`yaml_enum_tags_active`] on for its lifetime and restores the
+/// previous value on drop, including on unwind.
+struct YamlEnumTagScope {
+    previous: bool,
+}
+
+impl YamlEnumTagScope {
+    fn enter() -> Self {
+        Self {
+            previous: YAML_ENUM_TAGS.with(|flag| flag.replace(true)),
+        }
+    }
+}
+
+impl Drop for YamlEnumTagScope {
+    fn drop(&mut self) {
+        YAML_ENUM_TAGS.with(|flag| flag.set(self.previous));
+    }
+}
 
 /// Deepest collection nesting accepted.
 pub const MAX_YAML_DEPTH: usize = 128;
@@ -239,6 +295,7 @@ fn render<T: Serialize>(value: &T) -> Result<String, YamlError> {
     let options = serde_saphyr::ser_options! {
         prefer_block_scalars: false,
     };
+    let _tags = YamlEnumTagScope::enter();
     serde_saphyr::to_string_with_options(value, options)
         .map_err(|error| YamlError::new(error.to_string()))
 }
@@ -415,6 +472,9 @@ struct Frame {
     body: Body,
     anchor: usize,
     size: Size,
+    /// Variant name of a tagged retry backoff (`!fixed` → `fixed`); the
+    /// finished mapping is wrapped as `{variant: mapping}`.
+    variant: Option<&'static str>,
 }
 
 struct Composer {
@@ -471,13 +531,20 @@ impl Composer {
         tag: Option<&Tag>,
         span: &Span,
     ) -> Result<(), YamlError> {
+        let mut variant = None;
         if let Some(tag) = tag {
             let accepted = match kind {
                 Kind::Sequence => "seq",
                 Kind::Mapping => "map",
             };
             if tag.core_suffix() != Some(accepted) {
-                return Err(unsupported_tag(tag, span));
+                variant = match kind {
+                    Kind::Mapping => self.backoff_variant(tag),
+                    Kind::Sequence => None,
+                };
+                if variant.is_none() {
+                    return Err(unsupported_tag(tag, span));
+                }
             }
         }
         if self.awaiting_key() {
@@ -512,8 +579,38 @@ impl Composer {
                 scalar_bytes: 0,
                 height: 1,
             },
+            variant,
         });
         Ok(())
+    }
+
+    /// The variant a local `!fixed` / `!exponential` tag names, when the
+    /// mapping it tags is a proxy's retry backoff: `spec.retry.backoff` in a
+    /// resource or overlay file, `proxies[N].retry.backoff` in a gateway
+    /// document. `None` everywhere else, so the tag is refused there.
+    fn backoff_variant(&self, tag: &Tag) -> Option<&'static str> {
+        if tag.handle() != "!" || tag.original_handle() != "!" {
+            return None;
+        }
+        let variant = match tag.suffix() {
+            "fixed" => "fixed",
+            "exponential" => "exponential",
+            _ => return None,
+        };
+        let mut keys = Vec::with_capacity(self.stack.len());
+        for frame in &self.stack {
+            match &frame.body {
+                Body::Mapping { key: Some(key), .. } => keys.push(Some(key.as_str())),
+                Body::Sequence(_) => keys.push(None),
+                Body::Mapping { key: None, .. } => return None,
+            }
+        }
+        let at_backoff = matches!(
+            keys.as_slice(),
+            [Some("spec"), Some("retry"), Some("backoff")]
+                | [Some("proxies"), None, Some("retry"), Some("backoff")]
+        );
+        at_backoff.then_some(variant)
     }
 
     fn close(&mut self, span: &Span) -> Result<(), YamlError> {
@@ -521,16 +618,33 @@ impl Composer {
             .stack
             .pop()
             .ok_or_else(|| YamlError::at("unbalanced collection end", span))?;
-        let value = match frame.body {
+        let mut value = match frame.body {
             Body::Sequence(items) => Value::Array(items),
             Body::Mapping { entries, key: None } => Value::Object(entries),
             Body::Mapping { key: Some(_), .. } => {
                 return Err(YamlError::at("mapping ended before a key's value", span));
             }
         };
+        let mut size = frame.size;
+        if let Some(variant) = frame.variant {
+            // The one-key wrapper is a node of its own: charge it before
+            // building it.
+            let wrapper = Size {
+                nodes: 1,
+                scalar_bytes: variant.len(),
+                height: 0,
+            };
+            self.charge(wrapper, span)?;
+            size.nodes = size.nodes.saturating_add(wrapper.nodes);
+            size.scalar_bytes = size.scalar_bytes.saturating_add(wrapper.scalar_bytes);
+            size.height = size.height.saturating_add(1);
+            let mut wrapped = Map::new();
+            wrapped.insert(variant.to_string(), value);
+            value = Value::Object(wrapped);
+        }
         // `frame.size` was charged as the children arrived; attaching must not
         // charge it again.
-        self.attach(value, frame.size, frame.anchor, span)
+        self.attach(value, size, frame.anchor, span)
     }
 
     fn alias(&mut self, anchor: usize, span: &Span) -> Result<(), YamlError> {

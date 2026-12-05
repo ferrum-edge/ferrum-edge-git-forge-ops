@@ -37,6 +37,33 @@ fn json_shaped(value: &serde_yaml::Value) -> bool {
     }
 }
 
+/// The JSON value the gateway's typed reader gives `value`: a tagged node
+/// (`!fixed {delay_ms: 1}`) is how its YAML loader spells an externally
+/// tagged enum, which every JSON reader spells `{"fixed": {"delay_ms": 1}}`.
+pub(crate) fn gateway_json(value: serde_yaml::Value) -> Value {
+    match value {
+        serde_yaml::Value::Tagged(tagged) => {
+            let serde_yaml::value::TaggedValue { tag, value } = *tagged;
+            let variant = tag.to_string();
+            let variant = variant.strip_prefix('!').unwrap_or(&variant).to_string();
+            json!({ variant: gateway_json(value) })
+        }
+        serde_yaml::Value::Sequence(items) => {
+            Value::Array(items.into_iter().map(gateway_json).collect())
+        }
+        serde_yaml::Value::Mapping(mapping) => Value::Object(
+            mapping
+                .into_iter()
+                .map(|(key, value)| {
+                    let key = key.as_str().expect("JSON-shaped key").to_string();
+                    (key, gateway_json(value))
+                })
+                .collect(),
+        ),
+        other => serde_json::to_value(other).unwrap(),
+    }
+}
+
 /// Documents the gateway reads that gitforgeops refuses on purpose.
 const REFUSED_ON_PURPOSE: [&str; 5] = [
     // YAML 1.2 forbids a plain `-` before a flow indicator; libyaml allows it.
@@ -601,5 +628,117 @@ fn typed_settings_read_like_the_gateway() {
             gateway
         };
         assert_eq!(ours, expected, "document {document:?}");
+    }
+}
+
+/// Edge's YAML loader reads a proxy's retry backoff only as a YAML tag
+/// (issue #800). `parse_value` reads that tag at the two positions a proxy's
+/// backoff occupies as the one-key map the gateway's JSON readers take, and
+/// still refuses it, like every application tag, anywhere else.
+#[test]
+fn retry_backoff_tags_read_as_the_gateway_reads_them() {
+    for (document, expected) in [
+        (
+            "spec:\n  retry:\n    backoff: !fixed {delay_ms: 250}\n",
+            json!({"spec": {"retry": {"backoff": {"fixed": {"delay_ms": 250}}}}}),
+        ),
+        (
+            "spec:\n  retry:\n    backoff: !exponential\n      base_ms: 10\n      max_ms: 900\n",
+            json!({"spec": {"retry": {"backoff": {"exponential": {"base_ms": 10, "max_ms": 900}}}}}),
+        ),
+        (
+            "proxies:\n- id: a\n  retry: {backoff: !fixed {delay_ms: 5}}\n- id: b\n  retry:\n    backoff: !exponential {base_ms: 1, max_ms: 2}\n",
+            json!({"proxies": [
+                {"id": "a", "retry": {"backoff": {"fixed": {"delay_ms": 5}}}},
+                {"id": "b", "retry": {"backoff": {"exponential": {"base_ms": 1, "max_ms": 2}}}},
+            ]}),
+        ),
+        // An anchored tagged backoff copies the composed map.
+        (
+            "proxies:\n- retry: {backoff: &b !fixed {delay_ms: 5}}\n- retry: {backoff: *b}\n",
+            json!({"proxies": [
+                {"retry": {"backoff": {"fixed": {"delay_ms": 5}}}},
+                {"retry": {"backoff": {"fixed": {"delay_ms": 5}}}},
+            ]}),
+        ),
+    ] {
+        let ours = yaml::parse_value(document, RESOURCE_LIMITS).unwrap();
+        assert_eq!(ours, expected, "{document}");
+        let gateway: serde_yaml::Value = serde_yaml::from_str(document).unwrap();
+        assert_eq!(gateway_json(gateway), expected, "{document}");
+    }
+
+    for refused in [
+        // Not a backoff position.
+        "k: !fixed {delay_ms: 1}\n",
+        "retry:\n  backoff: !fixed {delay_ms: 1}\n",
+        "spec:\n  config:\n    retry:\n      backoff: !fixed {delay_ms: 1}\n",
+        "spec:\n  retry:\n    other: !fixed {delay_ms: 1}\n",
+        "proxies:\n- spec:\n    retry:\n      backoff: !fixed {delay_ms: 1}\n",
+        "plugin_configs:\n- retry:\n    backoff: !fixed {delay_ms: 1}\n",
+        // Not a backoff variant, or not a mapping.
+        "spec:\n  retry:\n    backoff: !linear {delay_ms: 1}\n",
+        "spec:\n  retry:\n    backoff: !fixed 100\n",
+        "spec:\n  retry:\n    backoff: !fixed [100]\n",
+        // Not the plain local handle.
+        "spec:\n  retry:\n    backoff: !<!fixed> {delay_ms: 1}\n",
+        "spec:\n  retry:\n    backoff: !!fixed {delay_ms: 1}\n",
+        "%TAG ! tag:example.com,2000:\n---\nspec:\n  retry:\n    backoff: !fixed {delay_ms: 1}\n",
+    ] {
+        let error = yaml::parse_value(refused, RESOURCE_LIMITS)
+            .expect_err(refused)
+            .to_string();
+        assert!(error.contains("tag"), "{refused}: {error}");
+    }
+}
+
+/// `to_string` renders a typed backoff as the gateway's YAML tag, and only
+/// YAML: the same value stays a one-key map in JSON (Admin API bodies, diffs).
+#[test]
+fn typed_backoff_renders_as_a_tag_in_yaml_only() {
+    use gitforgeops::config::schema::BackoffStrategy;
+
+    let fixed = BackoffStrategy::Fixed { delay_ms: 100 };
+    let exponential = BackoffStrategy::Exponential {
+        base_ms: 50,
+        max_ms: 5000,
+    };
+    assert_eq!(
+        serde_json::to_value(&fixed).unwrap(),
+        json!({"fixed": {"delay_ms": 100}})
+    );
+    assert_eq!(
+        serde_json::to_value(&exponential).unwrap(),
+        json!({"exponential": {"base_ms": 50, "max_ms": 5000}})
+    );
+    assert!(!yaml::yaml_enum_tags_active());
+
+    for (value, tag, expected) in [
+        (
+            &fixed,
+            "!fixed",
+            json!({"backoff": {"fixed": {"delay_ms": 100}}}),
+        ),
+        (
+            &exponential,
+            "!exponential",
+            json!({"backoff": {"exponential": {"base_ms": 50, "max_ms": 5000}}}),
+        ),
+    ] {
+        let rendered = yaml::to_string(&json_wrapper(value)).unwrap();
+        assert!(
+            rendered.starts_with(&format!("backoff: {tag}")),
+            "{rendered}"
+        );
+        // The flag does not leak past the render.
+        assert!(!yaml::yaml_enum_tags_active());
+        let gateway: serde_yaml::Value = serde_yaml::from_str(&rendered).unwrap();
+        assert_eq!(gateway_json(gateway), expected, "{rendered}");
+    }
+
+    fn json_wrapper(
+        backoff: &BackoffStrategy,
+    ) -> std::collections::BTreeMap<&'static str, &BackoffStrategy> {
+        std::collections::BTreeMap::from([("backoff", backoff)])
     }
 }

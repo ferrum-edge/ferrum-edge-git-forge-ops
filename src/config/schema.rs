@@ -466,11 +466,62 @@ pub struct ServiceDiscoveryConfig {
     pub default_weight: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Retry backoff, mirroring the gateway's externally tagged enum.
+///
+/// JSON (Admin API bodies, diffs, state) carries the variant as a one-key
+/// map, `{"fixed": {"delay_ms": 100}}`, which is also how repository files
+/// write it. The gateway's YAML file loader reads this enum only in YAML tag
+/// form, `!fixed {delay_ms: 100}`, and refuses the map. Every YAML document
+/// gitforgeops renders goes through [`crate::yaml::to_string`], which switches
+/// this type to the tag form (see [`crate::yaml::yaml_enum_tags_active`]);
+/// [`crate::yaml::parse_value`] reads the tag form back as the map.
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BackoffStrategy {
     Fixed { delay_ms: u64 },
     Exponential { base_ms: u64, max_ms: u64 },
+}
+
+impl Serialize for BackoffStrategy {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct FixedBody {
+            delay_ms: u64,
+        }
+        #[derive(Serialize)]
+        struct ExponentialBody {
+            base_ms: u64,
+            max_ms: u64,
+        }
+        #[derive(Serialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Tagged {
+            Fixed(FixedBody),
+            Exponential(ExponentialBody),
+        }
+
+        let (tag, tagged) = match *self {
+            Self::Fixed { delay_ms } => (
+                crate::yaml::BACKOFF_FIXED_TAG,
+                Tagged::Fixed(FixedBody { delay_ms }),
+            ),
+            Self::Exponential { base_ms, max_ms } => (
+                crate::yaml::BACKOFF_EXPONENTIAL_TAG,
+                Tagged::Exponential(ExponentialBody { base_ms, max_ms }),
+            ),
+        };
+        if !crate::yaml::yaml_enum_tags_active() {
+            return tagged.serialize(serializer);
+        }
+        match tagged {
+            Tagged::Fixed(body) => {
+                serde_saphyr::Tagged(body, Some(tag.to_string())).serialize(serializer)
+            }
+            Tagged::Exponential(body) => {
+                serde_saphyr::Tagged(body, Some(tag.to_string())).serialize(serializer)
+            }
+        }
+    }
 }
 
 impl Default for BackoffStrategy {

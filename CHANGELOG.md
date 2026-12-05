@@ -5,6 +5,22 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A Proxy with a `retry` block now validates, plans, applies and exports
+  against the pinned Ferrum Edge v1.0.1 (#800). The gateway's YAML loader
+  reads `retry.backoff` only in YAML tag form (`!fixed {delay_ms: …}`,
+  `!exponential {base_ms: …, max_ms: …}`) and refused the one-key map
+  gitforgeops wrote, so `validate`, `plan` and file-mode `apply` failed and
+  `export` wrote a document `ferrum-edge validate` rejected, even for a
+  `retry` block that omitted `backoff`. Every YAML document gitforgeops
+  renders now writes the tag form; JSON (Admin API bodies, diffs, state)
+  keeps the map. Resource files and `import --from-file` also accept the tag
+  form at a proxy's `retry.backoff`, so Edge-documented YAML and gitforgeops'
+  own export import cleanly; the imported tree keeps the map form. A new
+  real-validator test (`GITFORGEOPS_TEST_EDGE_BINARY`) covers every shared
+  command, the published document and the import round trip.
+
 ## [1.0.1] - 2026-12-05
 
 ### Changed
