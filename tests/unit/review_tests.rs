@@ -2152,19 +2152,102 @@ fn foreign_provisioned_deletion_warning_names_each_tool_and_escapes_labels() {
 }
 
 #[test]
-fn foreign_provisioned_deletion_warning_bounds_the_tool_list() {
+fn foreign_provisioned_deletion_warning_bounds_the_tool_list_by_rendered_bytes() {
     use gitforgeops::review::render_foreign_provisioned_deletions;
 
-    // More tools than the comment lists in one section: the count stays exact
-    // and the rest is summarized instead of growing the banner without bound.
+    // Long labels whose characters expand when rendered as Markdown code: the
+    // list stops at its byte budget, the count stays exact, and the advice
+    // after the list is always there.
     let diffs: Vec<_> = (0..120)
-        .map(|n| delete_of(&format!("row-{n}"), Some(&format!("tool-{n:03}"))))
+        .map(|n| {
+            delete_of(
+                &format!("row-{n}"),
+                Some(&format!("{n:03}{}", "`|_*<&".repeat(90))),
+            )
+        })
         .collect();
     let warning = render_foreign_provisioned_deletions(&diffs);
     assert!(warning.contains("120 deletion(s)"), "{warning}");
+    let listed = warning.matches(" (1)").count();
+    assert!((1..120).contains(&listed), "{listed}: {warning}");
     assert!(
-        warning.contains("`tool-099` (1) and 20 more tool(s)"),
+        warning.contains(&format!(" and {} more tool(s)", 120 - listed)),
         "{warning}"
     );
-    assert!(!warning.contains("tool-100"), "{warning}");
+    assert!(
+        warning.ends_with("\"Sharing a namespace with other tools\"."),
+        "{warning}"
+    );
+    let advice = gitforgeops::apply::FOREIGN_DELETION_ADVICE;
+    assert!(
+        warning.len() < 2_048 + advice.len() + 256,
+        "{}",
+        warning.len()
+    );
+}
+
+#[test]
+fn foreign_provisioned_deletion_warning_neutralizes_hostile_labels() {
+    use gitforgeops::review::render_foreign_provisioned_deletions;
+
+    let warning = render_foreign_provisioned_deletions(&[delete_of(
+        "row",
+        Some("##[error]fake\u{202e}gnp.exe\u{200b}\r\nnext"),
+    )]);
+    assert!(!warning.contains("##["), "{warning}");
+    assert!(!warning.contains('\u{202e}'), "{warning}");
+    assert!(!warning.contains('\u{200b}'), "{warning}");
+    assert_eq!(warning.trim().lines().count(), 1, "{warning}");
+}
+
+#[test]
+fn a_complete_review_comment_keeps_the_warning_and_changes_with_long_labels() {
+    use gitforgeops::review::render_foreign_provisioned_deletions;
+
+    let diffs: Vec<_> = (0..200)
+        .map(|n| {
+            delete_of(
+                &format!("row-{n}"),
+                Some(&format!("{n:03}{}", "`|_*<&".repeat(90))),
+            )
+        })
+        .collect();
+    let mut note = environment_header("production", "Exclusive", "Incremental");
+    note.push_str(&render_foreign_provisioned_deletions(&diffs));
+    let comment = build_review_comment_with_preview(
+        ReviewValidationStatus::Passed,
+        "",
+        &diffs,
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        None,
+        None,
+        None,
+        Some(&note),
+        &ResolveReport::default(),
+        false,
+        None,
+        &[],
+        &[],
+        false,
+    );
+    assert!(
+        comment.len() <= MAX_REVIEW_COMMENT_BYTES,
+        "{}",
+        comment.len()
+    );
+    assert!(comment.contains("200 deletion(s)"), "warning missing");
+    assert!(
+        comment.contains("\"Sharing a namespace with other tools\"."),
+        "the warning's advice must survive"
+    );
+    assert!(comment.contains("### Changes"), "changes table missing");
+    assert!(
+        comment.contains("| Delete | Proxy | `row-0` |"),
+        "first change row missing"
+    );
 }

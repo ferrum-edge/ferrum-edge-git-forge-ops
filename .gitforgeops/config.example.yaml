@@ -62,8 +62,9 @@ environments:
       # including rows another tool created (Ferrum Nexus APIs and client
       # consumers, for example; their `provisioned-by` label does not exempt
       # them). Never list a namespace another tool provisions into: use
-      # `mode: shared` for it. See docs/ownership.md, "Sharing a namespace
-      # with other tools".
+      # `mode: shared` with `apply_strategy: incremental` for it (full_replace
+      # is exclusive-only). See docs/ownership.md, "Sharing a namespace with
+      # other tools".
       # Checked after overlays and namespace filtering by every desired-state
       # command, including validate/export. Gateway rows use their effective
       # namespace; MeshConfig fragments use resources/<namespace>/mesh/.

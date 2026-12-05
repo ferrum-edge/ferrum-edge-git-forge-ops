@@ -931,3 +931,91 @@ fn the_terminal_warning_bounds_its_tool_list() {
     );
     assert!(!notice.contains("tool-20"), "{notice}");
 }
+
+#[test]
+fn foreign_tool_labels_render_as_one_bounded_inert_line() {
+    let hostile = format!(
+        "evil\n##[error]fake\u{202e}gnp.exe\u{200b}{}",
+        "x".repeat(300)
+    );
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![labelled(proxy("row", "nexus"), |p| {
+        p.labels
+            .insert("provisioned-by".to_string(), hostile.clone());
+    })]);
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    let shown = gitforgeops::apply::display_provisioner(&hostile);
+    // The bound, the ellipsis, and one character for the neutralized `##[`.
+    assert_eq!(
+        shown.chars().count(),
+        gitforgeops::apply::MAX_PROVISIONER_DISPLAY_CHARS + 2,
+        "{shown}"
+    );
+    assert!(shown.ends_with('…'), "{shown}");
+    let notice =
+        gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs).expect("warning");
+    let json = serde_json::to_string(&serde_json::json!({
+        "foreign_provisioned_deletion_notice": notice,
+        "foreign_provisioned_deletions":
+            gitforgeops::apply::foreign_provisioned_deletions_json(&result.diffs),
+    }))
+    .unwrap();
+    for text in [&shown, &notice, &json] {
+        assert!(!text.contains('\n'), "{text}");
+        assert!(!text.contains("\\n"), "{text}");
+        assert!(!text.contains("##["), "{text}");
+        assert!(!text.contains('\u{202e}'), "{text}");
+        assert!(!text.contains('\u{200b}'), "{text}");
+    }
+}
+
+#[test]
+fn blank_provisioned_by_labels_name_no_tool() {
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![
+        labelled(proxy("empty", "nexus"), |p| {
+            p.labels.insert("provisioned-by".to_string(), String::new());
+        }),
+        labelled(proxy("spaces", "nexus"), |p| {
+            p.labels
+                .insert("provisioned-by".to_string(), "  \t ".to_string());
+        }),
+    ]);
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    assert_eq!(result.diffs.len(), 2);
+    assert!(result
+        .diffs
+        .iter()
+        .all(|d| d.foreign_provisioner().is_none()));
+    assert!(gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs).is_none());
+    assert_eq!(
+        gitforgeops::apply::foreign_provisioned_deletions_json(&result.diffs),
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn json_tool_counts_are_values_the_output_scrubber_redacts() {
+    // A label repeating a registered credential in the crate's own property
+    // name form must not reach stdout: tool names are JSON values, which the
+    // sink scrubs, never property names, which it copies when schema-shaped.
+    gitforgeops::display::enable_display_scrubbing_on_this_thread();
+    let canary = "canary_zq9_registered_secret_value";
+    gitforgeops::display::register_values("test", [canary]).unwrap();
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![labelled(proxy("row", "nexus"), |p| {
+        p.labels
+            .insert("provisioned-by".to_string(), canary.to_string());
+    })]);
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    let document = serde_json::to_string_pretty(&serde_json::json!({
+        "foreign_provisioned_deletions":
+            gitforgeops::apply::foreign_provisioned_deletions_json(&result.diffs),
+    }))
+    .unwrap();
+    assert!(document.contains(canary), "{document}");
+    let shown = gitforgeops::display::scrub_json_text(&document);
+    assert!(!shown.contains(canary), "{shown}");
+    let parsed: serde_json::Value = serde_json::from_str(&shown).unwrap();
+    assert_eq!(parsed["foreign_provisioned_deletions"][0]["count"], 1);
+}

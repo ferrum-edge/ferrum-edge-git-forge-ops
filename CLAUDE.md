@@ -1035,8 +1035,12 @@ tool's rows (Ferrum Nexus APIs and consumers) like any undeclared row. Each
 tool other than `GITFORGEOPS_PROVISIONER`. `diff`, `plan`, the apply preview
 and review print it per line and `apply::foreign_provisioned_deletion_notice`
 (review: `render_foreign_provisioned_deletions` in the environment banner) as a
-non-blocking warning. Coexistence guidance lives in `docs/ownership.md`
-"Sharing a namespace with other tools".
+non-blocking warning. Labels are untrusted gateway text: render them only
+through `apply::display_provisioner` (bounded, one inert line), and emit JSON
+counts as values (`foreign_provisioned_deletions_json`), never as property
+names, which the output scrubber copies verbatim when schema-shaped.
+Coexistence guidance lives in `docs/ownership.md` "Sharing a namespace with
+other tools".
 
 #### Delete fence and large-prune guard
 

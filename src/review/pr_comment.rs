@@ -32,7 +32,7 @@ const TRUNCATION_NOTICE_RESERVE: usize = 1_024;
 /// spoofing risk. Callers that must keep real line breaks (fenced validator
 /// output) exempt `\n` themselves; the inline callers map `\r`/`\n` to a
 /// space before consulting this predicate.
-fn is_unsafe_format_character(character: char) -> bool {
+pub(crate) fn is_unsafe_format_character(character: char) -> bool {
     (character.is_control() && character != '\t')
         || matches!(
             character,
@@ -227,7 +227,10 @@ fn build_review_comment_inner(
                 DiffAction::Delete => "Delete",
             };
             let details = if let Some(tool) = diff.foreign_provisioner() {
-                format!("provisioned-by: {}", bounded_inline_code(tool))
+                format!(
+                    "provisioned-by: {}",
+                    bounded_inline_code(&crate::apply::display_provisioner(tool))
+                )
             } else if diff.details.is_empty() {
                 String::from("-")
             } else {
@@ -948,13 +951,21 @@ pub fn render_foreign_provisioned_deletions(diffs: &[ResourceDiff]) -> String {
         return String::new();
     }
     let total: usize = by_tool.values().sum();
-    let mut tools = by_tool
-        .iter()
-        .take(MAX_SECTION_ITEMS)
-        .map(|(tool, count)| format!("{} ({count})", bounded_inline_code(tool)))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let omitted = by_tool.len().saturating_sub(MAX_SECTION_ITEMS);
+    // Bounded by rendered bytes, not by item count: escaping can more than
+    // double a label, and the advice after the list must always fit.
+    let mut tools = String::new();
+    let mut listed = 0;
+    for (tool, count) in &by_tool {
+        let item = format!("{} ({count})", bounded_inline_code(tool));
+        let separator = if listed == 0 { "" } else { ", " };
+        if listed > 0 && tools.len() + separator.len() + item.len() > FOREIGN_DELETION_LIST_BYTES {
+            break;
+        }
+        tools.push_str(separator);
+        tools.push_str(&item);
+        listed += 1;
+    }
+    let omitted = by_tool.len() - listed;
     if omitted > 0 {
         tools.push_str(&format!(" and {omitted} more tool(s)"));
     }
@@ -964,6 +975,11 @@ pub fn render_foreign_provisioned_deletions(diffs: &[ResourceDiff]) -> String {
         crate::apply::FOREIGN_DELETION_ADVICE
     )
 }
+
+/// Rendered-byte budget for the tool list in the foreign-deletion warning.
+/// Each tool is at most [`crate::apply::MAX_PROVISIONER_DISPLAY_CHARS`]
+/// characters, so the first one always fits.
+const FOREIGN_DELETION_LIST_BYTES: usize = 2_048;
 
 /// The "Spec-owned resources" section, or an empty string when there are none.
 ///

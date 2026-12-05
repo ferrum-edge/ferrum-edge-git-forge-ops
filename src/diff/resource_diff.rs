@@ -475,14 +475,16 @@ pub const GITFORGEOPS_PROVISIONER: &str = "ferrum-edge-git-forge-ops";
 
 impl ResourceDiff {
     /// The tool other than GitForgeOps that provisioned the live row this
-    /// `Delete` removes, per its `provisioned-by` label.
+    /// `Delete` removes, per its `provisioned-by` label. A blank label names
+    /// no tool. The value is raw live text: render it through
+    /// [`crate::apply::display_provisioner`].
     pub fn foreign_provisioner(&self) -> Option<&str> {
         if !matches!(self.action, DiffAction::Delete) {
             return None;
         }
         self.provisioned_by
             .as_deref()
-            .filter(|value| *value != GITFORGEOPS_PROVISIONER)
+            .filter(|value| !value.trim().is_empty() && *value != GITFORGEOPS_PROVISIONER)
     }
 }
 

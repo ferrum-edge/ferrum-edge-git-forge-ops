@@ -410,14 +410,58 @@ pub fn incremental_prune_notice(
     }
 }
 
+/// Most characters of a `provisioned-by` label shown in output; the rest is
+/// elided with `…`.
+pub const MAX_PROVISIONER_DISPLAY_CHARS: usize = 64;
+
+/// A live `provisioned-by` label as one bounded, inert line of text.
+///
+/// The label is untrusted gateway text. Every display of it (terminal, JSON,
+/// PR review) goes through here: it is cut to
+/// [`MAX_PROVISIONER_DISPLAY_CHARS`], controls, bidi overrides and isolates and
+/// zero-width characters become U+FFFD so the text can neither add a line nor
+/// reorder one, and a workflow-command introducer is neutralized.
+pub fn display_provisioner(tool: &str) -> String {
+    let mut characters = tool.chars();
+    let mut shown: String = characters
+        .by_ref()
+        .take(MAX_PROVISIONER_DISPLAY_CHARS)
+        .map(|character| {
+            if crate::review::pr_comment::is_unsafe_format_character(character) || character == '\t'
+            {
+                '\u{fffd}'
+            } else {
+                character
+            }
+        })
+        .collect();
+    if characters.next().is_some() {
+        shown.push('…');
+    }
+    crate::diagnostics::sanitize(&shown)
+}
+
 /// Tools other than GitForgeOps whose rows the previewed deletions remove,
-/// with how many rows each, keyed by the live `provisioned-by` label.
+/// with how many rows each, keyed by the label's [`display_provisioner`]
+/// form.
 pub fn foreign_provisioned_deletions(diffs: &[ResourceDiff]) -> BTreeMap<String, usize> {
     let mut by_tool = BTreeMap::new();
     for tool in diffs.iter().filter_map(ResourceDiff::foreign_provisioner) {
-        *by_tool.entry(tool.to_string()).or_insert(0) += 1;
+        *by_tool.entry(display_provisioner(tool)).or_insert(0) += 1;
     }
     by_tool
+}
+
+/// [`foreign_provisioned_deletions`] as JSON: an array of
+/// `{"tool": …, "count": …}` objects. Tool names are values, never property
+/// names, so output scrubbing treats them like any other live text.
+pub fn foreign_provisioned_deletions_json(diffs: &[ResourceDiff]) -> serde_json::Value {
+    serde_json::Value::Array(
+        foreign_provisioned_deletions(diffs)
+            .into_iter()
+            .map(|(tool, count)| serde_json::json!({ "tool": tool, "count": count }))
+            .collect(),
+    )
 }
 
 /// Warn when a preview deletes rows another tool provisioned.
@@ -426,8 +470,8 @@ pub fn foreign_provisioned_deletions(diffs: &[ResourceDiff]) -> BTreeMap<String,
 /// such rows (exclusive mode prunes every undeclared row in an owned
 /// namespace). The warning makes the attribution visible before the run, the
 /// one point where an operator sharing a namespace with Ferrum Nexus or
-/// another tool can still switch to `shared` ownership. The tool names come
-/// from live labels: callers print the result through `safe_block`.
+/// another tool can still switch to `shared` ownership. Tool names are in
+/// their [`display_provisioner`] form, so the result is one line.
 pub fn foreign_provisioned_deletion_notice(diffs: &[ResourceDiff]) -> Option<String> {
     let by_tool = foreign_provisioned_deletions(diffs);
     if by_tool.is_empty() {
@@ -459,10 +503,11 @@ pub const FOREIGN_DELETION_ADVICE: &str = "The label is attribution, not ownersh
      deletes them like any other row it owns: in `exclusive` mode every undeclared row of an \
      owned namespace, in `shared` mode rows the ledger records as applied or adopted by this \
      repository. If that tool still manages them, do not apply: give an exclusive namespace \
-     `shared` ownership, or restore the declarations a shared repository removed. A deleted \
-     Ferrum Nexus client consumer, for example, cannot be restored with its credentials: the \
-     Nexus repair recreates it and revokes every key it held. See docs/ownership.md, \
-     \"Sharing a namespace with other tools\".";
+     `shared` ownership with `incremental` apply, or restore the declarations a shared \
+     repository removed. Recovering deleted rows can cost credentials: Ferrum Nexus's repair \
+     recreates a deleted client consumer but revokes the keys it held, while restoring a \
+     usable Edge backup keeps them. See docs/ownership.md, \"Sharing a namespace with other \
+     tools\".";
 
 /// Everything `apply_api` materializes before its first write.
 #[derive(Default)]

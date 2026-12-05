@@ -1035,7 +1035,7 @@ fn print_security_findings(findings: &[diff::SecurityFinding]) {
 /// provisioned, so previews attribute every row a prune would remove.
 fn provisioner_suffix(d: &diff::ResourceDiff) -> String {
     d.foreign_provisioner()
-        .map(|tool| format!(" [provisioned-by: {}]", safe(tool)))
+        .map(|tool| format!(" [provisioned-by: {}]", apply::display_provisioner(tool)))
         .unwrap_or_default()
 }
 
@@ -2013,7 +2013,7 @@ async fn cmd_diff(
             "plugin_attach_notice": plugin_attach_notice,
             "consumer_rename_notice": consumer_rename_notice,
             "foreign_provisioned_deletion_notice": foreign_deletion_notice,
-            "foreign_provisioned_deletions": apply::foreign_provisioned_deletions(&diffs),
+            "foreign_provisioned_deletions": apply::foreign_provisioned_deletions_json(&diffs),
             "live_source": live_source_key,
             "secret_fingerprints": fingerprint_json,
         }),
@@ -2735,7 +2735,7 @@ async fn cmd_plan(
                 "plugin_attach_notice": plugin_attach_notice,
                 "consumer_rename_notice": consumer_rename_notice,
                 "foreign_provisioned_deletion_notice": foreign_deletion_notice,
-                "foreign_provisioned_deletions": apply::foreign_provisioned_deletions(&diffs),
+                "foreign_provisioned_deletions": apply::foreign_provisioned_deletions_json(&diffs),
                 "conditional_apply_notice": verdict::CONDITIONAL_APPLY_NOTICE,
                 "apply_blocked": offline_summary.is_some()
                     || !conflict_namespaces.is_empty()

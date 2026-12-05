@@ -89,27 +89,43 @@ The `provisioned-by` label the suite stamps (`ferrum-nexus`, `ferrum-foundry`,
 …) is attribution, not ownership, so it does not exempt a row from pruning.
 GitForgeOps does show it. When a `DELETE` would remove a row whose live
 `provisioned-by` label names a tool other than GitForgeOps, `diff`, `plan` and
-the interactive apply preview append `[provisioned-by: <tool>]` to that line and print a
-warning that counts the rows per tool. PR review adds the label to the row in
-the Changes table and the warning to the environment banner. In
+the interactive apply preview append `[provisioned-by: <tool>]` to that line
+and print a warning that counts the rows per tool. PR review adds the label to
+the row in the Changes table and the warning to the environment banner. In
 `--format json`, `diff` and `plan` report the same warning as
 `foreign_provisioned_deletion_notice` and the per-tool counts as
-`foreign_provisioned_deletions`. The warning never blocks an apply. If you see
-it and the other tool still manages those rows, do not apply.
+`foreign_provisioned_deletions`, an array of `{"tool": …, "count": …}`. Labels
+are live gateway text, so every display shows at most 64 characters of one,
+with control, bidi and zero-width characters replaced. A blank label names no
+tool. The warning never blocks an apply. If you see it and the other tool still
+manages those rows, do not apply.
 
 Deleting Nexus rows is not cleanly reversible. The published APIs answer
-`404`, and Nexus's own recovery (`POST /api/admin/gateway/repair`, then
-"Restore gateway deployment" per API) recreates each client consumer but
-revokes every credential it held, so every client must issue new keys. As
-long as the namespace stays exclusive, the next apply deletes the restored
-rows again.
+`404`. Restoring an Edge backup taken before the prune keeps client
+credentials working. Without one, Nexus's repair
+(`POST /api/admin/gateway/repair`, then "Restore gateway deployment" per API)
+recreates each client consumer but revokes every credential it held, so every
+client must issue new keys. As long as the namespace stays exclusive, the next
+apply deletes the restored rows again.
 
 To run GitForgeOps next to Nexus on one gateway:
 
-1. Give the namespace Nexus provisions into `shared` ownership. An
-   `exclusive` environment must not list it in `ownership.namespaces` (and
-   then cannot declare resources in it); owning other namespaces exclusively
-   is safe.
+1. Give the namespace Nexus provisions into `shared` ownership, with
+   `incremental` apply: `full_replace` works only with `exclusive`, so
+   changing just the mode of an environment like the `production` example
+   leaves an invalid configuration.
+
+   ```yaml
+   production:
+     overlay: production
+     apply_strategy: incremental
+     ownership:
+       mode: shared
+   ```
+
+   An `exclusive` environment must not list that namespace in
+   `ownership.namespaces` (and then cannot declare resources in it); owning
+   other namespaces exclusively is safe.
 2. Do not declare a resource Nexus created (its live row carries
    `provisioned-by: ferrum-nexus`). A declared row is reconciled to the
    repository's version, which overwrites what Nexus deployed.
@@ -117,11 +133,20 @@ To run GitForgeOps next to Nexus on one gateway:
    `gitforgeops plan --env <env>` with the new setting and check that no
    `DELETE` line carries `[provisioned-by: ferrum-nexus]` (or another tool).
 
-If an exclusive apply already deleted Nexus rows, switch the namespace to
-`shared` and merge that first, so the next apply cannot delete them again.
-Then follow the Nexus recovery in its operations guide ("Retargeting or
-rebuilding Ferrum Edge": the gateway repair, then "Restore gateway
-deployment" per API) and have each client issue new credentials.
+If an exclusive apply already deleted Nexus rows:
+
+1. Switch the environment to `shared` with `incremental` apply, as above, and
+   merge that first. Shared mode still deletes rows the ledger records as
+   applied or adopted by this repository and no longer declared, so before
+   restoring anything, check that `gitforgeops plan --env <env>` shows no
+   `DELETE` carrying `[provisioned-by: ferrum-nexus]` and that
+   `.state/<env>.json` records no Nexus row.
+2. If you have an Edge backup taken before the prune, restore it: that keeps
+   client credentials working.
+3. Otherwise follow the Nexus recovery in its operations guide ("Retargeting
+   or rebuilding Ferrum Edge": the gateway repair, then "Restore gateway
+   deployment" per API). The repair revokes the credentials of every consumer
+   it recreates, so each affected client must issue new ones.
 
 ## First apply
 
