@@ -304,6 +304,25 @@ fn the_bootstrap_explicitly_protects_production_before_secrets_are_set() {
     );
 }
 
+/// The first fenced block of the guide's step 8, raw: the sample output a
+/// successful apply prints.
+fn step_8_sample_output() -> String {
+    let raw = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/quickstart.md"),
+    )
+    .expect("read docs/quickstart.md");
+    let step = raw
+        .split_once("## 8. Approve the apply")
+        .expect("step 8 heading")
+        .1;
+    let fenced = step.split_once("```\n").expect("step 8 output fence").1;
+    fenced
+        .split_once("\n```")
+        .expect("closed step 8 output fence")
+        .0
+        .to_string()
+}
+
 #[test]
 fn the_guides_sample_apply_output_shows_the_convergence_line_the_pinned_gateway_produces() {
     // The apply mints a namespace-scoped admin token, and Ferrum Edge v0.9.16
@@ -311,13 +330,15 @@ fn the_guides_sample_apply_output_shows_the_convergence_line_the_pinned_gateway_
     // `GET /cluster` with 403 for it. The quickstart once showed a node-count
     // summary that this pairing can never print, so a first-time operator saw
     // a different line and suspected a failed convergence (issue #804).
-    let guide = guide_text();
+    let sample = step_8_sample_output();
     assert!(
-        guide.contains(gitforgeops::http_client::CONVERGENCE_NAMESPACE_BOUNDED),
-        "the sample apply output must show the namespace-bounded convergence line"
+        sample
+            .lines()
+            .any(|line| line == gitforgeops::http_client::CONVERGENCE_NAMESPACE_BOUNDED),
+        "step 8's sample output must carry the namespace-bounded convergence line verbatim:\n{sample}"
     );
     assert!(
-        !guide.contains("convergence: mode="),
-        "the sample apply output must not promise a cluster summary the scoped token cannot read"
+        !sample.contains("convergence: mode="),
+        "step 8's sample output must not promise a cluster summary the scoped token cannot read:\n{sample}"
     );
 }
