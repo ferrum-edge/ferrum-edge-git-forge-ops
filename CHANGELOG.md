@@ -7,7 +7,7 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- `diff`, `plan`, the `apply` preview and PR review now attribute every
+- `diff`, `plan`, the interactive `apply` preview and PR review now attribute every
   `DELETE` of a live row whose `provisioned-by` label names another tool
   (`[provisioned-by: ferrum-nexus]` on the line; `provisioned-by: <tool>` in
   the review's Changes table) and print a warning counting those rows per tool.

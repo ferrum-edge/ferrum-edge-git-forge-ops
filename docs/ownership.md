@@ -81,14 +81,15 @@ rows are not in your repository, so GitForgeOps classifies them as unmanaged.
   Use `shared` for any namespace another tool provisions into.
 - **`exclusive` mode** prunes them on the next apply, like any other
   undeclared row. That is the mode's contract, not a fault. The
-  `large_prune_threshold_percent` guard does not protect you: a handful of
-  Nexus rows next to a repository of a dozen resources stays under 25%.
+  `large_prune_threshold_percent` guard does not protect you once your own
+  rows are live: three Nexus rows next to twelve live declared resources are
+  20% of the prunable set, under the default 25%.
 
 The `provisioned-by` label the suite stamps (`ferrum-nexus`, `ferrum-foundry`,
 …) is attribution, not ownership, so it does not exempt a row from pruning.
 GitForgeOps does show it. When a `DELETE` would remove a row whose live
 `provisioned-by` label names a tool other than GitForgeOps, `diff`, `plan` and
-the apply preview append `[provisioned-by: <tool>]` to that line and print a
+the interactive apply preview append `[provisioned-by: <tool>]` to that line and print a
 warning that counts the rows per tool. PR review adds the label to the row in
 the Changes table and the warning to the environment banner. In
 `--format json`, `diff` and `plan` report the same warning as
