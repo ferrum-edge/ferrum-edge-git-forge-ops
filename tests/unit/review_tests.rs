@@ -2287,13 +2287,13 @@ fn a_label_is_withheld_when_the_final_scrub_would_cut_its_code_span() {
         row.ends_with("| provisioned-by: *label withheld* |"),
         "{row}"
     );
-    // An unaffected row keeps its label; the warning withholds every label.
+    // Unaffected labels stay, in the table and in the warning.
     assert!(
         published.contains("| `other` | provisioned-by: `ferrum-nexus` |"),
         "{published}"
     );
     assert!(
-        published.contains("another tool: *label withheld* (2)."),
+        published.contains("another tool: `ferrum-nexus` (1), *label withheld* (1)."),
         "{published}"
     );
 }
