@@ -3607,7 +3607,9 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             {"operation": "remove", "target": "body", "key": "attendees.pallbearer name"},
             {"operation": "remove", "target": "query", "key": "//cdn.example/profile/@id"},
             {"operation": "remove", "target": "query", "key": "https://schema.example/profile//fields@v2"},
-            {"operation": "remove", "target": "query", "key": "//cdn.example/profile//fields@v2"}
+            {"operation": "remove", "target": "query", "key": "//cdn.example/profile//fields@v2"},
+            {"operation": "remove", "target": "query", "key": "https://[2001:db8::1]//fields@v2"},
+            {"operation": "remove", "target": "query", "key": "//[2001:db8::1]//fields@v2"}
         ]),
     ));
     std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
@@ -3733,7 +3735,13 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
                                "key": "cfg_data.redis:\t//synthetic.user:transformer-0801@example.invalid"}),
             "rules.[0].key",
         ),
-        // Userinfo in a network-path reference, with no scheme.
+        // Userinfo in a network-path reference, with no scheme, bare or
+        // delimited.
+        (
+            serde_json::json!({"operation": "remove", "target": "query",
+                               "key": "('//synthetic:transformer-0801@example.invalid')"}),
+            "rules.[0].key",
+        ),
         (
             serde_json::json!({"operation": "remove", "target": "query",
                                "key": "//synthetic:transformer-0801@example.invalid"}),

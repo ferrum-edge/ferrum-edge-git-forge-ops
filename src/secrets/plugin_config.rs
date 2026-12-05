@@ -1400,46 +1400,64 @@ fn embeds_url_userinfo(text: &str, segments: bool) -> bool {
         }
     }
     // Network-path references (`//user:pass@host`, RFC 3986 §4.2): a run of
-    // two or more `/` or `\` where a reference starts: at the start of the
-    // text, after a character no URL continues with (not an RFC 3986
-    // `pchar`, `?` or `#`: a space, a quote, a bracket, a non-ASCII byte), or
-    // with `segments` at a body path segment start. A run after a scheme's
-    // colon is read above, and one inside a URL's path, query or fragment
-    // (`/profile//fields@v2`) is not an authority. A run holding a `\` only
-    // reads as one against a
-    // special base, whose authority also ends at `\`; a run of `/` alone is
-    // read with the other terminators, which find any `@` the special
-    // reading would.
+    // two or more `/` or `\` where a reference starts, outside any URL
+    // already open. A URL opens at a scheme's colon (whose authority is read
+    // above), at any slash, `?` or `#` (a relative reference's path, query or
+    // fragment: `profile//x@y`, `p?next=//x@y`), and stays open through every
+    // character a URL can hold ([`is_url_char`]: an IPv6 host's brackets, a
+    // path's parentheses and quotes, a query's `=`), so a double slash in its
+    // path, query or fragment (`https://[::1]//fields@v2`) is not an
+    // authority. A space, `"`, `<`, a non-ASCII byte and the like close it,
+    // and so does a body path segment start with `segments`. Outside a URL, a
+    // run starts a reference at the start of the text, at a segment start, or
+    // after anything but a path segment character (`(//u@h)`, `'//u@h'` and
+    // `x=//u@h` are references). A run holding a `\` only reads as one
+    // against a special base, whose authority also ends at `\`; a run of `/`
+    // alone is read with the other terminators, which find any `@` the
+    // special reading would.
+    let segment_char =
+        |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.' | b'_' | b'~' | b'%');
+    let mut open = false;
     let mut at = 0;
     while at < plain.len() {
+        let c = plain[at];
+        if c != b'/' && c != b'\\' {
+            if (segments && c == b'.') || !is_url_char(c) {
+                open = false;
+            } else if matches!(c, b':' | b'?' | b'#') {
+                open = true;
+            }
+            at += 1;
+            continue;
+        }
         let length = plain[at..]
             .iter()
             .take_while(|&&c| c == b'/' || c == b'\\')
             .count();
-        if length == 0 {
-            at += 1;
-            continue;
-        }
         let end = at + length;
-        let reference_start = at == 0 || {
-            let before = plain[at - 1];
-            (segments && before == b'.') || !continues_url(before)
-        };
-        if length >= 2 && reference_start {
+        let reference_start = length >= 2
+            && !open
+            && (at == 0 || {
+                let before = plain[at - 1];
+                (segments && before == b'.') || !segment_char(before)
+            });
+        if reference_start {
             let backslash = plain[at..end].contains(&b'\\');
             if authority_has_at(end, backslash) {
                 return true;
             }
         }
+        open = true;
         at = end;
     }
     false
 }
 
-/// Whether a URL reference can go on past `c`: an RFC 3986 `pchar`
-/// (unreserved, `%`, sub-delims, `:` or `@`), `/`, `\`, `?` or `#`.
-fn continues_url(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || b"-._~%!$&'()*+,;=:@/\\?#".contains(&c)
+/// Whether a URL can hold `c`: an RFC 3986 `pchar` (unreserved, `%`,
+/// sub-delims, `:` or `@`), `/`, `\`, `?`, `#`, or an IP-literal's `[` and
+/// `]`.
+fn is_url_char(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || b"-._~%!$&'()*+,;=:@/\\?#[]".contains(&c)
 }
 
 /// Whether `keep` holds for every segment of a body rule path, split as the
@@ -2021,6 +2039,17 @@ mod tests {
         assert!(!embeds_url_userinfo("//cdn.example/profile/@id", false));
         assert!(embeds_url_userinfo("see //user@host", false));
         assert!(embeds_url_userinfo("<//user@host>", false));
+        // Delimited references outside a URL.
+        for text in [
+            "('//user:pass@host')",
+            "\"//user@host\"",
+            "x=//user@host",
+            "(//user@host)",
+            "https://example/ //user@host",
+        ] {
+            assert!(embeds_url_userinfo(text, false), "{text}");
+            assert!(embeds_url_userinfo(text, true), "{text}");
+        }
         // A double slash inside a URL's path, query or fragment, or a
         // relative path, is not a new authority.
         for text in [
@@ -2028,6 +2057,9 @@ mod tests {
             "//cdn.example/profile//fields@v2",
             "https://schema.example/p?next=//fields@v2",
             "profile//fields@v2",
+            "https://[2001:db8::1]//fields@v2",
+            "//[2001:db8::1]//fields@v2",
+            "https://schema.example/p('//fields@v2')",
         ] {
             assert!(!embeds_url_userinfo(text, false), "{text}");
             assert!(!embeds_url_userinfo(text, true), "{text}");
@@ -2449,6 +2481,24 @@ mod tests {
                 "request_transformer",
                 serde_json::json!({"operation": "remove", "target": "query", "key": "//cdn.example/profile//fields@v2"}),
                 true,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "https://[2001:db8::1]//fields@v2"}),
+                true,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "//[2001:db8::1]//fields@v2"}),
+                true,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "('//opaque:material-0801@example.invalid')"}),
+                false,
                 true,
             ),
             // An authentication scheme inside a word is not one.
