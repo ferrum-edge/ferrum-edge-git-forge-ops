@@ -26,9 +26,11 @@ remain validated here and immutable on the protected branch
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
+import shlex
 import sys
 import tomllib
 from pathlib import Path
@@ -179,6 +181,89 @@ def pin_edge_version(pin: str) -> str | None:
 UPSTREAM_RELEASES = (
     "https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases"
 )
+
+
+def _parse_workflow(text: str) -> dict | None:
+    """Parse a workflow with the repository's strict supply-chain YAML reader."""
+    checker_path = Path(__file__).with_name("check_supply_chain.py")
+    spec = importlib.util.spec_from_file_location("_gfo_supply_chain_parser", checker_path)
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    try:
+        return module.parse_workflow(text)
+    except Exception:
+        return None
+
+
+def _active_shell_commands(script: str) -> list[list[str]]:
+    """Non-comment logical commands (joining backslash continuations) split with shlex."""
+    logical: list[str] = []
+    current = ""
+    for raw_line in script.splitlines():
+        stripped = raw_line.strip()
+        if not current and (not stripped or stripped.startswith("#")):
+            continue
+        if stripped.endswith("\\"):
+            current += " " + stripped[:-1].rstrip()
+        else:
+            current = (current + " " + stripped).strip()
+            if current:
+                logical.append(current)
+            current = ""
+    if current:
+        logical.append(current.strip())
+    commands: list[list[str]] = []
+    for line in logical:
+        try:
+            tokens = shlex.split(line, comments=True)
+        except ValueError:
+            tokens = line.split()
+        if tokens:
+            commands.append(tokens)
+    return commands
+
+
+def _has_valid_create_release_job(workflow: str) -> bool:
+    """Structurally verify release.yml publishes the GitHub Release automatically."""
+    document = _parse_workflow(workflow)
+    if not isinstance(document, dict):
+        return False
+    jobs = document.get("jobs")
+    job = jobs.get("create-release") if isinstance(jobs, dict) else None
+    if not isinstance(job, dict):
+        return False
+    if any(str(key).casefold() == "if" for key in job):
+        return False
+    if job.get("needs") != ["authorize-release", "docker"]:
+        return False
+    steps = job.get("steps")
+    if not isinstance(steps, list):
+        return False
+    found_create = False
+    found_edit = False
+    for step in steps:
+        if not isinstance(step, dict) or not isinstance(step.get("run"), str):
+            continue
+        if any(str(key).casefold() == "if" for key in step):
+            continue
+        for tokens in _active_shell_commands(step["run"]):
+            if tokens[:3] == ["gh", "release", "create"]:
+                if any(
+                    tok in ("-d", "--draft", "--draft=true")
+                    for tok in tokens[3:]
+                ):
+                    return False
+                found_create = True
+            elif tokens[:3] == ["gh", "release", "edit"]:
+                if "--draft=false" not in tokens[3:] or any(
+                    tok in ("-d", "--draft", "--draft=true")
+                    for tok in tokens[3:]
+                ):
+                    return False
+                found_edit = True
+    return found_create and found_edit
 
 
 def check(root: Path, release_ref: str | None = None) -> list[str]:
@@ -340,38 +425,8 @@ def check(root: Path, release_ref: str | None = None) -> list[str]:
     )
     if exact_gateway_arg not in workflow:
         issues.append("release lifecycle gate must use the exact tested gateway binary")
-    create_release = re.search(
-        r"^  create-release:[ \t]*\n(?P<body>(?:(?:    .*)?\n)*)",
-        workflow,
-        re.MULTILINE,
-    )
-    if create_release is None:
+    if not _has_valid_create_release_job(workflow):
         issues.append("release.yml must publish the GitHub Release automatically")
-    else:
-        body = create_release.group("body")
-        active_lines = [
-            line.strip()
-            for line in body.splitlines()
-            if line.strip() and not line.lstrip().startswith("#")
-        ]
-        job_level_if = any(
-            re.match(r"^    if\s*:", line) for line in body.splitlines()
-        )
-        create_draft = re.search(
-            r"gh release create\b(?:[^\n]*\\\n)*[^\n]*--draft\b", body
-        )
-        edit_publishes = re.search(
-            r"gh release edit\b(?:[^\n]*\\\n)*[^\n]*--draft=false\b", body
-        )
-        if (
-            "needs: [authorize-release, docker]" not in active_lines
-            or job_level_if
-            or not any(line.startswith("gh release create ") for line in active_lines)
-            or not any(line.startswith("gh release edit ") for line in active_lines)
-            or create_draft is not None
-            or edit_publishes is None
-        ):
-            issues.append("release.yml must publish the GitHub Release automatically")
     return issues
 
 

@@ -95,22 +95,25 @@ jobs:
           # revision to finish, bounded, and say which outcome happened.
           run_ids=
           for attempt in $(seq 1 40); do
-            gh api "repos/${REPO}/actions/workflows/lifecycle.yml/runs?head_sha=${RELEASE_SHA}&per_page=20" \
+            gh api "repos/${REPO}/actions/workflows/lifecycle.yml/runs?head_sha=${RELEASE_SHA}&per_page=100" \
+              --paginate --slurp \
               > "$runs_file" || {
               echo "::error::The lifecycle acceptance workflow's run history could not be read."
               exit 1
             }
-            # Every successful run, newest first. A newer run without an
-            # artifact or against a different gateway build must not hide an
-            # older certifying run for the same revision.
+            # Every successful run across all pages, newest first. A newer run
+            # without an artifact or against a different gateway build must not
+            # hide an older certifying run for the same revision.
             run_ids=$(jq -r '
-              [.workflow_runs[]? | select(.conclusion == "success")]
+              (if type == "array" then [.[].workflow_runs[]?] else [.workflow_runs[]?] end)
+              | [.[] | select(.conclusion == "success")]
               | sort_by(.updated_at) | reverse | .[].id | tostring
             ' "$runs_file")
             [ -n "$run_ids" ] && break
 
             pending=$(jq -r '
-              [.workflow_runs[]? | select(.status != "completed")] | length
+              (if type == "array" then [.[].workflow_runs[]?] else [.workflow_runs[]?] end)
+              | [.[] | select(.status != "completed")] | length
             ' "$runs_file")
             if [ "$pending" -gt 0 ]; then
               echo "Lifecycle acceptance is still running for ${RELEASE_SHA} (attempt ${attempt}/40)."
@@ -123,14 +126,19 @@ jobs:
             # or the nightly run superseded it) or skipped proved nothing
             # either way, so it counts as not run yet.
             failed=$(jq -r '
-              [.workflow_runs[]? | select(.conclusion == "failure" or .conclusion == "timed_out")]
+              (if type == "array" then [.[].workflow_runs[]?] else [.workflow_runs[]?] end)
+              | [.[] | select(.conclusion == "failure" or .conclusion == "timed_out")]
               | length
             ' "$runs_file")
             if [ "$failed" -gt 0 ]; then
               echo "::error::Lifecycle acceptance ran for ${RELEASE_SHA} and did not pass. Fix the scenarios it reported, not the gate."
               exit 1
             fi
-            if [ "$(jq -r '.total_count // 0' "$runs_file")" -gt 0 ]; then
+            total_runs=$(jq -r '
+              (if type == "array" then [.[].workflow_runs[]?] else [.workflow_runs[]?] end)
+              | length
+            ' "$runs_file")
+            if [ "$total_runs" -gt 0 ]; then
               echo "Every lifecycle acceptance run for ${RELEASE_SHA} was cancelled or skipped before it finished; dispatch the workflow for this commit (attempt ${attempt}/40)."
             else
               echo "Lifecycle acceptance has not started for ${RELEASE_SHA} yet (attempt ${attempt}/40)."
@@ -156,8 +164,8 @@ jobs:
           # completed run (ignoring cancelled/skipped) failed or timed out: a
           # newer failure for this revision must not be masked by an older pass.
           latest_failed=$(jq -r '
-            [.workflow_runs[]?
-             | select(.status == "completed" and (.conclusion == "success" or .conclusion == "failure" or .conclusion == "timed_out"))]
+            (if type == "array" then [.[].workflow_runs[]?] else [.workflow_runs[]?] end)
+            | [.[] | select(.status == "completed" and (.conclusion == "success" or .conclusion == "failure" or .conclusion == "timed_out"))]
             | sort_by(.updated_at) | reverse | .[0].conclusion // ""
           ' "$runs_file")
           if [ "$latest_failed" = "failure" ] || [ "$latest_failed" = "timed_out" ]; then
@@ -168,22 +176,36 @@ jobs:
           # First inspect every successful run's artifact for any recorded
           # failed scenario (including an attested failure merged via
           # workflow_dispatch), so no recorded failure on this SHA can be
-          # bypassed by another passing run.
+          # bypassed by another passing run. Distinguish a genuinely absent
+          # artifact from a download/API error (which fails closed).
           for run_id in $run_ids; do
             dir="acceptance/${run_id}"
-            if gh run download "$run_id" --repo "$REPO" \
-              --name "lifecycle-result-${RELEASE_SHA}" --dir "$dir" >/dev/null 2>&1; then
-              if jq -e '[.scenarios[]? | select(.status == "failed")] | length > 0' \
-                "${dir}/lifecycle-result.json" >/dev/null 2>&1; then
-                echo "### Lifecycle run ${run_id}" >> "$GITHUB_STEP_SUMMARY"
-                python3 -I .github/scripts/lifecycle_result.py verify \
-                  --result "${dir}/lifecycle-result.json" \
-                  --revision "$RELEASE_SHA" \
-                  "${gateway_args[@]}" \
-                  --summary "$GITHUB_STEP_SUMMARY" || true
-                echo "::error::Lifecycle run ${run_id} recorded a failed scenario for ${RELEASE_SHA}. Fix the failure instead of falling back to another run."
-                exit 1
+            dl_err=$(mktemp)
+            dl_status=0
+            gh run download "$run_id" --repo "$REPO" \
+              --name "lifecycle-result-${RELEASE_SHA}" --dir "$dir" \
+              >/dev/null 2>"$dl_err" || dl_status=$?
+            if [ "$dl_status" -ne 0 ]; then
+              if grep -Eiq 'no artifact matches|no valid artifacts' "$dl_err"; then
+                rm -f "$dl_err"
+                continue
               fi
+              cat "$dl_err" >&2
+              rm -f "$dl_err"
+              echo "::error::Failed to download lifecycle artifact for run ${run_id}; refusing to skip an unreadable candidate."
+              exit 1
+            fi
+            rm -f "$dl_err"
+            if jq -e '[.scenarios[]? | select(.status == "failed")] | length > 0' \
+              "${dir}/lifecycle-result.json" >/dev/null 2>&1; then
+              echo "### Lifecycle run ${run_id}" >> "$GITHUB_STEP_SUMMARY"
+              python3 -I .github/scripts/lifecycle_result.py verify \
+                --result "${dir}/lifecycle-result.json" \
+                --revision "$RELEASE_SHA" \
+                "${gateway_args[@]}" \
+                --summary "$GITHUB_STEP_SUMMARY" || true
+              echo "::error::Lifecycle run ${run_id} recorded a failed scenario for ${RELEASE_SHA}. Fix the failure instead of falling back to another run."
+              exit 1
             fi
           done
 
@@ -504,11 +526,13 @@ jobs:
             is_draft=$(jq -r '.[0].draft' <<< "$existing")
             if [ "$is_draft" != "true" ]; then
               recorded_digest=$(jq -r '
-                (.[0].body // "")
-                | [capture("Multi-arch OCI image digest[^\\n]*`(?<d>sha256:[0-9a-f]{64})`") | .d][0] // empty
+                (.[0].body // "") | gsub("\r"; "") | split("\n")
+                | map(select(test("^- \\*\\*Multi-arch OCI image digest \\(`linux/amd64`, `linux/arm64`\\):\\*\\* `sha256:[0-9a-f]{64}`$")))
+                | map(capture("`(?<d>sha256:[0-9a-f]{64})`$") | .d)
+                | if length == 1 then .[0] else "" end
               ' <<< "$existing")
               if [ -z "$recorded_digest" ] || [ "$recorded_digest" != "$IMAGE_DIGEST" ]; then
-                echo "::error::Refusing to overwrite published release ${tag}: existing digest ${recorded_digest:-<missing>} does not match ${IMAGE_DIGEST}."
+                echo "::error::Refusing to overwrite published release ${tag}: existing digest ${recorded_digest:-<missing or ambiguous>} does not match ${IMAGE_DIGEST}."
                 exit 1
               fi
             fi

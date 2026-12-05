@@ -657,7 +657,14 @@ case "$1" in
       if [ "$1" = --dir ]; then dir=$2; fi
       shift
     done
-    [ -f "$STUB_RESULTS/$id.json" ] || exit 1
+    if [ "${STUB_DOWNLOAD_ERROR_ID:-}" = "$id" ]; then
+      echo "gh: Bad Gateway (HTTP 502)" >&2
+      exit 1
+    fi
+    if [ ! -f "$STUB_RESULTS/$id.json" ]; then
+      echo "Error: no artifact matches any of the names or patterns provided" >&2
+      exit 1
+    fi
     mkdir -p "$dir"
     cp "$STUB_RESULTS/$id.json" "$dir/lifecycle-result.json"
     ;;
@@ -691,7 +698,7 @@ def release_gate_script() -> str:
 class ReleaseGateRunSelectionTests(unittest.TestCase):
     """The gate picks the newest successful run whose result certifies."""
 
-    def _gate(self, runs, results):
+    def _gate(self, runs, results, *, download_error_id="", pages=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             scripts = root / ".github/scripts"
@@ -709,8 +716,13 @@ class ReleaseGateRunSelectionTests(unittest.TestCase):
             for run_id, result in results.items():
                 lifecycle_result.save(stub_results / f"{run_id}.json", result)
             runs_path = root / "runs.json"
+            payload = (
+                [{"total_count": sum(len(p) for p in pages), "workflow_runs": p} for p in pages]
+                if pages is not None
+                else [{"total_count": len(runs), "workflow_runs": runs}]
+            )
             runs_path.write_text(
-                json.dumps({"total_count": len(runs), "workflow_runs": runs}),
+                json.dumps(payload),
                 encoding="utf-8",
             )
             summary = root / "summary.md"
@@ -727,6 +739,7 @@ class ReleaseGateRunSelectionTests(unittest.TestCase):
                     "GITHUB_OUTPUT": str(github_output),
                     "STUB_RUNS": str(runs_path),
                     "STUB_RESULTS": str(stub_results),
+                    "STUB_DOWNLOAD_ERROR_ID": str(download_error_id),
                 },
                 check=False,
                 capture_output=True,
@@ -850,6 +863,34 @@ class ReleaseGateRunSelectionTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 1, completed.stdout)
         self.assertIn("recorded a failed scenario", completed.stdout)
         self.assertNotIn("Lifecycle run 101 certifies", completed.stdout)
+        self.assertEqual(output_text, "")
+
+    def test_artifact_download_api_error_fails_closed_instead_of_falling_back(self):
+        completed, output_text = self._gate(
+            [
+                self._run(101, "2026-09-21T10:00:00Z"),
+                self._run(202, "2026-09-21T11:00:00Z"),
+            ],
+            {101: self._fresh(ci_result()), 202: self._fresh(ci_result())},
+            download_error_id=202,
+        )
+        self.assertEqual(completed.returncode, 1, completed.stdout)
+        self.assertIn("Failed to download lifecycle artifact for run 202", completed.stdout)
+        self.assertEqual(output_text, "")
+
+    def test_paginated_second_page_recorded_failure_still_blocks(self):
+        attested_fail = ci_result()
+        attest(attested_fail, operator_attestation(status=lifecycle_result.FAILED))
+        completed, output_text = self._gate(
+            [],
+            {101: self._fresh(attested_fail), 202: self._fresh(ci_result())},
+            pages=[
+                [self._run(202, "2026-09-21T11:00:00Z")],
+                [self._run(101, "2026-09-21T10:00:00Z")],
+            ],
+        )
+        self.assertEqual(completed.returncode, 1, completed.stdout)
+        self.assertIn("recorded a failed scenario", completed.stdout)
         self.assertEqual(output_text, "")
 
     def test_no_certifying_run_fails_closed(self):
@@ -1035,7 +1076,19 @@ class CreateReleaseScriptTests(unittest.TestCase):
                 "different digest",
                 f"- **Multi-arch OCI image digest (`linux/amd64`, `linux/arm64`):** `{self.OTHER_DIGEST}`\n",
             ),
-            ("missing digest label", f"Custom body with `ghcr.io/ferrum-edge/ferrum-edge-git-forge-ops@{self.OTHER_DIGEST}`\n"),
+            (
+                "prose mention only",
+                f"Previous Multi-arch OCI image digest (`linux/amd64`, `linux/arm64`): `{self.DIGEST}`\n",
+            ),
+            (
+                "two conflicting digest lines",
+                f"- **Multi-arch OCI image digest (`linux/amd64`, `linux/arm64`):** `{self.DIGEST}`\n"
+                f"- **Multi-arch OCI image digest (`linux/amd64`, `linux/arm64`):** `{self.OTHER_DIGEST}`\n",
+            ),
+            (
+                "missing digest label",
+                f"Custom body with `ghcr.io/ferrum-edge/ferrum-edge-git-forge-ops@{self.OTHER_DIGEST}`\n",
+            ),
             ("empty body", ""),
         ):
             with self.subTest(case=label):

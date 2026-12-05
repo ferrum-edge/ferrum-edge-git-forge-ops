@@ -487,9 +487,12 @@ class ReleaseBaselineTests(unittest.TestCase):
             ("missing create", original.replace("gh release create", "echo disabled")),
             ("commented create", original.replace("gh release create", "# gh release create")),
             ("disabled job", original.replace("needs: [authorize-release, docker]", "if: false\n    needs: [authorize-release, docker]")),
+            ("indented disabled job", original.replace("  create-release:\n    name: Create GitHub Release\n", "  create-release:\n      if: false\n      name: Create GitHub Release\n")),
             ("expression disabled job", original.replace("needs: [authorize-release, docker]", "if: ${{ 1 == 2 }}\n    needs: [authorize-release, docker]")),
             ("create as draft", original.replace("gh release create \"$tag\" \\", "gh release create \"$tag\" --draft \\")),
+            ("create as -d draft", original.replace("gh release create \"$tag\" \\", "gh release create \"$tag\" -d \\")),
             ("edit without draft=false", original.replace("--draft=false \\", "--draft \\")),
+            ("draft=false only in comment", original.replace("--draft=false \\", "# --draft=false\n              --latest \\")),
         ):
             with self.subTest(case=label):
                 workflow.write_text(mutated, encoding="utf-8")
