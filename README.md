@@ -48,7 +48,7 @@ repository shape.
 
 ## Development status
 
-First supported baseline: [v0.1.0](release/README.md). Support is recorded on
+First supported baseline: [v1.0.0](release/README.md). Support is recorded on
 upstream `main`, never in a copy or in a tag's own source archive:
 
 - A GitForgeOps release is supported once its finalized record exists in
@@ -355,8 +355,9 @@ fragments are covered in [Writing resources](docs/resources.md).
 
 [ferrum-contracts](https://github.com/ferrum-edge/ferrum-contracts) is Ferrum's central store for
 shared vocabularies, JSON schemas and fixtures. GitForgeOps consumes its plugin catalog,
-`provisioned-by` vocabulary and resource fixtures, and publishes its `gitforgeops-resource` schema.
-These files are pinned to `contracts-edge-0.9.21` in
+plugin-config sensitivity vocabulary, `provisioned-by` vocabulary and resource fixtures, and
+publishes its `gitforgeops-resource` schema.
+These files are pinned to `contracts-edge-1.0.1` in
 [`contracts/ferrum-contracts/PIN`](contracts/ferrum-contracts/PIN) and vendored under
 `contracts/ferrum-contracts/`.
 See the [contracts guide](docs/contracts.md) for the pin and conformance checks.
@@ -988,7 +989,7 @@ through reviewed Dependabot PRs. The runtime never runs `apt-get`;
 
 | Trigger | Tags |
 |---|---|
-| tag `v0.1.0` | `:0.1.0`, `:0.1`, `:v0.1.0`, `:latest` |
+| tag `v1.0.0` | `:1.0.0`, `:1.0`, `:v1.0.0`, `:latest` |
 
 `:latest` comes from `docker/metadata-action`'s default for a release tag.
 There is no `:main` image: publication needs a lifecycle result an operator
@@ -1105,31 +1106,35 @@ Moving the pin is one reviewed change: append the new line, then set
 gateway stage and the contracts pin to the new release
 (`check_release_baseline.py` refuses a partial move).
 
-**Edge 1.0.0 readiness (for the 1.0 pin change).** Already done ahead of the
-pin: GitForgeOps no longer models the passive-health `gateway_error_codes` and
-`split_external_local_origin_errors` fields Edge 1.0.0 removes, and every
-nested Proxy/Upstream key it emits is declared by Edge 1.0.0's `openapi.yaml`.
-Still for the pin change itself:
+**Edge 1.0.1 upgrade notes (from 0.9.x gateways).** GitForgeOps v1.0.0 pins
+Ferrum Edge v1.0.1 (no longer modeling the removed passive-health
+`gateway_error_codes` and `split_external_local_origin_errors` fields, and
+verifying every nested Proxy/Upstream key it emits against Edge v1.0.1's
+`openapi.yaml`). When upgrading an existing 0.9.x gateway to 1.0.1:
 
-- Run lifecycle jobs against a fresh 1.0.0 database, on every backend. The
+- Run lifecycle jobs against a fresh 1.0.1 database, on every backend. The
   bundled suite creates a throwaway SQLite file per run, but a gateway kept for
   acceptance (and any `LIFECYCLE_DB_URL`) must be rebuilt. On PostgreSQL, MySQL
-  and SQLite, 1.0.0 refuses a database created by a 0.9.x release on
+  and SQLite, 1.0.1 refuses a database created by a 0.9.x release on
   migration-history grounds. MongoDB is not refused that way, but it still
   needs the rebuild, because stored documents carrying removed or unknown keys
-  fail 1.0.0's strict decoding.
+  fail 1.0.1's strict decoding.
 - Before taking the migration backup on v0.9.21, clear the removed passive
   fields from live data. For an independently managed upstream, an Admin API
   `PUT` of the upstream without them is enough. For an upstream an API spec
   owns, remove both keys from the spec's `x-ferrum-upstream` extension and
   re-submit the spec with `PUT /api-specs/{id}`. A row `PUT` leaves the stored
-  spec document unchanged, and restore copies stored spec documents without
-  re-extracting them, so the old extension would fail on the next spec
-  submission to 1.0.0.
-- Edge 1.0.0 speaks ConfigSync revision 8 and refuses 0.9.21 peers, so CP and
-  DP gateways in any test or acceptance setup must run the same 1.0.0 build.
-- Move the Edge pin, contracts pin, release baseline and product version
-  together, as above.
+  spec document unchanged, and Edge 1.0.1 runs strict extension admission
+  during `POST /restore`, rejecting any stored spec whose `x-ferrum-upstream`
+  still carries a removed key before deleting any configuration. Check each
+  `GET /backup` export offline before cutover with
+  `FERRUM_NAMESPACE=<ns> ferrum-edge validate -m database --backup <file>`
+  (or `-m cp` for a control plane), using the destination deployment's
+  environment settings and target `FERRUM_NAMESPACE` (see Edge's
+  [backup and restore guide](https://github.com/ferrum-edge/ferrum-edge/blob/a2974b9f1594de32fec3722612f899946486a8ab/docs/admin_backup_restore.md#checking-a-backup-offline--ferrum-edge-validate---backup)).
+- Edge 1.0.1 speaks ConfigSync revision 10 (`1.0.1+configsync.r10`) and refuses
+  older peers, so CP and DP gateways in any test or acceptance setup must run
+  the same 1.0.1 build.
 
 `validator-pin-canary.yml` runs daily. When the pinned build no longer
 installs, the pinned binary rejects

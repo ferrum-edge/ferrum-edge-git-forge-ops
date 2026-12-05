@@ -7,6 +7,10 @@ use std::path::{Path, PathBuf};
 use gitforgeops::config::load_resources;
 use gitforgeops::config::schema::Resource;
 use gitforgeops::plugin_catalog::{BUILTIN_PLUGINS, RESERVED_PLUGIN_NAMES, RETIRED_PLUGIN_NAMES};
+use gitforgeops::secrets::{
+    plugin_config_declared_rule_paths, plugin_config_export_redacted_paths,
+    plugin_config_kafka_safe_properties,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -202,9 +206,9 @@ fn vendored_contract_files_match_the_pin_hashes() {
     } = parse_pin();
     // The adopted pin. A pin bump changes exactly these three literals (docs/contracts.md,
     // "Bumping the pin", step 4); every other test reads the live PIN or a fixed sample.
-    assert_eq!(tag, "contracts-edge-0.9.21");
-    assert_eq!(commit, "92d8da5be93ea1ece9f47729b1f7aa10ae8a7c3f");
-    assert_eq!(edge_version.as_deref(), Some("v0.9.21"));
+    assert_eq!(tag, "contracts-edge-1.0.1");
+    assert_eq!(commit, "fe3d0661d5262fb920fe44c481b73f1bd1c5df7d");
+    assert_eq!(edge_version.as_deref(), Some("v1.0.1"));
 
     let mut vendored = BTreeSet::new();
     contract_files(&contract_dir(), &contract_dir(), &mut vendored);
@@ -625,5 +629,195 @@ fn gitforgeops_resource_schema_matches_the_local_resource_envelope() {
             .into_iter()
             .map(String::from)
             .collect()
+    );
+}
+
+/// Paths GitForgeOps declares explicitly in `src/secrets/plugin_config.rs`
+/// (`rules_for`) so `import` brokers them instead of asking for a plaintext
+/// allowance; Edge redacts each of them via its credential key-name heuristic
+/// rather than an explicit `PLUGIN_SENSITIVITY_SCHEMAS` entry.
+const LOCAL_CREDENTIAL_NAME_BROKER_RULES: &[(&str, &[&str])] = &[
+    ("hmac_auth", &["redis_password"]),
+    ("jwks_auth", &["redis_password"]),
+    ("ldap_auth", &["service_account_password"]),
+    (
+        "oauth2_introspection",
+        &["providers", "*", "client_auth", "client_secret"],
+    ),
+    (
+        "oauth2_introspection",
+        &["providers", "*", "client_auth", "private_key_pem"],
+    ),
+    (
+        "oidc_relying_party",
+        &["providers", "*", "client_auth", "client_secret"],
+    ),
+    (
+        "oidc_relying_party",
+        &["providers", "*", "client_auth", "private_key_pem"],
+    ),
+    ("oidc_relying_party", &["session", "encryption_secret"]),
+    (
+        "oidc_relying_party",
+        &["session", "encryption_secret_previous"],
+    ),
+    ("soap_ws_security", &["redis_password"]),
+    (
+        "soap_ws_security",
+        &["username_token", "credentials", "*", "password"],
+    ),
+];
+
+fn sample_config_at(path: &[String], leaf: Value) -> (Value, String) {
+    let keys: Vec<String> = path
+        .iter()
+        .map(|segment| {
+            if segment == "*" {
+                "sample".to_string()
+            } else {
+                segment.clone()
+            }
+        })
+        .collect();
+    let config = keys.iter().rev().fold(leaf, |inner, key| {
+        let mut map = serde_json::Map::new();
+        map.insert(key.clone(), inner);
+        Value::Object(map)
+    });
+    (config, keys.join("."))
+}
+
+#[test]
+fn local_plugin_config_sensitivity_matches_the_pinned_contract() {
+    let contract = json("vocabularies/plugin-config-sensitivity.json");
+    let plugins = contract["plugins"]
+        .as_array()
+        .expect("sensitivity plugins array");
+
+    let mut vocab_plugins = BTreeSet::new();
+    let mut vocab_rules: BTreeSet<(String, Vec<String>)> = BTreeSet::new();
+    let mut vocab_sensitivities: Vec<(String, Vec<String>, String)> = Vec::new();
+    for plugin in plugins {
+        let name = plugin["name"]
+            .as_str()
+            .expect("sensitivity plugin name")
+            .to_string();
+        assert!(
+            vocab_plugins.insert(name.clone()),
+            "duplicate plugin in sensitivity vocabulary: {name}"
+        );
+        for rule in plugin["rules"].as_array().expect("plugin rules array") {
+            let path: Vec<String> = rule["path"]
+                .as_array()
+                .expect("rule path array")
+                .iter()
+                .map(|segment| segment.as_str().expect("path segment").to_string())
+                .collect();
+            let sensitivity = rule["sensitivity"]
+                .as_str()
+                .expect("rule sensitivity")
+                .to_string();
+            assert!(
+                vocab_rules.insert((name.clone(), path.clone())),
+                "duplicate rule in sensitivity vocabulary: {name} {path:?}"
+            );
+            vocab_sensitivities.push((name.clone(), path, sensitivity));
+        }
+    }
+
+    let builtin_plugins: BTreeSet<String> = BUILTIN_PLUGINS
+        .iter()
+        .map(|plugin| plugin.name.to_string())
+        .collect();
+    assert_eq!(
+        vocab_plugins, builtin_plugins,
+        "sensitivity vocabulary plugins must match BUILTIN_PLUGINS in both directions"
+    );
+
+    let mut local_rules: BTreeSet<(String, Vec<String>)> = BTreeSet::new();
+    for plugin in BUILTIN_PLUGINS {
+        for path in plugin_config_declared_rule_paths(plugin.name) {
+            let owned_path: Vec<String> = path.iter().copied().map(str::to_string).collect();
+            assert!(
+                local_rules.insert((plugin.name.to_string(), owned_path.clone())),
+                "duplicate local sensitivity rule: {} {owned_path:?}",
+                plugin.name
+            );
+        }
+    }
+    for &(plugin, path) in LOCAL_CREDENTIAL_NAME_BROKER_RULES {
+        let key = (
+            plugin.to_string(),
+            path.iter().copied().map(str::to_string).collect(),
+        );
+        assert!(
+            local_rules.remove(&key),
+            "LOCAL_CREDENTIAL_NAME_BROKER_RULES entry is no longer declared locally: {key:?}"
+        );
+    }
+
+    assert_eq!(
+        local_rules.difference(&vocab_rules).collect::<Vec<_>>(),
+        Vec::<&(String, Vec<String>)>::new(),
+        "local plugin_config rules absent from pinned sensitivity vocabulary"
+    );
+    assert_eq!(
+        vocab_rules.difference(&local_rules).collect::<Vec<_>>(),
+        Vec::<&(String, Vec<String>)>::new(),
+        "pinned sensitivity vocabulary rules missing from local plugin_config rules"
+    );
+
+    // Exercise every pinned rule against export_redacted_paths so a rule
+    // cannot be declared without actually classifying the corresponding site.
+    for (plugin, path, sensitivity) in vocab_sensitivities {
+        if sensitivity == "KafkaProducerProperties" {
+            let config = serde_json::json!({
+                "producer_config": {
+                    "acks": "all",
+                    "sasl.password": "sample-operator-value-0123456789",
+                }
+            });
+            let sites = plugin_config_export_redacted_paths(&plugin, &config);
+            assert!(
+                sites.contains("producer_config.sasl.password"),
+                "{plugin} must redact non-allowlisted Kafka producer properties: {sites:?}"
+            );
+            assert!(
+                !sites.contains("producer_config.acks"),
+                "{plugin} must leave allowlisted Kafka producer properties visible: {sites:?}"
+            );
+            continue;
+        }
+        let (config, expected) = sample_config_at(
+            &path,
+            Value::String("sample-operator-value-0123456789".to_string()),
+        );
+        let sites = plugin_config_export_redacted_paths(&plugin, &config);
+        assert!(
+            sites.contains(&expected),
+            "pinned sensitivity rule {plugin} {path:?} ({sensitivity}) is not in export_redacted_paths: {sites:?}"
+        );
+    }
+
+    let vocab_kafka: BTreeSet<String> = contract["kafka_safe_producer_properties"]
+        .as_array()
+        .expect("kafka_safe_producer_properties array")
+        .iter()
+        .map(|value| value.as_str().expect("kafka safe property").to_string())
+        .collect();
+    let local_kafka_slice = plugin_config_kafka_safe_properties();
+    let local_kafka: BTreeSet<String> = local_kafka_slice
+        .iter()
+        .copied()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        local_kafka.len(),
+        local_kafka_slice.len(),
+        "KAFKA_SAFE_PROPERTIES must not contain duplicates"
+    );
+    assert_eq!(
+        local_kafka, vocab_kafka,
+        "KAFKA_SAFE_PROPERTIES must match kafka_safe_producer_properties in both directions"
     );
 }

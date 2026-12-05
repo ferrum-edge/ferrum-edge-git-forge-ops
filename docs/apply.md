@@ -334,7 +334,7 @@ capability refuses the operation that needs it. Ordinary diff, plan, review and
 viewer drift reads retain their current endpoints and explain these runtime
 requirements. The conditional API owner contract was published at Edge
 `c764084b3b51c3f7ffde268c039688d35e49c553`. The paired gateway is published
-v0.9.21, with exact binary and image pins in the
+v1.0.1, with exact binary and image pins in the
 [release baseline](../release/baseline.json). The release gate requires
 GitForgeOps enforcement qualification against those bytes; each published
 release's record in
@@ -349,14 +349,18 @@ Edge operator changes to review:
 than deleted),
 [v0.9.19](https://github.com/ferrum-edge/ferrum-edge/blob/510ce7121c3d9754110d330a30a3bd9b7a7b278e/docs/upgrade_guide.md#upgrading-to-0919)
 (refuses several plugin configurations v0.9.17 accepted; requires
-`expected_proxy_ids` on PluginConfig writes) and
+`expected_proxy_ids` on PluginConfig writes),
 [v0.9.20](https://github.com/ferrum-edge/ferrum-edge/blob/e4a606a00352674daaef08636e3e359e6c48ba18/docs/upgrade_guide.md#upgrading-to-0920)
 (plugin configs reject unknown keys in nested objects; stalled proxy clients
-are cut after `FERRUM_HTTP_CLIENT_WRITE_TIMEOUT_SECONDS`) and
+are cut after `FERRUM_HTTP_CLIENT_WRITE_TIMEOUT_SECONDS`),
 [v0.9.21](https://github.com/ferrum-edge/ferrum-edge/blob/f9915358c8032214f4034a17c28cdf72d14006c3/docs/upgrade_guide.md#upgrading-to-0921)
 (removes `Proxy.pool_max_requests_per_connection` and deprecated plugin
 options; `/restore` accepts only `api_specs.section_version: "2"`; viewer-key
-reads get no `ETag`).
+reads get no `ETag`), and
+[v1.0.0 / v1.0.1](https://github.com/ferrum-edge/ferrum-edge/blob/a2974b9f1594de32fec3722612f899946486a8ab/docs/upgrade_guide.md#upgrading-to-101)
+(freezes the `V001` core SQL baseline so 0.9.x databases rebuild from a logical
+backup; removes `health_checks.passive.gateway_error_codes` and
+`split_external_local_origin_errors`; bumps ConfigSync to `1.0.1+configsync.r10`).
 
 **Proxies and their plugins.** Ferrum Edge rewrites a proxy's association list
 itself when a scoped plugin is created, retargeted or removed. A proxy this
