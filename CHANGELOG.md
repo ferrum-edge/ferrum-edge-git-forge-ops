@@ -12,8 +12,10 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   per row without a `provisioned-by` label, `diff` shows the label as its only
   change (`labels: null -> {"provisioned-by":"ferrum-edge-git-forge-ops"}`),
   the first apply reports those rows as `N updated`, and `Adopted M` counts
-  only rows that already carry `provisioned-by`. The guide now runs `plan` and
-  an admin-backed `diff` with the credential bundle exported, accepts a label
+  only rows that already carry `provisioned-by`. The guide now previews with
+  the `shared`/`incremental` settings the first apply uses, runs `plan` and an
+  admin-backed `diff` with the credential bundle exported against a fresh live
+  read, accepts a label
   `MODIFY` only when it adds `provisioned-by` and keeps every existing label,
   and confirms every imported row is in the ledger: `updated + adopted` equals
   the import total when the apply changed only those rows (#805).
