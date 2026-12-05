@@ -3579,7 +3579,12 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             {"operation": "add", "target": "header", "key": "x-api-key",
              "value": "synthetic-transformer-credential-0801"},
             {"operation": "rename", "target": "query", "key": "apikey", "new_key": "api_key"},
-            {"operation": "remove", "target": "query", "key": "search term"}
+            {"operation": "remove", "target": "query", "key": "search term"},
+            // The gateway accepts any query name without CR or LF, the empty
+            // name (a `?=value` pair) included.
+            {"operation": "remove", "target": "query", "key": ""},
+            {"operation": "rename", "target": "query", "key": "q", "new_key": ""},
+            {"operation": "remove", "target": "query", "key": "page\tsize"}
         ]),
     ));
     std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
@@ -3674,6 +3679,31 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             serde_json::json!({"operation": "rename", "target": "body", "key": "auth.token"}),
             "rules.[0].key",
         ),
+        // A credential shape inside a body path: a nested field named like a
+        // GitHub token, and a JWT split by `\.` escapes in a destination.
+        (
+            serde_json::json!({"operation": "remove", "target": "body",
+                               "key": "user.ghp_0123456789abcdefghijABCDEFGHIJ012345"}),
+            "rules.[0].key",
+        ),
+        (
+            serde_json::json!({"operation": "rename", "target": "body", "key": "auth.id",
+                               "new_key": "auth.eyJhbGciOiJub25lIn0\\.eyJzdWIiOiJ0cmFuc2Zvcm1lciJ9\\.c3ludGhldGlj"}),
+            "rules.[0].new_key",
+        ),
+        // A rule the gateway refuses: a header add without its `value`, a
+        // body rename carrying `value: null`.
+        (
+            serde_json::json!({"operation": "add", "target": "header",
+                               "key": "synthetic-transformer-credential-0801"}),
+            "rules.[0].key",
+        ),
+        (
+            serde_json::json!({"operation": "rename", "target": "body",
+                               "key": "auth.synthetic-transformer-credential-0801",
+                               "new_key": "auth.id", "value": null}),
+            "rules.[0].key",
+        ),
     ] {
         let mut config = make_test_config();
         config.plugin_configs.push(plugin(
@@ -3697,5 +3727,15 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             "{error}"
         );
         assert!(!output.exists());
+
+        // The plan-time security scan blocks the same literal.
+        let findings = gitforgeops::diff::security::audit_security(&config);
+        let blockers = gitforgeops::diff::security::security_blockers(&findings);
+        assert!(
+            blockers
+                .iter()
+                .any(|finding| finding.message.contains("Literal plugin-config secret")),
+            "{rule}: {blockers:#?}"
+        );
     }
 }

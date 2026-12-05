@@ -1073,6 +1073,48 @@ pub(crate) fn has_credential_shape(text: &str) -> bool {
     redact_credential_shapes(text) != text
 }
 
+/// GitHub token prefixes, each followed by at least 16 token characters.
+const GITHUB_TOKEN_PREFIXES: [&str; 6] = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"];
+
+/// Whether one of the credential shapes [`redact_credential_shapes`]
+/// recognizes appears anywhere in `text`, including inside a longer word or
+/// split by backslash escapes, which the display sink's word boundaries miss:
+/// `field.ghp_…`, `a.eyJ….eyJ….…`, `eyJ…\.eyJ…\.…`, `x.Bearer token`.
+/// Stricter than [`has_credential_shape`], for callers that exempt a string
+/// from secret handling only when it carries none of them.
+pub(crate) fn embeds_credential_shape(text: &str) -> bool {
+    let flat: String = text.chars().filter(|&c| c != '\\').collect();
+    let base64url = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    let jwt = flat.match_indices("eyJ").any(|(at, _)| {
+        let run = flat[at..]
+            .split(|c: char| !base64url(c) && c != '.')
+            .next()
+            .unwrap_or_default();
+        run.split('.')
+            .take(3)
+            .filter(|part| !part.is_empty())
+            .count()
+            == 3
+    });
+    let github = GITHUB_TOKEN_PREFIXES.iter().any(|prefix| {
+        flat.match_indices(prefix).any(|(at, _)| {
+            flat[at + prefix.len()..]
+                .chars()
+                .take_while(|&c| c.is_ascii_alphanumeric() || c == '_')
+                .count()
+                >= 16
+        })
+    });
+    // ASCII lowercasing keeps byte offsets.
+    let lower = flat.to_ascii_lowercase();
+    let bearer = lower.match_indices("bearer").any(|(at, _)| {
+        let rest = &lower[at + "bearer".len()..];
+        let word = rest.trim_start_matches([' ', '\t']);
+        word.len() < rest.len() && word.chars().next().is_some_and(|c| !c.is_whitespace())
+    });
+    jwt || github || bearer
+}
+
 /// Replace credential-shaped words with [`REDACTION`]: the word after a
 /// `Bearer` scheme, a JWT (`eyJ…` in three dot-separated parts, which is what
 /// the admin client sends), and a GitHub token by its documented prefix.
@@ -1090,7 +1132,7 @@ pub fn redact_credential_shapes(text: &str) -> String {
     fn is_credential_shaped(word: &str) -> bool {
         let jwt =
             word.starts_with("eyJ") && word.split('.').filter(|part| !part.is_empty()).count() == 3;
-        let github = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"]
+        let github = GITHUB_TOKEN_PREFIXES
             .iter()
             .any(|prefix| word.starts_with(prefix) && word.len() >= prefix.len() + 16);
         jwt || github

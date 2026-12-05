@@ -1343,12 +1343,16 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
   and `response_transformer` `rules[].key` and a `rename` rule's `new_key`,
   `mesh_route_dispatch` `rules[].request_transform[].key`; exact spellings in
   arrays of rule objects only) from the key-name heuristic, but only for a
-  `target`/`operation` that plugin accepts and a string in that target's name
-  syntax (`is_rule_name`: `HeaderName::from_bytes` for headers; query names
-  and body paths with no control characters or whitespace but spaces, body
-  paths without an empty segment or, in a rename, an index; a rename needs
-  both names valid; never URL userinfo or a `display::has_credential_shape`
-  word) (#801); their sibling `value` is still judged.
+  rule the gateway would load (`transformer_rule_shape`,
+  `route_transform_is_well_formed`: known fields only, an accepted
+  `target`/`operation`, the operation's required fields present and forbidden
+  ones absent) and a string in that target's name syntax (`is_rule_name`:
+  `HeaderName::from_bytes` for headers; query names without CR/LF, empty
+  included; body paths with no control characters or whitespace but spaces,
+  no empty segment or, in a rename, an index; a rename needs both names valid;
+  never URL userinfo or a credential shape anywhere in it,
+  `display::embeds_credential_shape`) (#801); their sibling `value` is still
+  judged. Shape checks only: Edge's own rule checks still run in `validate`.
   `export_redacted_paths` keeps each `key` there as a site, because Edge's
   `/config/export` name heuristic fingerprints any field spelled `key`.
 - Custom plugins: heuristic matches are brokered; unflagged strings need review.

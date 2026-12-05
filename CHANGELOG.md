@@ -13,14 +13,21 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and a `mesh_route_dispatch` request transform's `key`, name the header,
   query parameter or body field the rule acts on, but the builtin key-name
   heuristic flagged them because the field is called `key`. Those name fields
-  are now exempt from that heuristic only where the gateway reads them as
-  names: a rule with a `target` and `operation` the plugin accepts, and a
-  valid header name, or a query name or well-formed body field path (ordinary
-  spaces allowed, no other whitespace or control characters); a rename needs
-  both of its names valid. A name holding URL userinfo or a recognizable
-  credential shape (a JWT, a GitHub token, a word after `Bearer`), an invalid
+  are now exempt from that heuristic only where the rule has the shape the
+  gateway loads: only the rule fields that plugin accepts, a `target` and
+  `operation` it accepts, the fields that operation requires and none it
+  forbids (an `add` or `update` has a `value`, a `rename` a `new_key` and no
+  `value`), and a valid header name, a query name without CR or LF, or a
+  well-formed body field path (ordinary spaces allowed, no other whitespace or
+  control characters); a rename needs both of its names valid. A mesh request
+  transform may omit `target`, which defaults to `header`. A name holding URL
+  userinfo or a recognizable credential shape (a JWT, a GitHub token, a word
+  after `Bearer`) anywhere in it, including inside a body path segment or
+  split by its `\.` escapes, a rule the gateway would refuse, an invalid
   header name or a malformed body path still needs the allowance and is still
-  a literal-secret finding. A credential with no recognizable shape pasted
+  a literal-secret finding. These are shape checks: the gateway's own rules,
+  such as refusing a gateway-owned header destination, are still applied when
+  `validate` loads the config. A credential with no recognizable shape pasted
   into a name field cannot be told from a name. Value handling is
   unchanged; only ordinary rule names stop requiring
   `--allow-plaintext-plugin-config` (another field of the same plugin still
