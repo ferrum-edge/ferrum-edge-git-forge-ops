@@ -27,16 +27,15 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   HTTP `Basic` credential) anywhere in it, including split by body path `\.`
   escapes, a rule that fails these local shape checks, an invalid header name
   or a malformed body path still needs the allowance and is still a
-  literal-secret finding. A rule name holding the gateway's export redaction
-  (a complete `hmac-sha256:` fingerprint, as a viewer export writes for every
-  `key`, or a `[REDACTED]`, `[REDACTED_PATH]`, `[REDACTED_QUERY]` or
-  `[REDACTED_FRAGMENT]` marker) is refused before anything is written, with or
-  without the allowance: the original name cannot be recovered, so import from
-  an unredacted `GET /backup`. The gateway's own rules, such as refusing a
-  gateway-owned header destination, are not repeated here; `validate` applies
-  them when it loads the config. A credential with no recognizable shape
-  pasted into a name field cannot be told from a name. Value handling is
-  unchanged; only ordinary rule names stop requiring
+  literal-secret finding. A rule name that is wholly the gateway's export
+  redaction (a complete `hmac-sha256:` fingerprint, as a viewer export writes
+  for every `key`, or the `[REDACTED]` marker) is refused before anything is
+  written, with or without the allowance: the original name cannot be
+  recovered, so import from an unredacted `GET /backup`. The gateway's own
+  rules, such as refusing a gateway-owned header destination, are not repeated
+  here; `validate` applies them when it loads the config. A credential with no
+  recognizable shape pasted into a name field cannot be told from a name.
+  Value handling is unchanged; only ordinary rule names stop requiring
   `--allow-plaintext-plugin-config` (another field of the same plugin still
   can). Viewer drift checks still treat each `key` as the fingerprinted site
   Edge's `/config/export` makes it.

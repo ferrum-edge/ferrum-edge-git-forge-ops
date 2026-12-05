@@ -964,32 +964,55 @@ fn reject_import_trigger_placeholders(config: &GatewayConfig) -> crate::error::R
 /// would make the rule act on the fingerprint, so no plaintext allowance
 /// accepts it (#801). Names paths, never values.
 fn reject_import_redacted_rule_names(config: &GatewayConfig) -> crate::error::Result<()> {
-    let mut found = Vec::new();
+    let mut message = String::new();
+    let mut listed = 0usize;
+    let mut omitted = 0usize;
     for plugin in config
         .plugin_configs
         .iter()
         .filter(|plugin| plugin.api_spec_id.is_none())
     {
-        for path in crate::secrets::plugin_config::redacted_rule_name_paths(
+        let paths = crate::secrets::plugin_config::redacted_rule_name_paths(
             &plugin.plugin_name,
             &plugin.config,
-        ) {
-            found.push(format!(
-                "plugin '{}' ({}) config.{path}",
-                plugin.id, plugin.plugin_name
-            ));
+        );
+        if paths.is_empty() {
+            continue;
         }
+        if listed == MAX_PATHS_PER_PLUGIN {
+            omitted += 1;
+            continue;
+        }
+        listed += 1;
+        let mut shown = paths
+            .iter()
+            .take(MAX_PATHS_PER_PLUGIN)
+            .map(|path| format!("config.{path}"))
+            .collect::<Vec<_>>();
+        if paths.len() > MAX_PATHS_PER_PLUGIN {
+            shown.push(format!("[{} more]", paths.len() - MAX_PATHS_PER_PLUGIN));
+        }
+        message.push_str(&format!(
+            "\n  PluginConfig {} ({}, plugin_name={}): {}",
+            diagnostic_metadata(&plugin.id),
+            diagnostic_metadata(&plugin.namespace),
+            diagnostic_metadata(&plugin.plugin_name),
+            shown.join(", ")
+        ));
     }
-    if found.is_empty() {
+    if listed == 0 {
         return Ok(());
     }
+    if omitted > 0 {
+        message.push_str(&format!("\n  [{omitted} more PluginConfigs]"));
+    }
     Err(crate::error::Error::Config(format!(
-        "refusing to import: these rule names hold a value Ferrum Edge redacted on export \
-         (a key fingerprint or [REDACTED] marker), not the name the rule acts on: {}. \
+        "refusing to import: these rule names are a value Ferrum Edge redacted on export \
+         (a key fingerprint or the [REDACTED] marker), not the name the rule acts on. \
          The original names cannot be recovered from this input, and \
          --allow-plaintext-plugin-config does not accept them. Import from an unredacted \
-         backup instead (`GET /backup` with the admin credential). Nothing has been written.",
-        found.join(", ")
+         backup instead (`GET /backup` with the admin credential). Nothing has been written.\
+         {message}"
     )))
 }
 

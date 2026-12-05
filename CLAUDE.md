@@ -1354,10 +1354,10 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
   body path the part after a `.`; other schemes need `//`) or a credential
   shape anywhere in it, `display::embeds_credential_shape`, which finds
   compact JOSE by decoding each part for an `alg` member name, escapes
-  included, and `Basic` + base64 of `user:pass`). A rule name carrying a
-  complete `hmac-sha256:` fingerprint or an exact Edge `[REDACTED…]` marker
-  (`redacted_rule_name_paths`) is refused by import before staging, with no
-  allowance (#801); their sibling `value` is still judged. Shape checks only: Edge's own rule checks still run in `validate`.
+  included, and `Basic` + base64 of `user:pass`). A rule name that is
+  wholly a `hmac-sha256:` fingerprint or `[REDACTED]` (Edge's name
+  projection replaces the whole field; `redacted_rule_name_paths`) is
+  refused by import before staging, with no allowance (#801); their sibling `value` is still judged. Shape checks only: Edge's own rule checks still run in `validate`.
   `export_redacted_paths` keeps each `key` there as a site, because Edge's
   `/config/export` name heuristic fingerprints any field spelled `key`.
 - Custom plugins: heuristic matches are brokered; unflagged strings need review.

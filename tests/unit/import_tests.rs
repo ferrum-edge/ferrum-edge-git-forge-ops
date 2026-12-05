@@ -3596,9 +3596,11 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             {"operation": "remove", "target": "query", "key": "https://schema.example\\profile\\@id"},
             {"operation": "remove", "target": "query", "key": "sftp:owner@example.invalid"},
             {"operation": "remove", "target": "query", "key": "web+https:owner@example.invalid"},
-            // A bracketed name that only shares a prefix with a redaction
-            // marker.
-            {"operation": "remove", "target": "query", "key": "labels[REDACTED_COUNT]"}
+            // Bracketed names that only contain or share a prefix with a
+            // redaction marker: Edge redacts these fields whole.
+            {"operation": "remove", "target": "query", "key": "labels[REDACTED_COUNT]"},
+            {"operation": "remove", "target": "query", "key": "labels[REDACTED_QUERY]"},
+            {"operation": "remove", "target": "query", "key": "user.[REDACTED]"}
         ]),
     ));
     std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
@@ -3812,7 +3814,7 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             "config.rules.[0].key",
         ),
         (
-            serde_json::json!({"operation": "remove", "target": "body", "key": "user.[REDACTED]"}),
+            serde_json::json!({"operation": "remove", "target": "query", "key": "[REDACTED]"}),
             "config.rules.[0].key",
         ),
         (
@@ -3849,4 +3851,37 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             assert!(!output.exists() && !bundle.exists());
         }
     }
+    // The refusal is bounded: paths are capped per plugin with a count of
+    // the rest, and a backup-sourced ID is sanitized once, not copied raw.
+    let fingerprint =
+        "hmac-sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let rules: Vec<_> = (0..60)
+        .map(|_| serde_json::json!({"operation": "remove", "target": "query", "key": fingerprint}))
+        .collect();
+    let mut config = make_test_config();
+    config.plugin_configs.push(plugin(
+        "bulk\nINJECTED line",
+        "request_transformer",
+        serde_json::json!(rules),
+    ));
+    std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
+    let output = destination.path().join("bounded");
+    let error = gitforgeops::import::from_file::import_from_file(
+        &backup_path,
+        &output,
+        None,
+        &strict_passthrough(),
+        &[],
+    )
+    .expect_err("redacted rule names are refused")
+    .to_string();
+    assert!(
+        error.contains("unredacted backup")
+            && error.contains("config.rules.[49].key")
+            && !error.contains("config.rules.[50].key")
+            && error.contains("[10 more]")
+            && !error.contains("\nINJECTED"),
+        "{error}"
+    );
+    assert!(!output.exists());
 }

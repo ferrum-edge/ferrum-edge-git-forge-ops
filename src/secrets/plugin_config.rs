@@ -1223,8 +1223,8 @@ enum NameSyntax {
 /// boundaries ([`embeds_url_userinfo`]; on a body path both as written and
 /// with its escapes decoded, and from each segment start, since a parent
 /// field prefix or a dot in the userinfo can hide it otherwise). A string
-/// carrying the gateway's export redaction (a complete `hmac-sha256:`
-/// fingerprint or one of its `[REDACTED…]` markers) is refused too: a viewer
+/// that is the gateway's export redaction (a complete `hmac-sha256:`
+/// fingerprint or the `[REDACTED]` marker, as the whole value) is refused too: a viewer
 /// export fingerprints every `key`, and importing one must not turn the
 /// fingerprint into a name (import refuses those outright, see
 /// [`redacted_rule_name_paths`]).
@@ -1234,7 +1234,7 @@ fn is_rule_name(text: &str, syntax: NameSyntax) -> bool {
     let body = syntax == NameSyntax::BodyPath;
     if embeds_url_userinfo(text, body)
         || crate::display::embeds_credential_shape(text)
-        || carries_export_redaction(text)
+        || is_export_redaction(text)
     {
         return false;
     }
@@ -1248,34 +1248,20 @@ fn is_rule_name(text: &str, syntax: NameSyntax) -> bool {
     }
 }
 
-/// The bracketed placeholders Ferrum Edge writes in place of a redacted
-/// value or URL part in an export or backup.
-const EXPORT_REDACTION_MARKERS: [&str; 4] = [
-    "[REDACTED]",
-    "[REDACTED_PATH]",
-    "[REDACTED_QUERY]",
-    "[REDACTED_FRAGMENT]",
-];
-
-/// Whether `text` carries what Ferrum Edge writes in place of a redacted
-/// value in an export or backup: a complete `hmac-sha256:<64 lowercase hex>`
-/// fingerprint or one of the [`EXPORT_REDACTION_MARKERS`], anywhere in it.
-/// A string that only shares a prefix with one (`labels[REDACTED_COUNT]`,
-/// `hmac-sha256:` alone) is not.
-fn carries_export_redaction(text: &str) -> bool {
-    let prefix = crate::config_export::FINGERPRINT_PREFIX;
-    EXPORT_REDACTION_MARKERS
-        .iter()
-        .any(|marker| text.contains(marker))
-        || text.match_indices(prefix).any(|(at, _)| {
-            text.get(at..at + prefix.len() + 64)
-                .is_some_and(crate::config_export::is_fingerprint)
-        })
+/// Whether a rule-name field is what Ferrum Edge writes in its place when
+/// an export or backup redacts it: Edge's name projection replaces the whole
+/// field, with a complete `hmac-sha256:<64 lowercase hex>` fingerprint in a
+/// viewer export or the `[REDACTED]` marker otherwise. Only the whole value
+/// counts: a name that merely contains either (`labels[REDACTED]`,
+/// `labels[REDACTED_QUERY]`) is a literal name Edge would not emit at these
+/// paths, and an unredacted backup would hold it unchanged.
+fn is_export_redaction(text: &str) -> bool {
+    text == super::scrubber::REDACTION || crate::config_export::is_fingerprint(text)
 }
 
 /// Rule-name fields of a `request_transformer`, `response_transformer` or
-/// `mesh_route_dispatch` config that hold the gateway's export redaction
-/// ([`carries_export_redaction`]), rendered as `rules.[0].key`, whatever the
+/// `mesh_route_dispatch` config that are the gateway's export redaction
+/// ([`is_export_redaction`]), rendered as `rules.[0].key`, whatever the
 /// rule's shape. A viewer export fingerprints every rule `key`: the original
 /// name cannot be recovered from it, and publishing the fingerprint would
 /// replace the name, so import refuses these outright, with or without
@@ -1283,7 +1269,7 @@ fn carries_export_redaction(text: &str) -> bool {
 pub(crate) fn redacted_rule_name_paths(plugin_name: &str, config: &Value) -> Vec<String> {
     let mut found = Vec::new();
     let mut check = |rule: &Map<String, Value>, field: &str, at: String| {
-        if rule_text(rule, field).is_some_and(carries_export_redaction) {
+        if rule_text(rule, field).is_some_and(is_export_redaction) {
             found.push(format!("{at}.{field}"));
         }
     };
@@ -2375,17 +2361,24 @@ mod tests {
             ),
             (
                 "response_transformer",
-                serde_json::json!({"operation": "remove", "target": "body", "key": "user.[REDACTED]"}),
+                serde_json::json!({"operation": "remove", "target": "body", "key": "[REDACTED]"}),
                 false,
+                true,
+            ),
+            // Edge replaces the whole field: a name that only contains a
+            // marker, or shares a prefix with one, is not the redaction.
+            (
+                "response_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "user.[REDACTED]"}),
+                true,
                 true,
             ),
             (
                 "request_transformer",
-                serde_json::json!({"operation": "remove", "target": "query", "key": "path[REDACTED_QUERY]"}),
-                false,
+                serde_json::json!({"operation": "remove", "target": "query", "key": "labels[REDACTED_QUERY]"}),
+                true,
                 true,
             ),
-            // A shared prefix alone is not the redaction.
             (
                 "request_transformer",
                 serde_json::json!({"operation": "remove", "target": "query", "key": "labels[REDACTED_COUNT]"}),
