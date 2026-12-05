@@ -3588,7 +3588,9 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             // name (a `?=value` pair) included.
             {"operation": "remove", "target": "query", "key": ""},
             {"operation": "rename", "target": "query", "key": "q", "new_key": ""},
-            {"operation": "remove", "target": "query", "key": "page\tsize"}
+            {"operation": "remove", "target": "query", "key": "page\tsize"},
+            // An `@` in a URL path is not userinfo.
+            {"operation": "remove", "target": "query", "key": "https://schema.example/profile/@id"}
         ]),
     ));
     std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
@@ -3706,6 +3708,18 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
         (
             serde_json::json!({"operation": "remove", "target": "body",
                                "key": "cfg.https:synthetic.transformer:credential-0801@example"}),
+            "rules.[0].key",
+        ),
+        // ... for any scheme, with a tab a URL parser drops.
+        (
+            serde_json::json!({"operation": "remove", "target": "body",
+                               "key": "cfg_data.redis:\t//synthetic.user:transformer-0801@example.invalid"}),
+            "rules.[0].key",
+        ),
+        // A JWT whose `alg` member name is written with JSON escapes.
+        (
+            serde_json::json!({"operation": "remove", "target": "header",
+                               "key": "eyJcdTAwNjFsXHUwMDY3Ijoibm9uZSJ9.eyJzdWIiOiJ4In0."}),
             "rules.[0].key",
         ),
         // A JWT whose protected header starts with JSON whitespace, as a

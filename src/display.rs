@@ -1076,10 +1076,11 @@ const GITHUB_TOKEN_PREFIXES: [&str; 6] = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"
 /// `field.ghp_…`, `a.eyJ….eyJ….…`, `eyJ…\.eyJ…\.…`, `x.Bearer token`.
 /// A JWT or other compact JOSE value (JWS or JWE, signature or encrypted key
 /// possibly empty) is recognized by its protected header, which must name
-/// its `alg` ([`embeds_compact_jose`]), so an identifier such as
+/// its `alg`, however the JSON spells it ([`embeds_compact_jose`]), so an
+/// identifier such as
 /// `keyJSON.user.name` is not one. For callers that exempt a string from
 /// secret handling only when it carries none of these. Linear in the length
-/// of `text`, with no allocation beyond two copies of it.
+/// of `text`, allocating two copies of it and one decode buffer.
 pub(crate) fn embeds_credential_shape(text: &str) -> bool {
     let flat: String = text.chars().filter(|&c| c != '\\').collect();
     let github = GITHUB_TOKEN_PREFIXES.iter().any(|prefix| {
@@ -1102,34 +1103,87 @@ pub(crate) fn embeds_credential_shape(text: &str) -> bool {
     github || bearer || embeds_compact_jose(&flat)
 }
 
-/// The base64url encodings of the JSON key `"alg"` at each of the three byte
-/// alignments, keeping only the characters `"alg"` alone determines. Every
-/// JWS and JWE protected header names its `alg`, so its encoding contains
-/// one of these wherever the header starts and whatever whitespace or key
-/// order the JSON uses.
-const ENCODED_ALG_KEY: [&str; 3] = ["ImFsZy", "JhbGci", "iYWxnI"];
-
-/// Whether `text` holds a compact JOSE value: within a run of base64url
-/// characters and dots, a dot-separated part carrying an encoded `"alg"` key
-/// ([`ENCODED_ALG_KEY`]) followed by at least two more parts, empty or not (a
-/// JWS has two, an unsecured JWT an empty signature, a JWE four with the
-/// encrypted key empty under direct encryption). One pass, no allocation.
+/// Whether `text` holds a compact JOSE value (a JWS or JWE, such as a JWT):
+/// within a run of base64url characters and dots, a dot-separated part whose
+/// decoding names an `alg` member ([`decodes_to_alg_member`]) followed by at
+/// least two more parts, empty or not (a JWS has two, an unsecured JWT an
+/// empty signature, a JWE four with the encrypted key empty under direct
+/// encryption). Every JWS and JWE protected header must name its `alg`. The
+/// header may start anywhere in the part (`x-<jwt>`), so each part is decoded
+/// at all four character alignments. One pass over the parts, holding the
+/// previous two and one reused decode buffer.
 fn embeds_compact_jose(text: &str) -> bool {
     let base64url = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    let mut decoded = Vec::new();
     text.split(|c: char| !base64url(c) && c != '.').any(|run| {
-        // Parts seen after the first part carrying an encoded `"alg"`.
-        let mut following: Option<usize> = None;
+        let (mut before_previous, mut previous): (Option<&str>, Option<&str>) = (None, None);
         for part in run.split('.') {
-            if let Some(count) = following.as_mut() {
-                *count += 1;
-                if *count == 2 {
-                    return true;
-                }
-            } else if ENCODED_ALG_KEY.iter().any(|key| part.contains(key)) {
-                following = Some(0);
+            // `before_previous` now has two parts after it.
+            if before_previous.is_some_and(|header| decodes_to_alg_member(header, &mut decoded)) {
+                return true;
             }
+            before_previous = previous;
+            previous = Some(part);
         }
         false
+    })
+}
+
+/// Whether some suffix of the base64url `part`, decoded, holds a JSON member
+/// name equal to `alg` (`"alg"` followed by optional whitespace and `:`),
+/// letters written plainly or as `\uXXXX` escapes, as RFC 8259 allows and
+/// RFC 7515 compares them. Decodes `part` from each of its first four
+/// characters, which covers every suffix's byte alignment.
+fn decodes_to_alg_member(part: &str, decoded: &mut Vec<u8>) -> bool {
+    let sextet = |c: u8| match c {
+        b'A'..=b'Z' => c - b'A',
+        b'a'..=b'z' => c - b'a' + 26,
+        b'0'..=b'9' => c - b'0' + 52,
+        b'-' => 62,
+        _ => 63,
+    };
+    (0..4.min(part.len())).any(|offset| {
+        decoded.clear();
+        let (mut bits, mut width) = (0u32, 0u32);
+        for &c in &part.as_bytes()[offset..] {
+            bits = (bits << 6) | u32::from(sextet(c));
+            width += 6;
+            if width >= 8 {
+                width -= 8;
+                decoded.push((bits >> width) as u8);
+                bits &= (1 << width) - 1;
+            }
+        }
+        names_alg_member(decoded)
+    })
+}
+
+/// Whether `json` holds the member name `alg` (see [`decodes_to_alg_member`]).
+/// Each attempt starts at a `"` and reads a bounded token, then the
+/// whitespace before `:`, which no other attempt reads again.
+fn names_alg_member(json: &[u8]) -> bool {
+    let letter = |at: usize, expected: u8| -> Option<usize> {
+        match json.get(at..)? {
+            [c, ..] if *c == expected => Some(at + 1),
+            [b'\\', b'u', hex @ ..] if hex.len() >= 4 => {
+                let digits = std::str::from_utf8(&hex[..4]).ok()?;
+                (u32::from_str_radix(digits, 16).ok()? == u32::from(expected)).then_some(at + 6)
+            }
+            _ => None,
+        }
+    };
+    json.iter().enumerate().any(|(quote, &c)| {
+        c == b'"'
+            && b"alg"
+                .iter()
+                .try_fold(quote + 1, |at, &expected| letter(at, expected))
+                .filter(|&at| json.get(at) == Some(&b'"'))
+                .is_some_and(|at| {
+                    json[at + 1..]
+                        .iter()
+                        .find(|c| !matches!(c, b' ' | b'\t' | b'\n' | b'\r'))
+                        == Some(&b':')
+                })
     })
 }
 
@@ -1539,6 +1593,10 @@ mod tests {
         let unsecured = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4In0.".to_string();
         let jwe_header = URL_SAFE_NO_PAD.encode("{\"enc\":\"A128GCM\",\"alg\":\"dir\"}");
         let jwe = format!("{jwe_header}..aXY.Y2lwaGVy.dGFn");
+        // The `alg` member name written with JSON escapes, so its encoding
+        // carries no literal `"alg"`.
+        let escaped = URL_SAFE_NO_PAD.encode("{\"\\u0061l\\u0067\":\"none\"}");
+        let escaped_jwt = format!("{escaped}.eyJzdWIiOiJ4In0.");
         for text in [
             JWT.to_string(),
             format!("user.{JWT}"),
@@ -1550,6 +1608,8 @@ mod tests {
             unsecured,
             jwe.clone(),
             format!("auth.{jwe}"),
+            escaped_jwt.clone(),
+            format!("x-{escaped_jwt}"),
             GITHUB.to_string(),
             format!("user.{GITHUB}"),
             "Bearer opaque".to_string(),
@@ -1575,13 +1635,12 @@ mod tests {
         let long = "eyJ".repeat(1 << 20);
         assert!(!embeds_credential_shape(&long));
         assert!(!embeds_credential_shape(&format!("{long}.a.b")));
-        assert!(embeds_credential_shape(&format!(
-            "{}.a.b",
-            "JhbGci".repeat(1 << 18)
-        )));
+        // A header deep inside a long part is still decoded and found.
+        let header = URL_SAFE_NO_PAD.encode("{\"alg\":\"none\"}");
+        assert!(embeds_credential_shape(&format!("{long}{header}.a.b")));
         let parts = "a.".repeat(1 << 20);
         assert!(!embeds_credential_shape(&parts));
-        assert!(embeds_credential_shape(&format!("{parts}ImFsZy.{parts}")));
+        assert!(embeds_credential_shape(&format!("{parts}{header}.{parts}")));
     }
 
     #[test]

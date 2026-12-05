@@ -1350,9 +1350,10 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
   `HeaderName::from_bytes` for headers; query names without CR/LF, empty
   included; body paths with no empty segment or, in a rename, an index; a
   rename needs both names valid; never URL userinfo (whole string, each
-  decoded body segment, or `embeds_special_scheme_userinfo`) or a credential
-  shape anywhere in it, `display::embeds_credential_shape`, which finds
-  compact JOSE by the encoded `"alg"` key in its protected header) (#801); their sibling `value` is still
+  decoded body segment, or any URL embedded in it, `embeds_url_userinfo`) or
+  a credential shape anywhere in it, `display::embeds_credential_shape`,
+  which finds compact JOSE by decoding each part for an `alg` member name,
+  escapes included) (#801); their sibling `value` is still
   judged. Shape checks only: Edge's own rule checks still run in `validate`.
   `export_redacted_paths` keeps each `key` there as a site, because Edge's
   `/config/export` name heuristic fingerprints any field spelled `key`.

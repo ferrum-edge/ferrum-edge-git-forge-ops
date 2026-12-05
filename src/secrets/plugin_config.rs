@@ -1219,15 +1219,14 @@ enum NameSyntax {
 /// sink recognizes (a JWT or other compact JOSE value, a GitHub token, a word
 /// after `Bearer`) wherever they appear in the string
 /// ([`crate::display::embeds_credential_shape`]). URL userinfo is checked on
-/// the whole string, on each decoded body path segment, and wherever a
-/// special scheme's `scheme:` precedes an `@` ([`embeds_special_scheme_userinfo`]),
-/// since a parent field prefix or a dot in the userinfo can hide it from the
-/// other two. Those keep the heuristic's verdict. An unstructured credential
-/// pasted into a name field cannot be told from a name and is exempt like
-/// one.
+/// the whole string, on each decoded body path segment, and for every URL
+/// embedded anywhere in it ([`embeds_url_userinfo`]), since a parent field
+/// prefix or a dot in the userinfo can hide it from the other two. Those keep
+/// the heuristic's verdict. An unstructured credential pasted into a name
+/// field cannot be told from a name and is exempt like one.
 fn is_rule_name(text: &str, syntax: NameSyntax) -> bool {
     if super::url_userinfo::url_has_userinfo(text)
-        || embeds_special_scheme_userinfo(text)
+        || embeds_url_userinfo(text)
         || crate::display::embeds_credential_shape(text)
     {
         return false;
@@ -1241,26 +1240,73 @@ fn is_rule_name(text: &str, syntax: NameSyntax) -> bool {
     }
 }
 
-/// The WHATWG special schemes that take userinfo. A URL with one of them may
-/// omit the `//` (`https:user:pass@host`), and a parser drops tabs and
-/// newlines anywhere in it.
-const USERINFO_SPECIAL_SCHEMES: [&str; 5] = ["http:", "https:", "ws:", "wss:", "ftp:"];
+/// The WHATWG special schemes whose URLs carry userinfo. Their authority may
+/// follow any run of `/` and `\` after the colon, none included
+/// (`https:user:pass@host`); `\` also ends it.
+const USERINFO_SPECIAL_SCHEMES: [&str; 5] = ["http", "https", "ws", "wss", "ftp"];
 
-/// Whether a special scheme's `scheme:` appears anywhere in `text` (letter
-/// case, tabs and newlines aside) with an `@` after it: the shape of a
-/// special-scheme URL with userinfo, wherever it starts. Conservative: it
-/// does not parse the URL, so it errs toward keeping the guard.
-fn embeds_special_scheme_userinfo(text: &str) -> bool {
-    let plain: String = text
-        .chars()
-        .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+/// Whether a URL with userinfo (an `@` in its authority, even with an empty
+/// user) starts anywhere in `text`, as a WHATWG URL parser would read it from
+/// that point: tabs and newlines dropped, schemes in any case, a special
+/// scheme with or without slashes, any other scheme after `//`. A scheme is
+/// the scheme characters before a `:`; a parent field prefix such as `cfg.`
+/// would join it, so the special schemes are also tried as its suffix.
+/// Backslashes are dropped too, since a body path escape (`\.`) would
+/// otherwise end an authority early. The authority ends at `/`, `?`, `#`
+/// (and `\` for a special scheme, already dropped), so an `@` in a path,
+/// query or fragment is not userinfo. Linear: authorities are scanned
+/// left to right, and a scan reused while the next one starts inside it.
+fn embeds_url_userinfo(text: &str) -> bool {
+    let plain: Vec<u8> = text
+        .bytes()
+        .filter(|c| !matches!(c, b'\t' | b'\n' | b'\r' | b'\\'))
         .map(|c| c.to_ascii_lowercase())
         .collect();
-    USERINFO_SPECIAL_SCHEMES
-        .iter()
-        .filter_map(|scheme| plain.find(scheme))
-        .min()
-        .is_some_and(|at| plain[at..].contains('@'))
+    let scheme_char = |c: &u8| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'-' | b'.');
+    // The first `@`, `/`, `?` or `#` at or after the last scan's start.
+    let mut scanned: Option<(usize, usize)> = None;
+    let mut authority_has_at = |start: usize| -> bool {
+        let stop = match scanned {
+            Some((from, stop)) if from <= start && start <= stop => stop,
+            _ => {
+                let stop = plain[start..]
+                    .iter()
+                    .position(|c| matches!(c, b'@' | b'/' | b'?' | b'#'))
+                    .map_or(plain.len(), |offset| start + offset);
+                scanned = Some((start, stop));
+                stop
+            }
+        };
+        plain.get(stop) == Some(&b'@')
+    };
+    let mut run_start = 0;
+    for colon in 0..plain.len() {
+        if plain[colon] != b':' {
+            if !scheme_char(&plain[colon]) {
+                run_start = colon + 1;
+            }
+            continue;
+        }
+        let run = &plain[run_start..colon];
+        run_start = colon + 1;
+        let after = &plain[colon + 1..];
+        let special = USERINFO_SPECIAL_SCHEMES
+            .iter()
+            .any(|scheme| run.ends_with(scheme.as_bytes()));
+        if special {
+            let slashes = after.iter().take_while(|&&c| c == b'/').count();
+            if authority_has_at(colon + 1 + slashes) {
+                return true;
+            }
+        }
+        if run.iter().any(u8::is_ascii_alphabetic)
+            && after.starts_with(b"//")
+            && authority_has_at(colon + 3)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether `keep` holds for every segment of a body rule path, split as the
@@ -2131,6 +2177,21 @@ mod tests {
                 "request_transformer",
                 serde_json::json!({"operation": "remove", "target": "query", "key": "cfg.ht\ttps:opaque:material.0801@example"}),
                 false,
+                true,
+            ),
+            // Any scheme's embedded URL, split across segments, with a tab a
+            // URL parser drops.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "cfg_data.redis:\t//opaque.user:material-0801@example.invalid"}),
+                false,
+                true,
+            ),
+            // An `@` in a URL's path is not userinfo.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "https://schema.example/profile/@id"}),
+                true,
                 true,
             ),
             // A compact JWE under direct encryption (empty encrypted key).
