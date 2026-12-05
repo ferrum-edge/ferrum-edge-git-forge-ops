@@ -176,26 +176,33 @@ jobs:
           # First inspect every successful run's artifact for any recorded
           # failed scenario (including an attested failure merged via
           # workflow_dispatch), so no recorded failure on this SHA can be
-          # bypassed by another passing run. Distinguish a genuinely absent
-          # artifact from a download/API error (which fails closed).
+          # bypassed by another passing run. Query the run's artifacts list via
+          # the API so a genuinely absent/expired artifact is distinguished from
+          # an API/download error or an incomplete artifact (which fail closed).
           for run_id in $run_ids; do
             dir="acceptance/${run_id}"
-            dl_err=$(mktemp)
-            dl_status=0
-            gh run download "$run_id" --repo "$REPO" \
-              --name "lifecycle-result-${RELEASE_SHA}" --dir "$dir" \
-              >/dev/null 2>"$dl_err" || dl_status=$?
-            if [ "$dl_status" -ne 0 ]; then
-              if grep -Eiq 'no artifact matches|no valid artifacts' "$dl_err"; then
-                rm -f "$dl_err"
-                continue
-              fi
-              cat "$dl_err" >&2
-              rm -f "$dl_err"
+            artifacts=$(gh api "repos/${REPO}/actions/runs/${run_id}/artifacts?per_page=100" \
+              --paginate --slurp) || {
+              echo "::error::Failed to list artifacts for lifecycle run ${run_id}; refusing to skip an unreadable candidate."
+              exit 1
+            }
+            artifact_count=$(jq -r --arg name "lifecycle-result-${RELEASE_SHA}" '
+              (if type == "array" then [.[].artifacts[]?] else [.artifacts[]?] end)
+              | [.[] | select(.name == $name and (.expired != true))]
+              | length
+            ' <<< "$artifacts")
+            if [ "$artifact_count" -eq 0 ]; then
+              continue
+            fi
+            if ! gh run download "$run_id" --repo "$REPO" \
+              --name "lifecycle-result-${RELEASE_SHA}" --dir "$dir"; then
               echo "::error::Failed to download lifecycle artifact for run ${run_id}; refusing to skip an unreadable candidate."
               exit 1
             fi
-            rm -f "$dl_err"
+            if [ ! -f "${dir}/lifecycle-result.json" ]; then
+              echo "::error::Lifecycle artifact for run ${run_id} did not contain lifecycle-result.json."
+              exit 1
+            fi
             if jq -e '[.scenarios[]? | select(.status == "failed")] | length > 0' \
               "${dir}/lifecycle-result.json" >/dev/null 2>&1; then
               echo "### Lifecycle run ${run_id}" >> "$GITHUB_STEP_SUMMARY"

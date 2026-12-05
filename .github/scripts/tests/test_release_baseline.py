@@ -491,6 +491,9 @@ class ReleaseBaselineTests(unittest.TestCase):
             ("expression disabled job", original.replace("needs: [authorize-release, docker]", "if: ${{ 1 == 2 }}\n    needs: [authorize-release, docker]")),
             ("create as draft", original.replace("gh release create \"$tag\" \\", "gh release create \"$tag\" --draft \\")),
             ("create as -d draft", original.replace("gh release create \"$tag\" \\", "gh release create \"$tag\" -d \\")),
+            ("create as -d=true draft", original.replace("gh release create \"$tag\" \\", "gh release create \"$tag\" -d=true \\")),
+            ("create as --draft=1 draft", original.replace("gh release create \"$tag\" \\", "gh release create \"$tag\" --draft=1 \\")),
+            ("create as draft after inline hash", original.replace("--title \"GitForgeOps ${tag}\" \\", "--title foo#bar --draft \\")),
             ("edit without draft=false", original.replace("--draft=false \\", "--draft \\")),
             ("draft=false only in comment", original.replace("--draft=false \\", "# --draft=false\n              --latest \\")),
         ):

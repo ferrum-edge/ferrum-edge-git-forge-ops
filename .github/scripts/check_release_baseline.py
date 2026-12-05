@@ -217,12 +217,25 @@ def _active_shell_commands(script: str) -> list[list[str]]:
     commands: list[list[str]] = []
     for line in logical:
         try:
-            tokens = shlex.split(line, comments=True)
+            lexer = shlex.shlex(line, posix=True)
+            lexer.whitespace_split = True
+            lexer.commenters = "#"
+            tokens = list(lexer)
         except ValueError:
             tokens = line.split()
         if tokens:
             commands.append(tokens)
     return commands
+
+
+def _is_draft_flag(token: str, *, allow_false: bool = False) -> bool:
+    if allow_false and token in ("--draft=false", "-d=false"):
+        return False
+    return (
+        token in ("-d", "--draft")
+        or token.startswith("-d=")
+        or token.startswith("--draft=")
+    )
 
 
 def _has_valid_create_release_job(workflow: str) -> bool:
@@ -250,16 +263,12 @@ def _has_valid_create_release_job(workflow: str) -> bool:
             continue
         for tokens in _active_shell_commands(step["run"]):
             if tokens[:3] == ["gh", "release", "create"]:
-                if any(
-                    tok in ("-d", "--draft", "--draft=true")
-                    for tok in tokens[3:]
-                ):
+                if any(_is_draft_flag(tok, allow_false=True) for tok in tokens[3:]):
                     return False
                 found_create = True
             elif tokens[:3] == ["gh", "release", "edit"]:
                 if "--draft=false" not in tokens[3:] or any(
-                    tok in ("-d", "--draft", "--draft=true")
-                    for tok in tokens[3:]
+                    _is_draft_flag(tok, allow_false=True) for tok in tokens[3:]
                 ):
                     return False
                 found_edit = True

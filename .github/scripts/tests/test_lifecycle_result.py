@@ -649,7 +649,25 @@ class ReleaseGateWiringTests(unittest.TestCase):
 STUB_GH = """#!/usr/bin/env bash
 set -eu
 case "$1" in
-  api) cat "$STUB_RUNS" ;;
+  api)
+    case "$2" in
+      */artifacts*)
+        run_id=$(printf '%s' "$2" | sed -E 's|.*/runs/([0-9]+)/artifacts.*|\\1|')
+        if [ "${STUB_ARTIFACT_LIST_ERROR_ID:-}" = "$run_id" ]; then
+          echo "gh: Bad Gateway (HTTP 502)" >&2
+          exit 1
+        fi
+        if [ -f "$STUB_RESULTS/$run_id.json" ] || [ "${STUB_EMPTY_ARTIFACT_ID:-}" = "$run_id" ]; then
+          printf '[{"artifacts":[{"name":"lifecycle-result-%s","expired":false}]}]\n' "$RELEASE_SHA"
+        else
+          printf '[{"artifacts":[]}]\n'
+        fi
+        ;;
+      *)
+        cat "$STUB_RUNS"
+        ;;
+    esac
+    ;;
   run)
     id=$3
     dir=
@@ -658,8 +676,12 @@ case "$1" in
       shift
     done
     if [ "${STUB_DOWNLOAD_ERROR_ID:-}" = "$id" ]; then
-      echo "gh: Bad Gateway (HTTP 502)" >&2
+      echo "gh: Bad Gateway (HTTP 502) no valid artifacts" >&2
       exit 1
+    fi
+    if [ "${STUB_EMPTY_ARTIFACT_ID:-}" = "$id" ]; then
+      mkdir -p "$dir"
+      exit 0
     fi
     if [ ! -f "$STUB_RESULTS/$id.json" ]; then
       echo "Error: no artifact matches any of the names or patterns provided" >&2
@@ -698,7 +720,16 @@ def release_gate_script() -> str:
 class ReleaseGateRunSelectionTests(unittest.TestCase):
     """The gate picks the newest successful run whose result certifies."""
 
-    def _gate(self, runs, results, *, download_error_id="", pages=None):
+    def _gate(
+        self,
+        runs,
+        results,
+        *,
+        download_error_id="",
+        artifact_list_error_id="",
+        empty_artifact_id="",
+        pages=None,
+    ):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             scripts = root / ".github/scripts"
@@ -740,6 +771,8 @@ class ReleaseGateRunSelectionTests(unittest.TestCase):
                     "STUB_RUNS": str(runs_path),
                     "STUB_RESULTS": str(stub_results),
                     "STUB_DOWNLOAD_ERROR_ID": str(download_error_id),
+                    "STUB_ARTIFACT_LIST_ERROR_ID": str(artifact_list_error_id),
+                    "STUB_EMPTY_ARTIFACT_ID": str(empty_artifact_id),
                 },
                 check=False,
                 capture_output=True,
@@ -877,6 +910,31 @@ class ReleaseGateRunSelectionTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 1, completed.stdout)
         self.assertIn("Failed to download lifecycle artifact for run 202", completed.stdout)
         self.assertEqual(output_text, "")
+
+    def test_artifact_list_error_and_incomplete_artifact_fail_closed(self):
+        completed, output_text = self._gate(
+            [
+                self._run(101, "2026-09-21T10:00:00Z"),
+                self._run(202, "2026-09-21T11:00:00Z"),
+            ],
+            {101: self._fresh(ci_result()), 202: self._fresh(ci_result())},
+            artifact_list_error_id=202,
+        )
+        self.assertEqual(completed.returncode, 1, completed.stdout)
+        self.assertIn("Failed to list artifacts for lifecycle run 202", completed.stdout)
+        self.assertEqual(output_text, "")
+
+        incomplete, output_text2 = self._gate(
+            [
+                self._run(101, "2026-09-21T10:00:00Z"),
+                self._run(202, "2026-09-21T11:00:00Z"),
+            ],
+            {101: self._fresh(ci_result())},
+            empty_artifact_id=202,
+        )
+        self.assertEqual(incomplete.returncode, 1, incomplete.stdout)
+        self.assertIn("did not contain lifecycle-result.json", incomplete.stdout)
+        self.assertEqual(output_text2, "")
 
     def test_paginated_second_page_recorded_failure_still_blocks(self):
         attested_fail = ci_result()
