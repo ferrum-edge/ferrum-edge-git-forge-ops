@@ -1074,10 +1074,12 @@ const GITHUB_TOKEN_PREFIXES: [&str; 6] = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"
 /// recognizes appears anywhere in `text`, including inside a longer word or
 /// split by backslash escapes, which the display sink's word boundaries miss:
 /// `field.ghp_…`, `a.eyJ….eyJ….…`, `eyJ…\.eyJ…\.…`, `x.Bearer token`.
-/// An embedded JWT needs a real JWT header (base64url JSON naming its `alg`),
-/// so an identifier such as `keyJSON.user.name` is not one. For callers that
-/// exempt a string from secret handling only when it carries none of these.
-/// Linear in the length of `text`.
+/// A JWT or other compact JOSE value (JWS or JWE, signature or encrypted key
+/// possibly empty) is recognized by its protected header, which must name
+/// its `alg` ([`embeds_compact_jose`]), so an identifier such as
+/// `keyJSON.user.name` is not one. For callers that exempt a string from
+/// secret handling only when it carries none of these. Linear in the length
+/// of `text`, with no allocation beyond two copies of it.
 pub(crate) fn embeds_credential_shape(text: &str) -> bool {
     let flat: String = text.chars().filter(|&c| c != '\\').collect();
     let github = GITHUB_TOKEN_PREFIXES.iter().any(|prefix| {
@@ -1097,46 +1099,38 @@ pub(crate) fn embeds_credential_shape(text: &str) -> bool {
         let word = rest.trim_start_matches([' ', '\t']);
         word.len() < rest.len() && word.chars().next().is_some_and(|c| !c.is_whitespace())
     });
-    github || bearer || embeds_jwt(&flat)
+    github || bearer || embeds_compact_jose(&flat)
 }
 
-/// Header candidates checked in one dot-separated part before the part
-/// counts as carrying a JWT anyway: bounds the decoding a long part full of
-/// `eyJ` costs, erring toward the guard.
-const JWT_HEADER_CANDIDATES_PER_PART: usize = 8;
+/// The base64url encodings of the JSON key `"alg"` at each of the three byte
+/// alignments, keeping only the characters `"alg"` alone determines. Every
+/// JWS and JWE protected header names its `alg`, so its encoding contains
+/// one of these wherever the header starts and whatever whitespace or key
+/// order the JSON uses.
+const ENCODED_ALG_KEY: [&str; 3] = ["ImFsZy", "JhbGci", "iYWxnI"];
 
-/// Whether `text` holds a JWT: a part from an `eyJ` to the next dot that is a
-/// JWT header ([`is_jwt_header`]), followed by two non-empty dot-separated
-/// parts of base64url characters. Each run of candidate characters is split
-/// once.
-fn embeds_jwt(text: &str) -> bool {
+/// Whether `text` holds a compact JOSE value: within a run of base64url
+/// characters and dots, a dot-separated part carrying an encoded `"alg"` key
+/// ([`ENCODED_ALG_KEY`]) followed by at least two more parts, empty or not (a
+/// JWS has two, an unsecured JWT an empty signature, a JWE four with the
+/// encrypted key empty under direct encryption). One pass, no allocation.
+fn embeds_compact_jose(text: &str) -> bool {
     let base64url = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     text.split(|c: char| !base64url(c) && c != '.').any(|run| {
-        let parts: Vec<&str> = run.split('.').collect();
-        parts.iter().enumerate().any(|(index, part)| {
-            let followed = parts
-                .get(index + 1..index + 3)
-                .is_some_and(|next| next.iter().all(|part| !part.is_empty()));
-            followed
-                && part
-                    .match_indices("eyJ")
-                    .enumerate()
-                    .any(|(candidate, (at, _))| {
-                        candidate == JWT_HEADER_CANDIDATES_PER_PART || is_jwt_header(&part[at..])
-                    })
-        })
+        // Parts seen after the first part carrying an encoded `"alg"`.
+        let mut following: Option<usize> = None;
+        for part in run.split('.') {
+            if let Some(count) = following.as_mut() {
+                *count += 1;
+                if *count == 2 {
+                    return true;
+                }
+            } else if ENCODED_ALG_KEY.iter().any(|key| part.contains(key)) {
+                following = Some(0);
+            }
+        }
+        false
     })
-}
-
-/// A JWT header part: base64url (unpadded) of a JSON object naming its `alg`.
-fn is_jwt_header(part: &str) -> bool {
-    base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(part)
-        .ok()
-        .and_then(|bytes| {
-            serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes).ok()
-        })
-        .is_some_and(|header| header.contains_key("alg"))
 }
 
 /// Replace credential-shaped words with [`REDACTION`]: the word after a
@@ -1532,14 +1526,30 @@ mod tests {
 
     #[test]
     fn embedded_credential_shapes_are_found_anywhere_in_a_name() {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
         const JWT: &str = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJvcGFxdWUtMDgwMSJ9.c3ludGhldGlj";
         const GITHUB: &str = "ghp_0123456789abcdefghijABCDEFGHIJ012345";
+        // A protected header with leading JSON whitespace and another key
+        // first (its encoding has no `eyJ`), an unsecured JWT with an empty
+        // signature, and a compact JWE under direct encryption (empty
+        // encrypted key).
+        let spaced = URL_SAFE_NO_PAD.encode("\n {\"typ\":\"JWT\", \"alg\":\"HS256\"}");
+        assert!(!spaced.contains("eyJ"), "{spaced}");
+        let spaced_jws = format!("{spaced}.eyJzdWIiOiJ4In0.c2ln");
+        let unsecured = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4In0.".to_string();
+        let jwe_header = URL_SAFE_NO_PAD.encode("{\"enc\":\"A128GCM\",\"alg\":\"dir\"}");
+        let jwe = format!("{jwe_header}..aXY.Y2lwaGVy.dGFn");
         for text in [
             JWT.to_string(),
             format!("user.{JWT}"),
             format!("x-{JWT}"),
             JWT.replace('.', "\\."),
             format!("auth.{}", JWT.replace('.', "\\.")),
+            spaced_jws.clone(),
+            format!("user.{spaced_jws}"),
+            unsecured,
+            jwe.clone(),
+            format!("auth.{jwe}"),
             GITHUB.to_string(),
             format!("user.{GITHUB}"),
             "Bearer opaque".to_string(),
@@ -1550,6 +1560,8 @@ mod tests {
         for text in [
             "keyJSON.user.name",
             "eyJSON.user.name",
+            "eyJhbGciOiJub25lIn0",
+            "eyJhbGciOiJub25lIn0.only-one-more",
             "x-frame-options",
             "ghp_short",
             "bearer",
@@ -1558,15 +1570,18 @@ mod tests {
         ] {
             assert!(!embeds_credential_shape(text), "{text}");
         }
-        // Linear: a long part full of `eyJ` costs a bounded number of header
-        // decodes, and one with no following parts costs none.
+        // Linear and allocation-free in the input's shape: a long part, a
+        // long run of parts, and both together.
         let long = "eyJ".repeat(1 << 20);
         assert!(!embeds_credential_shape(&long));
-        assert!(embeds_credential_shape(&format!("{long}.a.b")));
-        assert!(!embeds_credential_shape(&format!(
+        assert!(!embeds_credential_shape(&format!("{long}.a.b")));
+        assert!(embeds_credential_shape(&format!(
             "{}.a.b",
-            "ey".repeat(1 << 20)
+            "JhbGci".repeat(1 << 18)
         )));
+        let parts = "a.".repeat(1 << 20);
+        assert!(!embeds_credential_shape(&parts));
+        assert!(embeds_credential_shape(&format!("{parts}ImFsZy.{parts}")));
     }
 
     #[test]

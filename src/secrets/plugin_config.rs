@@ -1216,32 +1216,59 @@ enum NameSyntax {
 ///   all non-empty (`person.first name`, `user.api\.key`).
 ///
 /// Every syntax refuses URL userinfo and the credential shapes the display
-/// sink recognizes (a JWT, a GitHub token, a word after `Bearer`) wherever
-/// they appear in the string ([`crate::display::embeds_credential_shape`]),
-/// and a body path also on each decoded segment: those keep the heuristic's
-/// verdict. An unstructured credential pasted into a name field cannot be
-/// told from a name and is exempt like one.
+/// sink recognizes (a JWT or other compact JOSE value, a GitHub token, a word
+/// after `Bearer`) wherever they appear in the string
+/// ([`crate::display::embeds_credential_shape`]). URL userinfo is checked on
+/// the whole string, on each decoded body path segment, and wherever a
+/// special scheme's `scheme:` precedes an `@` ([`embeds_special_scheme_userinfo`]),
+/// since a parent field prefix or a dot in the userinfo can hide it from the
+/// other two. Those keep the heuristic's verdict. An unstructured credential
+/// pasted into a name field cannot be told from a name and is exempt like
+/// one.
 fn is_rule_name(text: &str, syntax: NameSyntax) -> bool {
-    let credential = |text: &str| {
-        super::url_userinfo::url_has_userinfo(text) || crate::display::embeds_credential_shape(text)
-    };
-    if credential(text) {
+    if super::url_userinfo::url_has_userinfo(text)
+        || embeds_special_scheme_userinfo(text)
+        || crate::display::embeds_credential_shape(text)
+    {
         return false;
     }
     match syntax {
         NameSyntax::Header => reqwest::header::HeaderName::from_bytes(text.as_bytes()).is_ok(),
         NameSyntax::Query => !text.contains(['\r', '\n']),
-        NameSyntax::BodyPath => body_path_segments(text)
-            .iter()
-            .all(|segment| !segment.is_empty() && !credential(segment)),
+        NameSyntax::BodyPath => all_body_path_segments(text, |segment| {
+            !segment.is_empty() && !super::url_userinfo::url_has_userinfo(segment)
+        }),
     }
 }
 
-/// A body rule path's segments as the gateway splits them: on every `.` not
-/// escaped as `\.`, with `\\` a literal backslash and any other `\X` kept
-/// as written.
-fn body_path_segments(path: &str) -> Vec<String> {
-    let mut segments = Vec::new();
+/// The WHATWG special schemes that take userinfo. A URL with one of them may
+/// omit the `//` (`https:user:pass@host`), and a parser drops tabs and
+/// newlines anywhere in it.
+const USERINFO_SPECIAL_SCHEMES: [&str; 5] = ["http:", "https:", "ws:", "wss:", "ftp:"];
+
+/// Whether a special scheme's `scheme:` appears anywhere in `text` (letter
+/// case, tabs and newlines aside) with an `@` after it: the shape of a
+/// special-scheme URL with userinfo, wherever it starts. Conservative: it
+/// does not parse the URL, so it errs toward keeping the guard.
+fn embeds_special_scheme_userinfo(text: &str) -> bool {
+    let plain: String = text
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    USERINFO_SPECIAL_SCHEMES
+        .iter()
+        .filter_map(|scheme| plain.find(scheme))
+        .min()
+        .is_some_and(|at| plain[at..].contains('@'))
+}
+
+/// Whether `keep` holds for every segment of a body rule path, split as the
+/// gateway splits it: on every `.` not escaped as `\.`, with `\\` a literal
+/// backslash and any other `\X` kept as written. Walks the path once,
+/// reusing one segment buffer, and stops at the first segment `keep`
+/// refuses.
+fn all_body_path_segments(path: &str, mut keep: impl FnMut(&str) -> bool) -> bool {
     let mut segment = String::new();
     let mut escape = false;
     for character in path.chars() {
@@ -1254,7 +1281,10 @@ fn body_path_segments(path: &str) -> Vec<String> {
         } else if character == '\\' {
             escape = true;
         } else if character == '.' {
-            segments.push(std::mem::take(&mut segment));
+            if !keep(&segment) {
+                return false;
+            }
+            segment.clear();
         } else {
             segment.push(character);
         }
@@ -1262,16 +1292,13 @@ fn body_path_segments(path: &str) -> Vec<String> {
     if escape {
         segment.push('\\');
     }
-    segments.push(segment);
-    segments
+    keep(&segment)
 }
 
 /// Whether a body path has an array-index segment, which the gateway refuses
 /// in a `rename`.
 fn body_path_has_index(path: &str) -> bool {
-    body_path_segments(path)
-        .iter()
-        .any(|segment| segment.parse::<usize>().is_ok())
+    !all_body_path_segments(path, |segment| segment.parse::<usize>().is_err())
 }
 
 /// [`ENUMERATED_SELECTORS`] leaves of this plugin that hold an accepted value.
@@ -2089,6 +2116,27 @@ mod tests {
             (
                 "request_transformer",
                 serde_json::json!({"operation": "remove", "target": "body", "key": "cfg.https:opaque:material-0801@example"}),
+                false,
+                true,
+            ),
+            // ... or split across segments by a dot inside the userinfo,
+            // with tabs a URL parser would drop.
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "cfg.https:opaque.user:material-0801@example"}),
+                false,
+                true,
+            ),
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "query", "key": "cfg.ht\ttps:opaque:material.0801@example"}),
+                false,
+                true,
+            ),
+            // A compact JWE under direct encryption (empty encrypted key).
+            (
+                "request_transformer",
+                serde_json::json!({"operation": "remove", "target": "body", "key": "auth.eyJlbmMiOiJBMTI4R0NNIiwiYWxnIjoiZGlyIn0..aXY.Y2lwaGVy.dGFn"}),
                 false,
                 true,
             ),

@@ -3702,6 +3702,19 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
                                "key": "cfg.https:synthetic:transformer-credential-0801@example"}),
             "rules.[0].key",
         ),
+        // ... and split across segments by a dot inside the userinfo.
+        (
+            serde_json::json!({"operation": "remove", "target": "body",
+                               "key": "cfg.https:synthetic.transformer:credential-0801@example"}),
+            "rules.[0].key",
+        ),
+        // A JWT whose protected header starts with JSON whitespace, as a
+        // rename destination.
+        (
+            serde_json::json!({"operation": "rename", "target": "body", "key": "auth.id",
+                               "new_key": "auth.CiB7InR5cCI6IkpXVCIsICJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln"}),
+            "rules.[0].new_key",
+        ),
         // A rule the gateway refuses: a header add without its `value`, a
         // body rename carrying `value: null`.
         (
@@ -3742,10 +3755,11 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
         // The plan-time security scan blocks the same literal.
         let findings = gitforgeops::diff::security::audit_security(&config);
         let blockers = gitforgeops::diff::security::security_blockers(&findings);
+        let expected = format!("Literal plugin-config secret in 'config.{path}'");
         assert!(
             blockers
                 .iter()
-                .any(|finding| finding.message.contains("Literal plugin-config secret")),
+                .any(|finding| finding.message.contains(&expected)),
             "{rule}: {blockers:#?}"
         );
     }

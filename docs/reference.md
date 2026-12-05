@@ -777,9 +777,11 @@ unchanged. File-mode drift jobs still skip before receiving gateway credentials.
   valid header name, a query name without CR or LF (the empty name
   included), or a body field path with no empty segment and no array index
   in a `rename`; a `rename` needs both names valid. Anything else there,
-  including URL userinfo, a JWT, a GitHub token or a `Bearer …` value
-  anywhere in a name (in a body path segment or split by its `\.` escapes
-  included), is judged like any other secret-looking value. These checks
+  including URL userinfo (also behind a parent field prefix, or split by a
+  dot), a JWT or other compact JWS/JWE (recognized by the `alg` its
+  protected header names), a GitHub token or a `Bearer …` value anywhere in a
+  name (split by body path `\.` escapes included), is judged like any other
+  secret-looking value. These checks
   cover the rule's shape and name syntax only: the gateway's own rules, such
   as refusing a gateway-owned header destination, are applied when
   `validate` loads the config. A credential with no
