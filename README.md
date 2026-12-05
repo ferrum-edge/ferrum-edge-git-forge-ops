@@ -895,19 +895,23 @@ bundle.
 
 5. **Check locally, then open the PR.** Every placeholder must resolve. Run
    `plan` and `diff` in one shell with the bundle exported, so `diff` compares
-   the resolved credentials instead of masking them:
+   the resolved credentials instead of masking them. Blank
+   `FERRUM_ADMIN_JWT_VIEWER_SECRET` for the `diff`: with it set, `diff` reads
+   the viewer export, which cannot compare credentials, instead of
+   `GET /backup` with the admin key:
 
    ```bash
    export FERRUM_CREDS_JSON_FILE=/secure/scratch/credential-import.json
    gitforgeops plan --env production
-   gitforgeops diff --env production
+   FERRUM_ADMIN_JWT_VIEWER_SECRET= gitforgeops diff --env production
    ```
 
    `import` writes rows as the gateway holds them, and assembly then stamps
    `provisioned-by: ferrum-edge-git-forge-ops` on every row that has no
    `provisioned-by` label ([Resource labels](docs/resources.md#resource-labels)).
-   So `plan` lists `MODIFY <Kind> <id>` for every row created by hand or by a
-   tool that does not label, and `diff` shows the label as the only change:
+   So `plan` lists `MODIFY <Kind> <id>` for every row without a
+   `provisioned-by` label (created by hand, or by a tool that does not set
+   it), and `diff` shows the label as the only change:
 
    ```
    MODIFY Proxy legacy-api (legacy)
@@ -930,13 +934,20 @@ bundle.
    `unset FERRUM_CREDS_JSON_FILE`.
 
 Start the adopted namespace in `shared` mode. Its first apply writes the label
-onto each unlabeled row, which counts as an update
-(`Applied: 0 created, N updated, …`), and claims each already-labeled matching
-row, printing `Adopted M already-matching resource(s) into the ledger`. Both
-end up in the ledger. Apply omits the `Adopted` line when M is 0, as it is
-when no imported row was labeled. Compare `updated + adopted` with the import
-total: a row skipped as changed or spec-owned is not in the ledger, and shared
-mode will not delete it later. A second apply should change nothing. Switch to `exclusive`
+onto each row without `provisioned-by`, which counts as an update
+(`Applied: 0 created, N updated, …`), and claims each matching row that
+already has one, printing
+`Adopted M already-matching resource(s) into the ledger`. Both end up in the
+ledger. Apply omits the `Adopted` line when M is 0, as it is when no imported
+row carried `provisioned-by`. Then confirm that every imported row is in the
+ledger: a row skipped as changed or spec-owned is not, and shared mode will not
+delete it later. If that apply changed only the imported rows,
+`updated + adopted` equals the import total. If it also changed other rows (the
+environment's apply covers every namespace it declares), the totals include
+them, so check instead that `resources` in `.state/production.json`, which CI
+commits to `main`, has a key ending in `<namespace>:<Kind>:<id>` (for example
+`…:legacy:Proxy:legacy-api`) for each imported row. A second apply should
+change nothing. Switch to `exclusive`
 only after a clean apply. More options: [Import details](docs/reference.md#import-details).
 
 ## CLI
