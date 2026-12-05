@@ -226,7 +226,9 @@ fn build_review_comment_inner(
                 DiffAction::Modify => "Modify",
                 DiffAction::Delete => "Delete",
             };
-            let details = if diff.details.is_empty() {
+            let details = if let Some(tool) = diff.foreign_provisioner() {
+                format!("provisioned-by: {}", bounded_inline_code(tool))
+            } else if diff.details.is_empty() {
                 String::from("-")
             } else {
                 let mut fields = diff
@@ -939,6 +941,34 @@ pub fn render_probe_bindings(
 /// Split out from `build_review_comment_with_preview` so the wording is testable on its
 /// own, and so conflicts (the repo declares a row an API spec owns) get louder
 /// treatment than the merely-informational entries.
+/// Warning for deletions of rows another tool provisioned, per their live
+/// `provisioned-by` label. Empty when there are none.
+///
+/// It rides on the environment banner (like the mesh retraction note, and
+/// like it starting with a blank line so it is its own block) so the
+/// comment's size bounding, which trims from the end, cannot drop it.
+pub fn render_foreign_provisioned_deletions(diffs: &[ResourceDiff]) -> String {
+    let by_tool = crate::apply::foreign_provisioned_deletions(diffs);
+    if by_tool.is_empty() {
+        return String::new();
+    }
+    let total: usize = by_tool.values().sum();
+    let tools = by_tool
+        .iter()
+        .take(MAX_SECTION_ITEMS)
+        .map(|(tool, count)| format!("{} ({count})", bounded_inline_code(tool)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "\n\n> **Warning:** {total} deletion(s) remove rows whose `provisioned-by` label names \
+         another tool: {tools}. The label is attribution, not ownership, so they are deleted \
+         like any other row this run owns. If that tool still manages them, do not merge: give \
+         this namespace `shared` ownership instead. A deleted Ferrum Nexus client consumer, \
+         for example, cannot be restored with its credentials. See \"Sharing a namespace with \
+         other tools\" in `docs/ownership.md`."
+    )
+}
+
 pub fn render_spec_owned(spec_owned: &[SpecOwnedResource]) -> String {
     if spec_owned.is_empty() {
         return String::new();

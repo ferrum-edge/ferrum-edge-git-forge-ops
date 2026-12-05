@@ -717,3 +717,166 @@ fn diff_order_is_stable_across_two_runs() {
     second_ids.sort_unstable();
     assert_eq!(first_ids, second_ids);
 }
+
+// ---------------------------------------------------------------------------
+// `provisioned-by` attribution on deletions (issue #808)
+// ---------------------------------------------------------------------------
+
+fn labelled<T>(mut resource: T, labels: impl FnOnce(&mut T)) -> T {
+    labels(&mut resource);
+    resource
+}
+
+fn nexus_labelled_gateway() -> GatewayConfig {
+    let nexus = |labels: &mut std::collections::BTreeMap<String, String>| {
+        labels.insert("provisioned-by".to_string(), "ferrum-nexus".to_string());
+    };
+    add(
+        vec![
+            proxy("from-repo", "nexus"),
+            labelled(proxy("nexus-api", "nexus"), |p| nexus(&mut p.labels)),
+            labelled(proxy("old-repo-row", "nexus"), |p| {
+                p.labels.insert(
+                    "provisioned-by".to_string(),
+                    "ferrum-edge-git-forge-ops".to_string(),
+                );
+            }),
+            proxy("hand-made", "nexus"),
+        ],
+        vec![labelled(consumer("nexus-user-1", "nexus"), |c| {
+            nexus(&mut c.labels)
+        })],
+        vec![labelled(upstream("foundry-up", "nexus"), |u| {
+            u.labels
+                .insert("provisioned-by".to_string(), "ferrum-foundry".to_string());
+        })],
+        vec![labelled(plugin_config("nexus-auth", "nexus"), |p| {
+            nexus(&mut p.labels)
+        })],
+    )
+}
+
+#[test]
+fn exclusive_deletes_carry_the_live_rows_provisioned_by_label() {
+    let desired = gateway_with(vec![proxy("from-repo", "nexus")]);
+    let actual = nexus_labelled_gateway();
+
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+
+    let by_id = |id: &str| {
+        result
+            .diffs
+            .iter()
+            .find(|d| d.id == id)
+            .unwrap_or_else(|| panic!("{id} should be in the diff"))
+    };
+    // Pruning is still exclusive mode's documented behaviour: the label is
+    // attribution, not an ownership fence.
+    for id in [
+        "nexus-api",
+        "old-repo-row",
+        "hand-made",
+        "nexus-user-1",
+        "foundry-up",
+        "nexus-auth",
+    ] {
+        assert!(matches!(by_id(id).action, DiffAction::Delete), "{id}");
+    }
+    assert_eq!(
+        by_id("nexus-api").foreign_provisioner(),
+        Some("ferrum-nexus")
+    );
+    assert_eq!(
+        by_id("nexus-user-1").foreign_provisioner(),
+        Some("ferrum-nexus")
+    );
+    assert_eq!(
+        by_id("nexus-auth").foreign_provisioner(),
+        Some("ferrum-nexus")
+    );
+    assert_eq!(
+        by_id("foundry-up").foreign_provisioner(),
+        Some("ferrum-foundry")
+    );
+    // Our own label and an unlabeled row are not "another tool".
+    assert_eq!(
+        by_id("old-repo-row").provisioned_by.as_deref(),
+        Some("ferrum-edge-git-forge-ops")
+    );
+    assert_eq!(by_id("old-repo-row").foreign_provisioner(), None);
+    assert_eq!(by_id("hand-made").provisioned_by, None);
+    assert_eq!(by_id("hand-made").foreign_provisioner(), None);
+
+    let counts = gitforgeops::apply::foreign_provisioned_deletions(&result.diffs);
+    assert_eq!(counts.get("ferrum-nexus"), Some(&3));
+    assert_eq!(counts.get("ferrum-foundry"), Some(&1));
+    assert_eq!(counts.len(), 2);
+
+    let notice = gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs)
+        .expect("a foreign-provisioned prune must warn");
+    assert!(notice.starts_with("WARNING: 4 deletion(s)"), "{notice}");
+    assert!(
+        notice.contains("ferrum-foundry (1), ferrum-nexus (3)"),
+        "{notice}"
+    );
+    assert!(notice.contains("`shared` ownership"), "{notice}");
+}
+
+#[test]
+fn adds_and_modifies_carry_no_provisioned_by_attribution() {
+    let mut changed = proxy("nexus-api", "nexus");
+    changed.backend_port = 8443;
+    let desired = gateway_with(vec![changed, proxy("new-row", "nexus")]);
+    let actual = nexus_labelled_gateway();
+
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    for d in result
+        .diffs
+        .iter()
+        .filter(|d| !matches!(d.action, DiffAction::Delete))
+    {
+        assert_eq!(d.provisioned_by, None, "{} {}", d.kind, d.id);
+        assert_eq!(d.foreign_provisioner(), None, "{} {}", d.kind, d.id);
+    }
+}
+
+#[test]
+fn shared_mode_keeps_foreign_rows_unmanaged_and_raises_no_warning() {
+    let desired = gateway_with(vec![proxy("from-repo", "nexus")]);
+    let actual = nexus_labelled_gateway();
+    let mut managed = HashSet::new();
+    managed.insert(state_key("nexus", "Proxy", "from-repo"));
+
+    let result = compute_diff_with_ownership(&desired, &actual, Some(&managed)).unwrap();
+
+    assert!(result
+        .diffs
+        .iter()
+        .all(|d| !matches!(d.action, DiffAction::Delete)));
+    assert_eq!(result.unmanaged.len(), 6);
+    assert_eq!(
+        gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs),
+        None
+    );
+}
+
+#[test]
+fn a_prune_of_only_gitforgeops_rows_raises_no_warning() {
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![
+        labelled(proxy("old-repo-row", "ferrum"), |p| {
+            p.labels.insert(
+                "provisioned-by".to_string(),
+                "ferrum-edge-git-forge-ops".to_string(),
+            );
+        }),
+        proxy("hand-made", "ferrum"),
+    ]);
+
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    assert_eq!(result.diffs.len(), 2);
+    assert_eq!(
+        gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs),
+        None
+    );
+}

@@ -66,7 +66,61 @@ is refused with its namespace and label (`namespace/mesh/id`). A namespace
 filter outside the owned list is refused even when it selects nothing.
 
 Use it for production or regulated environments where Git is the single source
-of truth.
+of truth. Do not use it for a namespace another tool also provisions into; see
+[Sharing a namespace with other tools](#sharing-a-namespace-with-other-tools).
+
+## Sharing a namespace with other tools
+
+Other Ferrum products create gateway rows of their own. Ferrum Nexus, for
+example, creates the proxy and auth plugin of every API it publishes and a
+consumer for every portal account and application, in the namespace its
+`FERRUM_NAMESPACE` names, which must be the gateway's proxy namespace. Those
+rows are not in your repository, so GitForgeOps classifies them as unmanaged.
+
+- **`shared` mode** leaves them alone and lists them under unmanaged resources.
+  Use `shared` for any namespace another tool provisions into.
+- **`exclusive` mode** prunes them on the next apply, like any other
+  undeclared row. That is the mode's contract, not a fault. The
+  `large_prune_threshold_percent` guard does not protect you: a handful of
+  Nexus rows next to a repository of a dozen resources stays under 25%.
+
+The `provisioned-by` label the suite stamps (`ferrum-nexus`, `ferrum-foundry`,
+…) is attribution, not ownership, so it does not exempt a row from pruning.
+GitForgeOps does show it. When a `DELETE` would remove a row whose live
+`provisioned-by` label names a tool other than GitForgeOps, `diff`, `plan` and
+the apply preview append `[provisioned-by: <tool>]` to that line and print a
+warning that counts the rows per tool. PR review adds the label to the row in
+the Changes table and the warning to the environment banner. In
+`--format json`, `diff` and `plan` report the same warning as
+`foreign_provisioned_deletion_notice` and the per-tool counts as
+`foreign_provisioned_deletions`. The warning never blocks an apply. If you see
+it and the other tool still manages those rows, do not apply.
+
+Deleting Nexus rows is not cleanly reversible. The published APIs answer
+`404`, and Nexus's own recovery (`POST /api/admin/gateway/repair`, then
+"Restore gateway deployment" per API) recreates each client consumer but
+revokes every credential it held, so every client must issue new keys. As
+long as the namespace stays exclusive, the next apply deletes the restored
+rows again.
+
+To run GitForgeOps next to Nexus on one gateway:
+
+1. Give the namespace Nexus provisions into `shared` ownership. An
+   `exclusive` environment must not list it in `ownership.namespaces` (and
+   then cannot declare resources in it); owning other namespaces exclusively
+   is safe.
+2. Do not declare a resource Nexus created (its live row carries
+   `provisioned-by: ferrum-nexus`). A declared row is reconciled to the
+   repository's version, which overwrites what Nexus deployed.
+3. Before switching a namespace from `shared` to `exclusive`, run
+   `gitforgeops plan --env <env>` with the new setting and check that no
+   `DELETE` line carries `[provisioned-by: ferrum-nexus]` (or another tool).
+
+If an exclusive apply already deleted Nexus rows, switch the namespace to
+`shared` and merge that first, so the next apply cannot delete them again.
+Then follow the Nexus recovery in its operations guide ("Retargeting or
+rebuilding Ferrum Edge": the gateway repair, then "Restore gateway
+deployment" per API) and have each client issue new credentials.
 
 ## First apply
 

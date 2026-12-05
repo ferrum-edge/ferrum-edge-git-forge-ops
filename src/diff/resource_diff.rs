@@ -461,6 +461,29 @@ pub struct ResourceDiff {
     pub id: String,
     pub namespace: String,
     pub details: Vec<FieldChange>,
+    /// For a `Delete`, the live row's `provisioned-by` label, if it has one.
+    ///
+    /// Attribution only (the label is informational by contract, never an
+    /// ownership signal): previews print it so an operator sees that a prune
+    /// removes rows another tool, such as Ferrum Nexus, created. `None` for
+    /// adds and modifies.
+    pub provisioned_by: Option<String>,
+}
+
+/// The `provisioned-by` value GitForgeOps stamps on every assembled resource.
+pub const GITFORGEOPS_PROVISIONER: &str = "ferrum-edge-git-forge-ops";
+
+impl ResourceDiff {
+    /// The tool other than GitForgeOps that provisioned the live row this
+    /// `Delete` removes, per its `provisioned-by` label.
+    pub fn foreign_provisioner(&self) -> Option<&str> {
+        if !matches!(self.action, DiffAction::Delete) {
+            return None;
+        }
+        self.provisioned_by
+            .as_deref()
+            .filter(|value| *value != GITFORGEOPS_PROVISIONER)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -599,6 +622,7 @@ pub fn compute_diff_with_options(
         |p| p.id.clone(),
         |p| p.namespace.clone(),
         |p| p.api_spec_id.clone(),
+        |p| p.labels.get("provisioned-by").cloned(),
         ctx,
         &mut result,
     );
@@ -611,6 +635,7 @@ pub fn compute_diff_with_options(
         // Consumers are never provisioned by spec ingestion — the admin API's
         // `api_spec_id` tag exists on proxies, upstreams and plugin configs only.
         |_| None,
+        |c| c.labels.get("provisioned-by").cloned(),
         ctx,
         &mut result,
     );
@@ -621,6 +646,7 @@ pub fn compute_diff_with_options(
         |u| u.id.clone(),
         |u| u.namespace.clone(),
         |u| u.api_spec_id.clone(),
+        |u| u.labels.get("provisioned-by").cloned(),
         ctx,
         &mut result,
     );
@@ -631,6 +657,7 @@ pub fn compute_diff_with_options(
         |p| p.id.clone(),
         |p| p.namespace.clone(),
         |p| p.api_spec_id.clone(),
+        |p| p.labels.get("provisioned-by").cloned(),
         ctx,
         &mut result,
     );
@@ -742,6 +769,7 @@ fn diff_collection<T: serde::Serialize + PassthroughFields>(
     id_fn: impl Fn(&T) -> String,
     ns_fn: impl Fn(&T) -> String,
     spec_fn: impl Fn(&T) -> Option<String>,
+    provisioner_fn: impl Fn(&T) -> Option<String>,
     ctx: CollectionContext<'_>,
     result: &mut DiffResult,
 ) {
@@ -782,6 +810,7 @@ fn diff_collection<T: serde::Serialize + PassthroughFields>(
                         id: id.clone(),
                         namespace: namespace.clone(),
                         details,
+                        provisioned_by: None,
                     });
                 }
             }
@@ -792,6 +821,7 @@ fn diff_collection<T: serde::Serialize + PassthroughFields>(
                     id: id.clone(),
                     namespace: namespace.clone(),
                     details: Vec::new(),
+                    provisioned_by: None,
                 });
             }
         }
@@ -825,6 +855,7 @@ fn diff_collection<T: serde::Serialize + PassthroughFields>(
                 id: id.clone(),
                 namespace: namespace.clone(),
                 details: Vec::new(),
+                provisioned_by: provisioner_fn(actual_res),
             });
             continue;
         }
@@ -841,6 +872,7 @@ fn diff_collection<T: serde::Serialize + PassthroughFields>(
                         id: id.clone(),
                         namespace: namespace.clone(),
                         details: Vec::new(),
+                        provisioned_by: provisioner_fn(actual_res),
                     });
                 } else {
                     // Admin-added, never managed by us → leave alone.
@@ -859,6 +891,7 @@ fn diff_collection<T: serde::Serialize + PassthroughFields>(
                     id: id.clone(),
                     namespace: namespace.clone(),
                     details: Vec::new(),
+                    provisioned_by: provisioner_fn(actual_res),
                 });
             }
         }

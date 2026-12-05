@@ -442,8 +442,12 @@ credentials.
 | `full_replace` | rejected | allowed |
 | Safety rail | deletes only what the ledger records, plus the `large_prune_threshold_percent` guard over that managed set | `large_prune_threshold_percent` guard over the prunable live set (override either with `--allow-large-prune`) |
 
-Choose `shared` when people still change the gateway by hand; choose
-`exclusive` when Git is the only source of truth. Resources created by the
+Choose `shared` when people still change the gateway by hand or another tool
+(such as Ferrum Nexus) provisions into the same namespace; choose `exclusive`
+when Git is the only source of truth. Exclusive mode prunes another tool's rows
+too: `plan` marks each such `DELETE` with `[provisioned-by: <tool>]` and warns,
+but does not stop. See
+[Sharing a namespace with other tools](docs/ownership.md#sharing-a-namespace-with-other-tools). Resources created by the
 gateway's OpenAPI importer (`api_spec_id`) are never modified or adopted in
 either mode, and deleted only with `--confirm-api-spec-deletion` in exclusive
 mode.

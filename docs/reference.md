@@ -547,7 +547,7 @@ applicable:
 | Section | Contents |
 |---|---|
 | `## Ferrum Edge Config Review` / `### Validation: PASSED` | Gateway and mesh validation (`PASSED`, `FAILED` or `ERROR`). |
-| `### Changes` | Add / Modify / Delete per resource, or `None (in sync)`. |
+| `### Changes` | Add / Modify / Delete per resource, or `None (in sync)`. A Delete of a row whose live `provisioned-by` label names another tool shows `provisioned-by: <tool>` in Details, and the environment banner above carries a warning ([Sharing a namespace with other tools](ownership.md#sharing-a-namespace-with-other-tools)). |
 | `### Breaking Changes` | Changes that can break live traffic ([below](#breaking-changes)). |
 | `### Security Findings` | Audit findings; blocking ones marked. |
 | `### Best Practice Recommendations` | Advisory notes. |

@@ -1028,6 +1028,16 @@ filter is rejected even when it selects nothing. This keeps the offline
 ownership gate for `validate` and `export`, including materialization. Shared
 mode is unrestricted.
 
+`provisioned-by` is attribution, never a fence: exclusive mode prunes another
+tool's rows (Ferrum Nexus APIs and consumers) like any undeclared row. Each
+`Delete` `ResourceDiff` carries the live row's label (`provisioned_by`;
+`None` on adds and modifies), and `ResourceDiff::foreign_provisioner` names a
+tool other than `GITFORGEOPS_PROVISIONER`. `diff`, `plan`, the apply preview
+and review print it per line and `apply::foreign_provisioned_deletion_notice`
+(review: `render_foreign_provisioned_deletions` in the environment banner) as a
+non-blocking warning. Coexistence guidance lives in `docs/ownership.md`
+"Sharing a namespace with other tools".
+
 #### Delete fence and large-prune guard
 
 `diff::compute_diff_with_ownership` takes `previously_managed:

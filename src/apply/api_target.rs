@@ -410,6 +410,46 @@ pub fn incremental_prune_notice(
     }
 }
 
+/// Tools other than GitForgeOps whose rows the previewed deletions remove,
+/// with how many rows each, keyed by the live `provisioned-by` label.
+pub fn foreign_provisioned_deletions(diffs: &[ResourceDiff]) -> BTreeMap<String, usize> {
+    let mut by_tool = BTreeMap::new();
+    for tool in diffs.iter().filter_map(ResourceDiff::foreign_provisioner) {
+        *by_tool.entry(tool.to_string()).or_insert(0) += 1;
+    }
+    by_tool
+}
+
+/// Warn when a preview deletes rows another tool provisioned.
+///
+/// `provisioned-by` is attribution, not ownership, so the diff still deletes
+/// such rows (exclusive mode prunes every undeclared row in an owned
+/// namespace). The warning makes the attribution visible before the run, the
+/// one point where an operator sharing a namespace with Ferrum Nexus or
+/// another tool can still switch to `shared` ownership. The tool names come
+/// from live labels: callers print the result through `safe_block`.
+pub fn foreign_provisioned_deletion_notice(diffs: &[ResourceDiff]) -> Option<String> {
+    let by_tool = foreign_provisioned_deletions(diffs);
+    if by_tool.is_empty() {
+        return None;
+    }
+    let total: usize = by_tool.values().sum();
+    let tools = by_tool
+        .iter()
+        .map(|(tool, count)| format!("{tool} ({count})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "WARNING: {total} deletion(s) remove rows whose provisioned-by label names another tool: \
+         {tools}. The label is attribution, not ownership, so they are deleted like any other \
+         row this run owns. If that tool still manages them, do not apply: give this namespace \
+         `shared` ownership instead. A deleted Ferrum Nexus client consumer, for example, \
+         cannot be restored with its credentials: the Nexus repair recreates it and revokes \
+         every key it held. See docs/ownership.md, \"Sharing a namespace \
+         with other tools\"."
+    ))
+}
+
 /// Everything `apply_api` materializes before its first write.
 #[derive(Default)]
 struct PreparedApply<'a> {
@@ -4031,6 +4071,7 @@ pub fn pending_create_assertion_diffs(
             id: id.to_string(),
             namespace: namespace.to_string(),
             details: Vec::new(),
+            provisioned_by: None,
         });
     };
 

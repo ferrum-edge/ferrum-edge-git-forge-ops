@@ -5,6 +5,26 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `diff`, `plan`, the `apply` preview and PR review now attribute every
+  `DELETE` of a live row whose `provisioned-by` label names another tool
+  (`[provisioned-by: ferrum-nexus]` on the line; `provisioned-by: <tool>` in
+  the review's Changes table) and print a warning counting those rows per tool.
+  `diff --format json` and `plan --format json` report it as
+  `foreign_provisioned_deletion_notice` and `foreign_provisioned_deletions`.
+  Pruning is unchanged: exclusive mode still deletes every undeclared row in
+  an owned namespace, and the warning does not block (#808).
+
+### Changed
+
+- `docs/ownership.md` "Sharing a namespace with other tools", the README
+  ownership table note and the `exclusive` comment in
+  `.gitforgeops/config.example.yaml` state that a namespace Ferrum Nexus (or
+  another tool) provisions into must use `shared` ownership, explain why the
+  prune guard does not catch it, why deleted Nexus client consumers lose their
+  credentials, and how to recover (#808; Nexus side: ferrum-edge/ferrum-nexus#790).
+
 ## [1.0.1] - 2026-12-05
 
 ### Changed

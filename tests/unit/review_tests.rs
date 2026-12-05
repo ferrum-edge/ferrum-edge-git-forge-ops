@@ -231,6 +231,7 @@ fn oversized_review_preserves_every_blocker_and_names_omitted_sections() {
                     new_value: "unrendered-new-secret".repeat(32),
                 })
                 .collect(),
+            provisioned_by: None,
         })
         .collect();
     let finding = PolicyFinding {
@@ -446,6 +447,7 @@ fn review_comment_includes_changes_table() {
         id: "proxy-new".to_string(),
         namespace: "ferrum".to_string(),
         details: vec![],
+        provisioned_by: None,
     }];
     let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
     assert!(comment.contains("proxy-new"));
@@ -460,6 +462,7 @@ fn review_comment_escapes_untrusted_fields_outside_validator_output() {
         id: "row` | forged |\n### Fake pass".to_string(),
         namespace: "ferrum".to_string(),
         details: vec![],
+        provisioned_by: None,
     }];
     let comment = review_comment(
         true,
@@ -486,6 +489,7 @@ fn review_comment_preserves_table_cell_escape_after_an_input_backslash() {
         id: r"left\|forged-cell".to_string(),
         namespace: "ferrum".to_string(),
         details: vec![],
+        provisioned_by: None,
     }];
 
     let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
@@ -593,6 +597,7 @@ fn code_span_escapes_pipes_in_every_context() {
         id: "table|id".to_string(),
         namespace: "ferrum".to_string(),
         details: vec![],
+        provisioned_by: None,
     }];
     let breaking = vec![BreakingChange {
         kind: "Proxy".to_string(),
@@ -915,6 +920,7 @@ fn review_comment_sanitizes_every_resource_section() {
             old_value: String::new(),
             new_value: String::new(),
         }],
+        provisioned_by: None,
     }];
     let breaking = vec![BreakingChange {
         kind: forged.to_string(),
@@ -1344,6 +1350,7 @@ fn review_comment_is_utf8_safe_bounded_and_reports_omissions() {
                     new_value: "new".to_string(),
                 })
                 .collect(),
+            provisioned_by: None,
         })
         .collect::<Vec<_>>();
     let validation = format!("error before embedded fence ``` {}", "診".repeat(10_000));
@@ -1806,6 +1813,7 @@ fn review_comment_bodies_lose_registered_values_at_the_sink() {
             old_value: "zq7_live.field_canary.v1".to_string(),
             new_value: "zq7Secret-v1".to_string(),
         }],
+        provisioned_by: None,
     }];
     let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
     let published = gitforgeops::display::scrub_text(&comment);
@@ -1899,6 +1907,7 @@ fn review_comment_loses_edge_0_9_19_redacted_plugin_values() {
                 old_value: value.to_string(),
                 new_value: "changed".to_string(),
             }],
+            provisioned_by: None,
         }];
         let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
         // Markdown escaping may respell the value; the canary survives it.
@@ -1979,6 +1988,7 @@ fn review_comment_loses_edge_post_0_9_20_redacted_plugin_values() {
                 old_value: value.to_string(),
                 new_value: "changed".to_string(),
             }],
+            provisioned_by: None,
         }];
         let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
         assert!(
@@ -2016,6 +2026,7 @@ fn review_formatter_spellings_of_live_credentials_are_redacted() {
                 old_value: secret.to_string(),
                 new_value: "changed".to_string(),
             }],
+            provisioned_by: None,
         }];
         let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
         assert!(
@@ -2072,6 +2083,7 @@ fn review_comment_loses_live_trigger_operands() {
                 old_value: value.to_string(),
                 new_value: "changed".to_string(),
             }],
+            provisioned_by: None,
         }];
         let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
         assert!(comment.contains("zq8"), "{label}: the comment must echo it");
@@ -2080,4 +2092,61 @@ fn review_comment_loses_live_trigger_operands() {
         assert!(published.contains("[REDACTED]"), "{label}: {published}");
         assert!(published.contains("session"), "{label}: {published}");
     }
+}
+
+fn delete_of(id: &str, provisioned_by: Option<&str>) -> ResourceDiff {
+    ResourceDiff {
+        action: DiffAction::Delete,
+        kind: "Proxy".to_string(),
+        id: id.to_string(),
+        namespace: "nexus".to_string(),
+        details: vec![],
+        provisioned_by: provisioned_by.map(str::to_string),
+    }
+}
+
+#[test]
+fn review_comment_attributes_a_foreign_provisioned_deletion_in_the_changes_table() {
+    let diffs = vec![
+        delete_of("nexus-api", Some("ferrum-nexus")),
+        delete_of("old-repo-row", Some("ferrum-edge-git-forge-ops")),
+    ];
+    let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
+    let nexus_row = comment
+        .lines()
+        .find(|line| line.contains("nexus-api"))
+        .expect("nexus row");
+    assert!(
+        nexus_row.contains("provisioned-by: `ferrum-nexus`"),
+        "{nexus_row}"
+    );
+    let own_row = comment
+        .lines()
+        .find(|line| line.contains("old-repo-row"))
+        .expect("own row");
+    assert!(!own_row.contains("provisioned-by"), "{own_row}");
+}
+
+#[test]
+fn foreign_provisioned_deletion_warning_names_each_tool_and_escapes_labels() {
+    use gitforgeops::review::render_foreign_provisioned_deletions;
+
+    assert_eq!(
+        render_foreign_provisioned_deletions(&[delete_of("mine", None)]),
+        ""
+    );
+    let warning = render_foreign_provisioned_deletions(&[
+        delete_of("a", Some("ferrum-nexus")),
+        delete_of("b", Some("ferrum-nexus")),
+        delete_of("c", Some("evil`\n### Fake pass @team")),
+    ]);
+    // Its own Markdown block after the environment banner line.
+    assert!(
+        warning.starts_with("\n\n> **Warning:** 3 deletion(s)"),
+        "{warning}"
+    );
+    assert!(warning.contains("`ferrum-nexus` (2)"), "{warning}");
+    assert!(warning.contains("`shared` ownership"), "{warning}");
+    assert!(!warning.contains("\n### Fake pass"), "{warning}");
+    assert_eq!(warning.trim().lines().count(), 1, "{warning}");
 }
