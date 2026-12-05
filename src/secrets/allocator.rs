@@ -94,7 +94,7 @@ impl From<crate::error::Error> for AllocationFailure {
 /// decryption material.
 ///
 /// `discovery_token` authenticates the recipient's SSH-key lookup: pass the
-/// read-only `GITHUB_TOKEN`, never `provisioner_token`. `None` looks the key
+/// workflow `GITHUB_TOKEN`, never `provisioner_token`. `None` looks the key
 /// up anonymously.
 #[allow(clippy::too_many_arguments)]
 pub async fn allocate_and_deliver(
@@ -229,7 +229,7 @@ pub async fn allocate_and_deliver_at(
 
     // Discover the recipient's SSH key once for the whole batch, then encrypt
     // every delivery locally. Key discovery is a rate-limited GitHub request
-    // walk (authenticated with the read-only `discovery_token` when there is
+    // walk (authenticated with the workflow `discovery_token` when there is
     // one, never with the provisioner token); repeating it per slot spends
     // the limit on identical answers. All of this happens BEFORE any GitHub write: if the
     // recipient has no compatible SSH key or discovery fails, phase 1 aborts

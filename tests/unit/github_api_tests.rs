@@ -3368,7 +3368,15 @@ async fn an_exhausted_rate_limit_says_when_to_retry() {
             "quota resets at unix time 4102444800",
         ),
         (403, "retry-after: 60\r\n", None, "retry after 60 second(s)"),
-        (429, "", Some(WORKFLOW_TOKEN), "retry later"),
+        (429, "", Some(WORKFLOW_TOKEN), "wait at least one minute"),
+        // A 429 with primary quota left is a secondary limit: the primary
+        // reset time is unrelated.
+        (
+            429,
+            "x-ratelimit-remaining: 12\r\nx-ratelimit-reset: 4102444800\r\n",
+            None,
+            "wait at least one minute",
+        ),
     ];
     for (status, headers, token, when) in cases {
         let (api_base, _) = spawn_github_stub_with_headers(vec![(
@@ -3393,6 +3401,99 @@ async fn an_exhausted_rate_limit_says_when_to_retry() {
             assert_api_error(&error, status, "set GITHUB_TOKEN");
         }
     }
+}
+
+/// #806: a secondary rate limit can be a 403 with quota left and no
+/// `retry-after`; GitHub's message is what names it. Authenticated, it is
+/// reported rather than retried anonymously.
+#[tokio::test]
+async fn a_secondary_rate_limit_without_headers_is_still_a_rate_limit() {
+    use gitforgeops::secrets::discover_recipient_at;
+    let (api_base, requests) = spawn_github_stub_with_headers(vec![(
+        keys_path(),
+        403,
+        "{\"message\":\"You have exceeded a secondary rate limit. Please wait a few minutes before you try again.\"}"
+            .to_string(),
+        "x-ratelimit-remaining: 4000\r\n".to_string(),
+    )]);
+    let error = discover_recipient_at(&test_client(), &api_base, RECIPIENT, Some(WORKFLOW_TOKEN))
+        .await
+        .expect_err("rate limited");
+    assert_api_error(&error, 403, "rate limit exhausted during SSH key discovery");
+    assert_api_error(&error, 403, "wait at least one minute");
+    assert_api_error(&error, 403, "authenticated with GITHUB_TOKEN");
+    assert_eq!(discovery_requests(&requests).len(), 1, "no anonymous retry");
+}
+
+/// #806: GitHub can refuse a token with a 403 that is not a rate limit (for
+/// example, temporarily after repeated bad credentials). The public lookup is
+/// retried anonymously, as for a 401.
+#[tokio::test]
+async fn a_token_refused_with_403_falls_back_to_anonymous_discovery() {
+    use gitforgeops::secrets::discover_recipient_at;
+    let (public_key, _) = recipient_keypair();
+    let (api_base, requests) = spawn_github_stub(vec![
+        (
+            format!("authorization: Bearer {WORKFLOW_TOKEN}"),
+            403,
+            "{\"message\":\"Maximum number of login attempts exceeded. Please try again later.\"}"
+                .to_string(),
+        ),
+        (
+            keys_path(),
+            200,
+            serde_json::json!([{"key": public_key}]).to_string(),
+        ),
+    ]);
+    discover_recipient_at(&test_client(), &api_base, RECIPIENT, Some(WORKFLOW_TOKEN))
+        .await
+        .expect("anonymous fallback")
+        .expect("a compatible key");
+    let discovery = discovery_requests(&requests);
+    assert_eq!(discovery.len(), 2, "{discovery:?}");
+    assert!(header_value(&discovery[0], "Authorization").is_some());
+    assert_eq!(header_value(&discovery[1], "Authorization"), None);
+}
+
+/// #806: a `Link` to another path or another origin is refused before any
+/// request, so the token never follows it.
+#[tokio::test]
+async fn authenticated_pagination_never_leaves_the_key_endpoint() {
+    use gitforgeops::secrets::discover_recipient_at;
+    let (elsewhere, elsewhere_requests) =
+        spawn_github_stub(vec![(String::from("GET /"), 200, "[]".to_string())]);
+    for target in [
+        String::from("{base}/users/mallory/keys?per_page=100&page=2"),
+        format!("{elsewhere}/users/{RECIPIENT}/keys?per_page=100&page=2"),
+    ] {
+        let (api_base, requests) = spawn_github_stub_with_headers(vec![
+            (
+                String::from("GET /users/mallory/keys"),
+                200,
+                "[]".to_string(),
+                String::new(),
+            ),
+            (
+                keys_path(),
+                200,
+                "[{\"key\":\"unsupported-public-key\"}]".to_string(),
+                format!("Link: <{target}>; rel=\"next\"\r\n"),
+            ),
+        ]);
+        let error =
+            discover_recipient_at(&test_client(), &api_base, RECIPIENT, Some(WORKFLOW_TOKEN))
+                .await
+                .expect_err("off-endpoint pagination is refused");
+        assert!(
+            error
+                .to_string()
+                .contains("SSH key pagination must stay on the original key endpoint"),
+            "{error}"
+        );
+        let recorded = requests.lock().expect("recorded").clone();
+        assert_eq!(recorded.len(), 1, "{recorded:?}");
+    }
+    assert!(elsewhere_requests.lock().expect("recorded").is_empty());
 }
 
 /// #806: other refusals keep GitHub's message and are not called rate limits.
