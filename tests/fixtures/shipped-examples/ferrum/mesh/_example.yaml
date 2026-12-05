@@ -1,5 +1,7 @@
-# Example mesh configuration fragment — rename this file (remove the leading
-# underscore) to use it. Files starting with `_` are skipped by the loader.
+# Example mesh configuration fragment.
+# To use it, rename this file (remove the leading `_`; files starting with `_`
+# are skipped by the loader) and uncomment everything from `kind:` down
+# (remove one leading `# ` per line).
 #
 # Mesh fragments are NOT gateway resources. Every file under
 # resources/<ns>/mesh/ contributes to ONE standalone document:
@@ -59,4 +61,9 @@
 #   peer_authentications:
 #     - name: mesh-strict
 #       namespace: ferrum
+#       # Required: what the policy applies to (`kind: namespace` here; also
+#       # `mesh_wide`, or `workload_selector` with a `selector`).
+#       scope:
+#         kind: namespace
+#         namespace: ferrum
 #       mtls_mode: strict

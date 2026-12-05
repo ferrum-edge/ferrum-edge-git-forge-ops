@@ -5,6 +5,19 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The shipped `resources/ferrum/mesh/_example.yaml` is accepted by the pinned
+  Ferrum Edge validator once renamed and uncommented: its
+  `peer_authentications` entry now sets the `scope` Edge 1.0 requires
+  (`kind: namespace`), so `validate`, `plan` and file-mode `apply` no longer
+  fail with ``missing field `scope` `` (#802). Every shipped `_example.yaml`
+  header now says to rename the file *and* uncomment everything from `kind:`
+  down; renaming alone left a file of comments that failed to load. New tests
+  load all five examples renamed and uncommented, and (with
+  `GITFORGEOPS_TEST_EDGE_BINARY`) run `validate` on them against the real
+  Ferrum Edge binary.
+
 ## [1.0.1] - 2026-12-05
 
 ### Changed
