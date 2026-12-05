@@ -1246,3 +1246,25 @@ fn the_warning_survives_a_registered_value_that_spans_a_label_and_its_count() {
     );
     assert_eq!(gitforgeops::display::scrub_text(&review), review);
 }
+
+#[test]
+fn a_preview_line_survives_a_registered_value_that_spans_the_label_and_its_bracket() {
+    // `Qm-nexus]` holds no window of the label alone, but `m-nexus]` forms
+    // across the label's end and the closing bracket. The sink would
+    // withhold the whole line; the line keeps its action, kind and id.
+    gitforgeops::display::enable_display_scrubbing_on_this_thread();
+    gitforgeops::display::register_values("test", ["Qm-nexus]"]).unwrap();
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![labelled(proxy("b", "nexus"), |p| {
+        p.labels
+            .insert("provisioned-by".to_string(), "ferrum-nexus".to_string());
+    })]);
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    let delete = result.diffs.iter().find(|d| d.id == "b").expect("delete");
+    let line = gitforgeops::apply::attributed_line("  DELETE Proxy b", delete);
+    assert_eq!(line, "  DELETE Proxy b [provisioned-by: [label withheld]]");
+    assert_eq!(gitforgeops::display::scrub_output(&line), line);
+    // Without the registered value the label is shown.
+    let plain = gitforgeops::apply::terminal_provisioner("ferrum-nexus");
+    assert_eq!(plain, "ferrum-nexus");
+}

@@ -46,9 +46,10 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   apply delete what is being restored, and that a restore brings back rows
   retired since the snapshot (#808; Nexus side:
   ferrum-edge/ferrum-nexus#790).
-- The foreign-deletion warning (terminal, JSON and review) withholds a label
-  whose text next to its count or delimiters would match a registered secret,
-  instead of the display sink withholding the whole warning (#808).
+- The foreign-deletion warning (terminal, JSON and review) and each attributed
+  preview line withhold a label whose text next to its count or delimiters
+  would match a registered secret, instead of the display sink withholding the
+  whole warning or line (#808).
 - The terminal copy of the PR review (`review` stdout and the job log) now
   leaves code span text as GitHub shows it instead of decoding Markdown
   escapes inside it, and code spans outside table cells (list items, the

@@ -1031,14 +1031,6 @@ fn print_security_findings(findings: &[diff::SecurityFinding]) {
     eoutln!();
 }
 
-/// ` [provisioned-by: <tool>]` for a `Delete` of a row another tool
-/// provisioned, so previews attribute every row a prune would remove.
-fn provisioner_suffix(d: &diff::ResourceDiff) -> String {
-    d.foreign_provisioner()
-        .map(|tool| format!(" [provisioned-by: {}]", apply::terminal_provisioner(tool)))
-        .unwrap_or_default()
-}
-
 /// Best-effort post-apply convergence line. Never fails an apply — a gateway
 /// that cannot answer `GET /cluster` (older build, DP/CP not in play, network
 /// blip, or a fleet-global refusal of this run's namespace-scoped token)
@@ -2112,12 +2104,17 @@ async fn cmd_diff(
                 diff::DiffAction::Delete => "DELETE",
             };
             outln!(
-                "  {} {} {} ({}){}",
-                action,
-                safe(&d.kind),
-                safe(&d.id),
-                safe(&d.namespace),
-                provisioner_suffix(d)
+                "{}",
+                apply::attributed_line(
+                    &format!(
+                        "  {} {} {} ({})",
+                        action,
+                        safe(&d.kind),
+                        safe(&d.id),
+                        safe(&d.namespace)
+                    ),
+                    d
+                )
             );
             for change in &d.details {
                 if diff::is_sensitive_diff_field(&d.kind, &change.field) {
@@ -2476,11 +2473,11 @@ async fn cmd_plan(
             };
             reportln!(
                 json_mode,
-                "  {} {} {}{}",
-                action,
-                safe(&d.kind),
-                safe(&d.id),
-                provisioner_suffix(d)
+                "{}",
+                apply::attributed_line(
+                    &format!("  {} {} {}", action, safe(&d.kind), safe(&d.id)),
+                    d
+                )
             );
         }
         reportln!(json_mode);
@@ -3272,11 +3269,11 @@ async fn cmd_apply(
                         diff::DiffAction::Delete => "DELETE",
                     };
                     outln!(
-                        "  {} {} {}{}",
-                        action,
-                        safe(&d.kind),
-                        safe(&d.id),
-                        provisioner_suffix(d)
+                        "{}",
+                        apply::attributed_line(
+                            &format!("  {} {} {}", action, safe(&d.kind), safe(&d.id)),
+                            d
+                        )
                     );
                 }
                 if let Some(note) = apply::foreign_provisioned_deletion_notice(&diffs) {

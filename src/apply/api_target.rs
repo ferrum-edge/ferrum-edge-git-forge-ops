@@ -465,6 +465,31 @@ pub fn terminal_provisioner(tool: &str) -> String {
     terminal_shown(display_provisioner(tool))
 }
 
+/// A terminal preview line (`  DELETE Proxy id`, …) with its
+/// ` [provisioned-by: <tool>]` suffix when the row is another tool's.
+///
+/// The complete line is checked against the display sink: a registered
+/// value can span the end of the label and the closing bracket even when the
+/// label alone passed [`display_provisioner`], and the sink would then
+/// withhold the whole line, action, kind and id included. Then the label is
+/// shown as [`PROVISIONER_WITHHELD`], or left out if even that would not
+/// survive.
+pub fn attributed_line(line: &str, diff: &ResourceDiff) -> String {
+    let Some(tool) = diff.foreign_provisioner() else {
+        return line.to_string();
+    };
+    let shown = format!("{line} [provisioned-by: {}]", terminal_provisioner(tool));
+    if crate::display::displays_unchanged(&shown) {
+        return shown;
+    }
+    let withheld = format!("{line} [provisioned-by: {PROVISIONER_WITHHELD}]");
+    if crate::display::displays_unchanged(&withheld) {
+        withheld
+    } else {
+        line.to_string()
+    }
+}
+
 fn terminal_shown(shown: Option<String>) -> String {
     match shown {
         Some(shown) => quote_provisioner(shown),

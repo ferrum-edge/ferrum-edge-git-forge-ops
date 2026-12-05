@@ -3,7 +3,7 @@ pub mod file_target;
 
 pub use api_target::{
     adoption_candidates, adoption_summary_line, all_deletes_missing_warning, apply_api,
-    apply_blocked_namespaces, dedupe_pending_assertions, display_provisioner,
+    apply_blocked_namespaces, attributed_line, dedupe_pending_assertions, display_provisioner,
     exclusive_prune_denominator, foreign_provisioned_deletion_counts,
     foreign_provisioned_deletion_notice, foreign_provisioned_deletions,
     foreign_provisioned_deletions_json, format_prune_percentage,
