@@ -20,8 +20,9 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `import --from-file` (at `proxies[N].retry.backoff`) also accept the tag
   form, so Edge-documented YAML and gitforgeops' own export import cleanly;
   the imported tree keeps the map form. Everywhere else the tags are still
-  refused, and an alias may not copy a tagged backoff anywhere but another
-  backoff. A new real-validator test (`GITFORGEOPS_TEST_EDGE_BINARY`) covers
+  refused, and an alias (of a tagged backoff, or of a `retry` policy or proxy
+  holding one) is accepted only where each copied tag lands at another
+  proxy's `retry.backoff`. A new real-validator test (`GITFORGEOPS_TEST_EDGE_BINARY`) covers
   `validate`, `plan`, file-mode `apply`, `ferrum-edge validate` on the
   published document and the import round trip.
 

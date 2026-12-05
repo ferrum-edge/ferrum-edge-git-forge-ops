@@ -2011,7 +2011,8 @@ Only what the sections above do not already say.
   `kind: Proxy` file's `spec.retry.backoff` (`BackoffTags::ProxyResource`) or
   an imported gateway document's `proxies[N].retry.backoff`
   (`BackoffTags::GatewayDocument`), charged like the map, and refuses an alias
-  that would copy one elsewhere; `parse_value` refuses them, #800). `parse_value` messages name keys and
+  (of the tagged node or of a node holding one) unless each copied tag lands at
+  a backoff position again; `parse_value` refuses them, #800). `parse_value` messages name keys and
   key paths but never scalar values. `serde_yaml` is a dev-dependency only,
   the gateway oracle in `tests/unit/yaml_compat_tests.rs` and the export
   readback tests; `Dockerfile` fetches dev-dependencies so

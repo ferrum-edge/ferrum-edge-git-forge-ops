@@ -245,8 +245,10 @@ delete the declaration instead: in `exclusive` mode an undeclared live row is
 
   `!fixed` and `!exponential` are accepted only at `spec.retry.backoff` of a
   `kind: Proxy` resource or overlay file (and at `proxies[N].retry.backoff`
-  in a file given to `import --from-file`), and an alias may copy such a
-  tagged backoff only to another backoff. Every YAML document gitforgeops
+  in a file given to `import --from-file`). An alias that copies such a
+  tagged backoff, directly or inside a shared `retry` policy or proxy, is
+  accepted only where each copied tag lands at another proxy's
+  `retry.backoff`. Every YAML document gitforgeops
   hands the gateway (the validator's input and the `export`/file-mode apply
   output) writes the tag form, because the gateway's YAML loader reads this
   field only as a tag. `import` writes the map form.
