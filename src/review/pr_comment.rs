@@ -938,12 +938,14 @@ const MAX_PROBE_BINDING_ITEMS: usize = 20;
 /// Longest identifier one probe-section entry prints.
 const MAX_PROBE_IDENTIFIER_BYTES: usize = 128;
 
+/// A traffic-check name in a list item (never a table cell), so without the
+/// table's pipe escape, which a list item would show literally.
 fn probe_identifier(value: &str) -> String {
     let (bounded, omitted) = truncate_utf8(value, MAX_PROBE_IDENTIFIER_BYTES);
     if omitted > 0 {
-        inline_code(&format!("{bounded}…"))
+        fenced_inline_code(inline_code_plain_text(&format!("{bounded}…")))
     } else {
-        inline_code(bounded)
+        fenced_inline_code(inline_code_plain_text(bounded))
     }
 }
 

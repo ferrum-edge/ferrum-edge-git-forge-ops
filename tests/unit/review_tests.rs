@@ -2458,3 +2458,26 @@ fn the_terminal_review_keeps_code_span_text_literal() {
         "{terminal}"
     );
 }
+
+#[test]
+fn traffic_check_names_with_a_pipe_have_no_table_escape() {
+    use gitforgeops::review::markdown_comment_for_terminal;
+    use gitforgeops::review::pr_comment::render_probe_bindings;
+    use gitforgeops::verify::{BindingStatus, ProbeAllowlistState, SlotBinding};
+
+    let bindings = vec![SlotBinding {
+        check: "east|west health".to_string(),
+        header: "x-key".to_string(),
+        slot: "ferrum/probe/keyauth/0".to_string(),
+        consumer: Some("ferrum/probe".to_string()),
+        status: BindingStatus::Approved,
+    }];
+    let section = render_probe_bindings(&bindings, &[], ProbeAllowlistState::Listed);
+    // A list item, not a table: GitHub would show an escape's backslash.
+    assert!(section.contains("check `east|west health` ·"), "{section}");
+    let terminal = markdown_comment_for_terminal(&section);
+    assert!(
+        terminal.contains("check `east|west health` ·"),
+        "{terminal}"
+    );
+}

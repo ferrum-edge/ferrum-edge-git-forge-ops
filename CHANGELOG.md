@@ -46,7 +46,8 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   ferrum-edge/ferrum-nexus#790).
 - The terminal copy of the PR review (`review` stdout and the job log) now
   leaves code span text as GitHub shows it instead of decoding Markdown
-  escapes inside it (#808).
+  escapes inside it, and traffic-check names in the review banner no longer
+  carry a table pipe escape (#808).
 - PR review code spans in table cells no longer double a literal backslash:
   GFM removes only the backslash before an escaped `|`, so `north\south`
   showed as `north\\south` (#808).

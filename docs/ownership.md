@@ -72,13 +72,18 @@ of truth. Do not use it for a namespace another tool also provisions into; see
 ## Sharing a namespace with other tools
 
 Other Ferrum products create gateway rows of their own. Ferrum Nexus, for
-example, creates the proxy and auth plugin of every API it publishes and a
-consumer for every portal account and application, in the namespace its
-`FERRUM_NAMESPACE` names, which must be the gateway's proxy namespace. Those
-rows are not in your repository, so GitForgeOps classifies them as unmanaged.
+example, creates the proxy and auth plugin of every API it publishes and, once
+a portal account or application is approved or issued a credential, a consumer
+for it, in the namespace its `FERRUM_NAMESPACE` names, which must be the
+gateway's proxy namespace. Those rows are not in your repository, so
+GitForgeOps classifies them as unmanaged unless its ledger records them.
 
-- **`shared` mode** leaves them alone and lists them under unmanaged resources.
-  Use `shared` for any namespace another tool provisions into.
+- **`shared` mode** leaves alone every undeclared row its ledger does not
+  record and lists it under unmanaged resources. Use `shared` for any
+  namespace another tool provisions into. A row this repository applied or
+  adopted earlier (in exclusive mode, for example) stays in the ledger after
+  its declaration is removed, and shared mode then deletes it: for an
+  existing deployment, follow step 4 below.
 - **`exclusive` mode** prunes them on the next apply, like any other
   undeclared row that is eligible for pruning (rows an API spec import owns are
   kept unless the apply passes `--confirm-api-spec-deletion`; see
