@@ -8875,6 +8875,84 @@ class RegistrySecretEnvironmentTests(unittest.TestCase):
                 )
                 self._refused(decoded, "only `secrets.<NAME>` may be referenced")
 
+    def test_the_crates_io_job_bound_to_release_may_read_only_its_token(self):
+        header = "    environment: release\n"
+        accepted = self._workflow(header, secret="CARGO_REGISTRY_TOKEN", job="crates-io")
+        self.assertEqual(self._violations(accepted), [])
+        self._refused(
+            self._violations(self._workflow("", secret="CARGO_REGISTRY_TOKEN", job="crates-io")),
+            "jobs.crates-io: reads secrets.CARGO_REGISTRY_TOKEN",
+            "must bind `environment: release`",
+        )
+        # Each publisher holds only its own registry's credentials.
+        self._refused(
+            self._violations(self._workflow(header, secret="DOCKERHUB_TOKEN", job="crates-io")),
+            "jobs.crates-io: secrets.DOCKERHUB_* may be read only by",
+        )
+        self._refused(
+            self._violations(self._workflow(header, secret="CARGO_REGISTRY_TOKEN", job="docker")),
+            "jobs.docker: secrets.CARGO_REGISTRY_TOKEN may be read only by",
+        )
+        text = accepted.replace(
+            "        run: true\n",
+            "          OTHER: ${{ secrets.FERRUM_ADMIN_JWT_SECRET }}\n        run: true\n",
+        )
+        self._refused(
+            self._violations(text),
+            "may read only CARGO_REGISTRY_TOKEN",
+            "FERRUM_ADMIN_JWT_SECRET",
+        )
+
+    def test_the_crates_io_token_is_fenced_outside_its_job(self):
+        bound = "    environment: release\n"
+        for workflow, job in (
+            (".github/workflows/publish-extra.yml", "crates-io"),
+            (".github/workflows/release.yml", "mirror"),
+        ):
+            with self.subTest(workflow=workflow, job=job):
+                violations = self._violations(
+                    self._workflow(bound, secret="CARGO_REGISTRY_TOKEN", job=job), workflow
+                )
+                self._refused(
+                    violations,
+                    f"jobs.{job}: secrets.CARGO_REGISTRY_TOKEN may be read only by",
+                )
+                self._refused(violations, f"jobs.{job}: only", "may bind the reviewer-free")
+        for reference in (
+            "${{ secrets . cargo_registry_token }}",
+            '"${{ secrets.\\x43ARGO_REGISTRY_TOKEN }}"',
+            "${{ secrets['CARGO_REGISTRY_TOKEN'] }}",
+        ):
+            with self.subTest(reference=reference):
+                self._refused(
+                    self._violations(
+                        self._workflow("", reference=reference, job="build"), "x.yml"
+                    ),
+                    "jobs.build: secrets.CARGO_REGISTRY_TOKEN may be read only by",
+                )
+        text = (
+            "on: push\n"
+            "env:\n"
+            "  TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}\n"
+            "jobs:\n"
+            "  crates-io:\n"
+            "    runs-on: ubuntu-26.04\n"
+            "    timeout-minutes: 30\n"
+            "    environment: release\n"
+            "    steps:\n"
+            "      - run: true\n"
+        )
+        self._refused(
+            self._violations(text), "secrets.CARGO_REGISTRY_TOKEN", "never at workflow level"
+        )
+        # A secret whose name only starts with the token's is someone else's.
+        self.assertEqual(
+            self._violations(
+                self._workflow("", secret="CARGO_REGISTRY_TOKEN_MIRROR", job="build"), "x.yml"
+            ),
+            [],
+        )
+
     def test_unrelated_secrets_and_the_image_variable_are_not_registry_credentials(self):
         self.assertEqual(
             self._violations(self._workflow("", "GITHUB_TOKEN", job="build"), "x.yml"), []

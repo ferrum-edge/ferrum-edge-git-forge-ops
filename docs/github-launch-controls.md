@@ -223,10 +223,17 @@ secrets of a **`release`** GitHub Environment, which the `docker` job binds:
 - `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` set with
   `gh secret set NAME --repo owner/repo --env release`, and no `DOCKERHUB_*`
   repository or organization secret;
+- upstream only: `CARGO_REGISTRY_TOKEN`, the crates.io token the `crates-io`
+  job publishes the `gitforgeops` crate with, set the same way and likewise
+  never a repository or organization secret (a template copy never publishes
+  the crate and needs no such secret). Scope it to the `gitforgeops` crate:
+  `publish-new` and `publish-update` for the first release, which creates
+  the crate, then `publish-update` alone;
 - no required reviewer is needed: only a `v*` tag publishes, and
   `authorize-release` is the publication gate. A reviewer you add is kept
   by the bootstrap and accepted by the audit;
-- nothing but `DOCKERHUB_*` secrets: without a reviewer, a gateway,
+- nothing but `DOCKERHUB_*` and `CARGO_REGISTRY_TOKEN` secrets: without a
+  reviewer, a gateway,
   credential-broker or state-writer secret there would reach any
   default-branch job that binds it.
 
@@ -236,8 +243,10 @@ bootstrap refuse a deployment environment of that name.
 
 `bootstrap_repo_settings.py` creates the environment and its two ref rules
 when publishing is enabled. `check_supply_chain.py` lets only `release.yml`'s
-`docker` job read `secrets.DOCKERHUB_*` or bind `release`, requires that job to
-bind it and to read no other secret but `GITHUB_TOKEN`, and refuses a
+publisher jobs bind `release`: `docker`, the only job that may read
+`secrets.DOCKERHUB_*`, and `crates-io`, the only job that may read
+`secrets.CARGO_REGISTRY_TOKEN`. It requires each to bind it and to read no
+other secret but `GITHUB_TOKEN`, and refuses a
 workflow-level reference, a reusable-workflow call, and any indexed or
 whole-context secrets reference, even behind a quoted `}}` or a YAML escape.
 A computed `environment:` (resolved only at run time) is allowed only as one
@@ -1165,7 +1174,8 @@ preflight refuses it as a dispatch input.
   which `settings-audit.yml` passes when `GITFORGEOPS_RELEASE_ENABLED` is
   `true`): that the `release` environment (matched case-insensitively)
   exists with exactly the default-branch and `v*` tag rules and holds only
-  `DOCKERHUB_*` secrets, and that no `DOCKERHUB_*` secret is a repository or
+  `DOCKERHUB_*` and `CARGO_REGISTRY_TOKEN` secrets (and, upstream, does hold
+  `CARGO_REGISTRY_TOKEN`), and that no such secret is a repository or
   organization secret (section 2). A secret listing that cannot be read in
   full fails the audit. Listing secret names needs
   **Secrets: read** (repository and organization secrets) and

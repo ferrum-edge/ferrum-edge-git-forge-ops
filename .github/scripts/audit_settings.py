@@ -106,7 +106,9 @@ SETTINGS_AUDIT_SECRET = "SETTINGS_AUDIT_TOKEN"
 # is exempt from the reviewer rules (a reviewer would park every publication;
 # `authorize-release` is the publication gate) and does not count as the
 # protected deployment environment. Because it has no reviewer it may hold
-# nothing but `DOCKERHUB_*` secrets. These rules apply only where release
+# nothing but registry credentials: `DOCKERHUB_*` and the crates.io publish
+# token `CARGO_REGISTRY_TOKEN`, which `release.yml`'s `crates-io` job reads the
+# same way. These rules apply only where release
 # publishing is enabled; elsewhere an environment of this name is audited like
 # any other. GitHub compares environment names case-insensitively, so every
 # match here is on the stripped, case-folded name, and
@@ -114,6 +116,14 @@ SETTINGS_AUDIT_SECRET = "SETTINGS_AUDIT_TOKEN"
 RELEASE_ENVIRONMENT = "release"
 UPSTREAM_REPOSITORY = "ferrum-edge/ferrum-edge-git-forge-ops"
 REGISTRY_SECRET_PREFIX = "DOCKERHUB_"
+CRATES_IO_SECRET = "CARGO_REGISTRY_TOKEN"
+REGISTRY_SECRETS_LABEL = f"{REGISTRY_SECRET_PREFIX}* or {CRATES_IO_SECRET}"
+
+
+def is_registry_secret(name: str) -> bool:
+    """A Docker Hub push credential or the crates.io publish token."""
+    folded = name.upper()
+    return folded.startswith(REGISTRY_SECRET_PREFIX) or folded == CRATES_IO_SECRET
 
 # A deployment environment that opted into unattended drift monitoring gets a
 # second GitHub Environment named `<deployment-env>-monitor`. It exists only so
@@ -665,7 +675,7 @@ def audit_registry_secret_scope(audit: Audit, repo: str, metadata) -> None:
         exposed = sorted(
             name
             for name in listed_secret_names(path, scope)
-            if name.upper().startswith(REGISTRY_SECRET_PREFIX)
+            if is_registry_secret(name)
         )
         audit.require(
             not exposed,
@@ -673,7 +683,7 @@ def audit_registry_secret_scope(audit: Audit, repo: str, metadata) -> None:
             "GitHub releases those to a workflow on any pushed branch. Move them "
             f"into the {RELEASE_ENVIRONMENT!r} environment, delete the {scope} "
             "secrets and rotate the token",
-            f"no {REGISTRY_SECRET_PREFIX}* {scope} secret: registry credentials "
+            f"no {REGISTRY_SECRETS_LABEL} {scope} secret: registry credentials "
             f"reach only the {RELEASE_ENVIRONMENT!r} environment",
         )
 
@@ -693,16 +703,28 @@ def audit_release_secrets(audit: Audit, repo: str, name: str) -> None:
     foreign = sorted(
         secret
         for secret in secret_names
-        if not secret.upper().startswith(REGISTRY_SECRET_PREFIX)
+        if not is_registry_secret(secret)
     )
     audit.require(
         not foreign,
         f"registry-credential environment {name!r} must hold only "
-        f"{REGISTRY_SECRET_PREFIX}* secrets; found {', '.join(foreign)}. It has no "
+        f"{REGISTRY_SECRETS_LABEL} secrets; found {', '.join(foreign)}. It has no "
         "required reviewer, so deployment, credential-broker or state-writing "
         "authority must never live there",
-        f"environment {name}: holds only {REGISTRY_SECRET_PREFIX}* secrets",
+        f"environment {name}: holds only {REGISTRY_SECRETS_LABEL} secrets",
     )
+    if repo.casefold() == UPSTREAM_REPOSITORY:
+        # Only the upstream repository publishes the `gitforgeops` crate. Its
+        # `crates-io` job is the release's last step, so a missing token would
+        # fail only after the image and the GitHub Release are already out.
+        audit.require(
+            any(secret.casefold() == CRATES_IO_SECRET.casefold() for secret in secret_names),
+            f"registry-credential environment {name!r} lacks {CRATES_IO_SECRET}; "
+            "release.yml's crates-io job would fail after the GitHub Release is "
+            f"published. Set it with `gh secret set {CRATES_IO_SECRET} --repo {repo} "
+            f"--env {name}`",
+            f"environment {name}: holds {CRATES_IO_SECRET} for the crates-io job",
+        )
 
 
 def audit_settings_audit_secrets(audit: Audit, repo: str, name: str) -> None:
@@ -1098,8 +1120,8 @@ def main() -> int:
         help=(
             "release.yml publishes from this repository (repository variable "
             "GITFORGEOPS_RELEASE_ENABLED=true): require the release environment "
-            "and no DOCKERHUB_* repository or organization secret. Always on for "
-            "the upstream repository"
+            "and no DOCKERHUB_* or CARGO_REGISTRY_TOKEN repository or organization "
+            "secret. Always on for the upstream repository"
         ),
     )
     parser.add_argument(
