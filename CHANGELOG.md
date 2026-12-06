@@ -20,12 +20,10 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and no `value`), and a valid header name, a query name without CR or LF, or
   a body field path with no empty segment; a rename needs both of its names
   valid. A mesh request transform may omit `target`, which defaults to
-  `header`. A name holding URL userinfo (as Edge's URL parser reads it, or
-  embedded in text, read up to the closer inside quotes or brackets the name
-  closes; also with no scheme, as in `//user:pass@host`, or when a
-  parent field prefix or a segment dot splits a body path, as in
-  `cfg.https:user.name:pass@host`; an `@` in a URL's path or in text after it
-  is not userinfo) or a recognizable credential shape (a JWT or other compact
+  `header`. A query name or body path that may hold URL userinfo (an `@`
+  anywhere after a `:` or a `//`, tabs and newlines ignored, which every URL
+  with userinfo has however it is quoted, padded or split; coarse by design,
+  so `https://example/profile/@id` matches too) or a recognizable credential shape (a JWT or other compact
   JWS/JWE, found by the `alg` its protected header names, an RFC 7797
   unencoded payload included; a GitHub token; a
   word after a `Bearer` that starts a word; an HTTP `Basic` credential)
@@ -35,8 +33,8 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   names spelled like the gateway's redaction (`[REDACTED]`, an `hmac-sha256:`
   fingerprint) are ordinary names, but in a redacted `GET /config/export`
   document (one with a `redaction` section), which fingerprints every rule
-  `key` and a rename's `new_key` that holds URL userinfo or a PEM private key
-  and records no
+  `key` (except a stored literal `[REDACTED]`) and a rename's `new_key` that
+  holds URL userinfo or a PEM private key and records no
   per-field redaction, a fingerprint-shaped `key` or `new_key` is refused
   before anything is written, with or without the allowance: it cannot be told
   from a fingerprint that replaced the name, so import from an unredacted

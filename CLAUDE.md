@@ -1349,22 +1349,18 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
   ones absent) and a string in that target's name syntax (`is_rule_name`:
   `HeaderName::from_bytes` for headers; query names without CR/LF, empty
   included; body paths with no empty segment or, in a rename, an index; a
-  rename needs both names valid; never URL userinfo in a query name or body
-  path (any URL starting in it, `embeds_url_userinfo`: a special scheme is
-  the whole scheme run; other schemes need `//`; scheme-less `//user@host`
-  network paths count where a reference starts, outside an open URL; an
-  authority ends where the reference does, `ends_reference`, or, right
-  after an opening quote or bracket the text closes, at that closer; body paths are
-  scanned as `segmented_body_path`, escapes decoded and each unescaped `.` a
-  segment break) or a credential shape anywhere in it,
+  rename needs both names valid; never a query name or body path that may
+  hold URL userinfo (`may_hold_url_userinfo`: an `@` after a `:` or two
+  consecutive `/`/`\`, tabs and newlines dropped; deliberately coarse, no
+  URL parsing, so quoting, padding, escapes and segment dots cannot hide
+  one) or a credential shape anywhere in it,
   `display::embeds_credential_shape`, which finds compact JOSE by decoding
   each base64url run followed by a dot (and another dot later, anything but a
   dot between them, a superset of RFC 7797 unencoded payloads) for an `alg`
   member name,
   escapes included, and `Bearer`/`Basic`
   only where the scheme starts a word, as written or with backslashes
-  dropped; plus `url_userinfo::parsed_url_has_userinfo` on a whole query
-  name or body segment, and on a whole body path as written and decoded; a custom scheme counts only outside an open URL).
+  dropped).
   Redaction-shaped literals are names; import refuses a rule `key` or rename
   `new_key` that is fingerprint-shaped only in a redacted `/config/export`
   document (`redaction` section; Edge fingerprints `key`, and `new_key` when

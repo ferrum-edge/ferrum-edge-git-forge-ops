@@ -3589,27 +3589,20 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             {"operation": "remove", "target": "query", "key": ""},
             {"operation": "rename", "target": "query", "key": "q", "new_key": ""},
             {"operation": "remove", "target": "query", "key": "page\tsize"},
-            // An `@` in a URL path is not userinfo, and `sftp` is not `ftp`
-            // nor `web+https` `https`.
-            {"operation": "remove", "target": "query", "key": "https://schema.example/profile/@id"},
-            {"operation": "remove", "target": "query", "key": "https:\\schema.example\\profile\\@id"},
-            {"operation": "remove", "target": "query", "key": "https://schema.example\\profile\\@id"},
-            {"operation": "remove", "target": "query", "key": "sftp:owner@example.invalid"},
-            {"operation": "remove", "target": "query", "key": "web+https:owner@example.invalid"},
+            // An `@` with no `:` or `//` before it cannot be URL userinfo.
+            {"operation": "remove", "target": "body", "key": "data.@type"},
+            {"operation": "remove", "target": "body", "key": "@context"},
+            {"operation": "remove", "target": "query", "key": "contact@example.invalid"},
+            {"operation": "remove", "target": "query", "key": "user@host:8080"},
             // Bracketed names that only contain or share a prefix with a
             // redaction marker: Edge redacts these fields whole.
             {"operation": "remove", "target": "query", "key": "labels[REDACTED_COUNT]"},
             {"operation": "remove", "target": "query", "key": "labels[REDACTED_QUERY]"},
             {"operation": "remove", "target": "query", "key": "user.[REDACTED]"},
-            // An authentication scheme inside a word, and an `@` in a
-            // network-path reference's path.
+            // An authentication scheme inside a word, and a URL without `@`.
             {"operation": "remove", "target": "query", "key": "pallbearer name"},
             {"operation": "remove", "target": "body", "key": "attendees.pallbearer name"},
-            {"operation": "remove", "target": "query", "key": "//cdn.example/profile/@id"},
-            {"operation": "remove", "target": "query", "key": "https://schema.example/profile//fields@v2"},
-            {"operation": "remove", "target": "query", "key": "//cdn.example/profile//fields@v2"},
-            {"operation": "remove", "target": "query", "key": "https://[2001:db8::1]//fields@v2"},
-            {"operation": "remove", "target": "query", "key": "//[2001:db8::1]//fields@v2"}
+            {"operation": "remove", "target": "query", "key": "https://schema.example/profile"}
         ]),
     ));
     std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
@@ -3739,6 +3732,18 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
         (
             serde_json::json!({"operation": "remove", "target": "query",
                                "key": "https://synthetic user:transformer-0801@example.invalid"}),
+            "rules.[0].key",
+        ),
+        // Any `@` after a `:` or `//`, even in a URL's path (coarse by design),
+        // and URLs however they are enclosed or padded.
+        (
+            serde_json::json!({"operation": "remove", "target": "query",
+                               "key": "https://schema.example/profile/@id"}),
+            "rules.[0].key",
+        ),
+        (
+            serde_json::json!({"operation": "remove", "target": "query",
+                               "key": "x/(foo://synthetic user@example.invalid)"}),
             "rules.[0].key",
         ),
         // The same URL inside quotes the name closes.

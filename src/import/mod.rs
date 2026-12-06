@@ -1014,11 +1014,11 @@ fn reject_import_redacted_rule_names(config: &GatewayConfig) -> crate::error::Re
         message.push_str(&format!("\n  [{omitted} more PluginConfigs]"));
     }
     Err(crate::error::Error::Config(format!(
-        "refusing to import: these rule names are key fingerprints in a redacted Ferrum Edge \
-         `GET /config/export`, which writes one in place of every rule `key` and of a \
-         rename `new_key` that holds URL userinfo or a PEM private key, and records no \
-         per-field redaction, \
-         so a fingerprint-shaped name cannot be told from one that replaced the name. \
+        "refusing to import: these rule names are fingerprint-shaped in a redacted Ferrum Edge \
+         `GET /config/export`. That export writes key fingerprints in place of every rule \
+         `key` (except a stored literal `[REDACTED]`) and of a rename `new_key` that holds \
+         URL userinfo or a PEM private key, and records no per-field redaction, so these \
+         names cannot be told from fingerprints that replaced the names. \
          The original names cannot be recovered from this input, and \
          --allow-plaintext-plugin-config does not accept them. Import from an unredacted \
          backup instead (`GET /backup` with the admin credential). Nothing has been written.\

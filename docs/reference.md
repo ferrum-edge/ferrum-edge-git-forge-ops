@@ -777,12 +777,12 @@ unchanged. File-mode drift jobs still skip before receiving gateway credentials.
   valid header name, a query name without CR or LF (the empty name
   included), or a body field path with no empty segment and no array index
   in a `rename`; a `rename` needs both names valid. Anything else there,
-  including URL userinfo in a query name or body path (as Edge's URL parser
-  reads it, a space in the userinfo included; also with no scheme, as in `//user:pass@host`, in a body path segment, or split by a
-  segment dot, Edge's parser reading a body path as one string; a URL inside
-  quotes or brackets the name closes reads up to the closer, a space in its
-  userinfo included; an `@` in a URL's path, or in text after the URL ends, is not
-  userinfo), a JWT or other compact JWS/JWE (recognized by the `alg` its
+  including a query name or body path that may hold URL userinfo (an `@`
+  anywhere after a `:` or a `//`, tabs and newlines ignored: every URL with
+  userinfo has one, however it is quoted, padded, escaped or split by body
+  path dots; the check is coarse by design, so an `@` in a URL's path, as in
+  `https://example/profile/@id`, or in text after a URL also counts, while
+  `data.@type` or `contact@example.com` does not), a JWT or other compact JWS/JWE (recognized by the `alg` its
   protected header names, with two dots after it and anything but a dot
   between them, which also covers an RFC 7797 unencoded payload), a GitHub token, a `Bearer …` value or an HTTP
   `Basic` credential (the scheme starting a word, so `pallbearer` is a name)
