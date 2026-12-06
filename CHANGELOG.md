@@ -41,8 +41,10 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   authentication and access-control configs (so it serves without them until
   taken down), when deleted Nexus client consumers lose their credentials
   (repair) and what a
-  point-in-time Edge backup restore rolls back (the namespace, or every
-  namespace for a database restore), how to check a switch to exclusive
+  point-in-time Edge backup restore rolls back (the namespace its
+  `X-Ferrum-Namespace` header selects, or every namespace for a database
+  restore) and that the restore scope's writers stay paused until
+  reconciled, how to check a switch to exclusive
   against a live plan with the apply's namespace scope, the ledger,
   declaration and plan checks (after draining older applies) before any
   switch to shared merges, how to recover without letting the post-merge

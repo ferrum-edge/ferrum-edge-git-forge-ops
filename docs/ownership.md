@@ -216,12 +216,18 @@ If an exclusive apply already deleted Nexus rows:
 3. If you have an Edge backup taken before the prune and the Nexus backup
    taken with it, restoring the pair is a
    point-in-time rollback, and its scope depends on the method: Edge's
-   `POST /restore?confirm=true` replaces the whole namespace, and restoring
-   Edge's database with its own tooling rolls back every namespace in that
+   `POST /restore?confirm=true` replaces the whole namespace the request
+   selects, so send it, and the `GET /backup` it restores, with
+   `X-Ferrum-Namespace: <Nexus namespace>` (without the header Edge selects
+   `ferrum` and rewrites the restored rows into it). Restoring Edge's
+   database with its own tooling rolls back every namespace in that
    database. Across that scope, rows any tool, GitForgeOps included, added
    since disappear, and keys revoked or rotated since come back. Stopping
    Nexus does not stop Edge serving, so extend the block of step 1 to Edge's
-   traffic for that whole scope before restoring. Restore it only as Nexus's
+   traffic for that whole scope before restoring, and pause every writer to
+   that scope (other tools' deployments, Admin API changes) except the
+   reconciliation's own writes below; hold the block and the pause until the
+   reconciliation is done. Restore it only as Nexus's
    [backup and restore runbook](https://github.com/ferrum-edge/ferrum-nexus/blob/main/docs/operations.md#5-backup-and-restore)
    describes, with the matching Nexus backup and its preserved secrets. Then
    reconcile every change made since the snapshot across the restored scope
