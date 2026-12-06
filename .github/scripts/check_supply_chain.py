@@ -21,6 +21,7 @@ import stat
 import sys
 import tomllib
 from pathlib import Path, PurePosixPath
+from typing import Callable, NamedTuple
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -413,18 +414,22 @@ SECURITY_PUSH_POLICY_PATHS = (
 # audit_settings.SETTINGS_AUDIT_ENVIRONMENT and bootstrap_repo_settings.py.
 SETTINGS_AUDIT_ENVIRONMENT_BINDING = "\n    environment: settings-audit\n"
 SETTINGS_AUDIT_TOKEN_REFERENCE = "secrets.SETTINGS_AUDIT_TOKEN"
-# The Docker Hub push credentials are secrets of the `release` environment,
-# whose deployment policy admits only the default branch and `v*` tags. A job
-# reads an environment secret only through its `environment:` binding; without
-# it the same reference resolves to a repository or organization secret, which
-# GitHub releases to the workflow file any pushed branch carries. Only
-# release.yml's `docker` job reads them or binds the environment, and that job
-# reads no other secret but GITHUB_TOKEN. Kept in step with
+# The registry publish credentials (the Docker Hub push credentials and the
+# crates.io publish token) are secrets of the `release` environment, whose
+# deployment policy admits only the default branch and `v*` tags. A job reads
+# an environment secret only through its `environment:` binding; without it the
+# same reference resolves to a repository or organization secret, which GitHub
+# releases to the workflow file any pushed branch carries. Only release.yml's
+# publisher jobs read them or bind the environment: `docker` reads only
+# `DOCKERHUB_*`, `crates-io` reads only `CARGO_REGISTRY_TOKEN`, and each reads
+# no other secret but GITHUB_TOKEN. Kept in step with
 # audit_settings.RELEASE_ENVIRONMENT and bootstrap_repo_settings.py.
 RELEASE_ENVIRONMENT = "release"
 REGISTRY_SECRET_WORKFLOW = ".github/workflows/release.yml"
 REGISTRY_SECRET_JOB = "docker"
 REGISTRY_SECRET_PREFIX = "DOCKERHUB_"
+CRATES_IO_SECRET_JOB = "crates-io"
+CRATES_IO_SECRET = "CARGO_REGISTRY_TOKEN"
 REGISTRY_JOB_OTHER_SECRETS = frozenset({"GITHUB_TOKEN"})
 # Every job whose `environment:` is computed. GitHub resolves the expression at
 # run time, so a computed name (`${{ 'release' }}`, a matrix or input value)
@@ -545,6 +550,34 @@ DISPATCH_ENVIRONMENT_GUARD = (
 )
 REGISTRY_SECRET_REFERENCE = re.compile(
     r"\bsecrets\s*(?:\.\s*|\[\s*['\"]\s*)DOCKERHUB_", re.IGNORECASE
+)
+CRATES_IO_SECRET_REFERENCE = re.compile(
+    r"\bsecrets\s*(?:\.\s*|\[\s*['\"]\s*)CARGO_REGISTRY_TOKEN\b", re.IGNORECASE
+)
+
+
+class _RegistryPublisher(NamedTuple):
+    """A release.yml job that alone reads one family of registry credentials."""
+
+    job: str
+    label: str  # how messages name the credential family
+    reference: re.Pattern[str]
+    owns: Callable[[str], bool]  # does this upper-cased secret name belong to it
+
+
+REGISTRY_PUBLISHERS = (
+    _RegistryPublisher(
+        REGISTRY_SECRET_JOB,
+        f"{REGISTRY_SECRET_PREFIX}*",
+        REGISTRY_SECRET_REFERENCE,
+        lambda name: name.startswith(REGISTRY_SECRET_PREFIX),
+    ),
+    _RegistryPublisher(
+        CRATES_IO_SECRET_JOB,
+        CRATES_IO_SECRET,
+        CRATES_IO_SECRET_REFERENCE,
+        lambda name: name == CRATES_IO_SECRET,
+    ),
 )
 FRESH_HEAD_STEP = "Refresh protected branch and reject stale deployments"
 # The checkout that feeds a privileged reconcile has to name the branch, not
@@ -5283,24 +5316,26 @@ def computed_environment_binding_violations(
 
 
 def registry_secret_environment_violations(workflow: str, document: dict) -> list[str]:
-    """Only release.yml's `docker` job reads `secrets.DOCKERHUB_*`, bound to `release`.
+    """Only release.yml's publisher jobs read registry credentials, bound to `release`.
 
-    The parsed tree is read, with quoted scalars decoded, so a spelling cannot
-    hide a `secrets.DOCKERHUB_*` or `secrets['DOCKERHUB_*']` reference
+    `docker` alone reads `secrets.DOCKERHUB_*` and `crates-io` alone reads
+    `secrets.CARGO_REGISTRY_TOKEN` (`REGISTRY_PUBLISHERS`). The parsed tree is
+    read, with quoted scalars decoded, so a spelling cannot hide a
+    `secrets.DOCKERHUB_*` or `secrets['DOCKERHUB_*']` reference
     (`decoded_secret_context_violations` refuses every indexed or whole-context
     form anyway); anchors, aliases and merge keys never reach here because the
     strict reader refuses them, and every key is read in any letter case.
 
-    - Any other job, even one bound to `release`, and a workflow-level `env:`
-      are refused.
-    - Only the `docker` job may bind the reviewer-free `release` environment,
-      in any letter case, and it reads no secret but the registry credentials
-      and GITHUB_TOKEN. A computed binding must be pinned
+    - Any other job, even one bound to `release` (or the other publisher), and
+      a workflow-level `env:` are refused.
+    - Only the publisher jobs may bind the reviewer-free `release` environment,
+      in any letter case, and each reads no secret but its own registry
+      credentials and GITHUB_TOKEN. A computed binding must be pinned
       (`computed_environment_binding_violations`).
     - A reusable-workflow call job is refused outright: the called workflow's
       jobs can bind this repository's `release` environment and read its
       secrets, and the policy cannot read them.
-    - Two spellings of one job id are refused, so the publisher cannot be
+    - Two spellings of one job id are refused, so a publisher cannot be
       shadowed by a `Docker:` job.
     """
     violations: list[str] = []
@@ -5315,11 +5350,13 @@ def registry_secret_environment_violations(workflow: str, document: dict) -> lis
         }
     else:
         outside, jobs = document, {}
-    if REGISTRY_SECRET_REFERENCE.search(json.dumps(outside, ensure_ascii=False)):
-        violations.append(
-            f"{workflow}: secrets.DOCKERHUB_* may be read only by "
-            f"{REGISTRY_SECRET_WORKFLOW} jobs.{REGISTRY_SECRET_JOB}, never at workflow level"
-        )
+    outside_text = json.dumps(outside, ensure_ascii=False)
+    for registry in REGISTRY_PUBLISHERS:
+        if registry.reference.search(outside_text):
+            violations.append(
+                f"{workflow}: secrets.{registry.label} may be read only by "
+                f"{REGISTRY_SECRET_WORKFLOW} jobs.{registry.job}, never at workflow level"
+            )
     folded_ids: dict[str, list[str]] = {}
     for job_name in jobs:
         if isinstance(job_name, str):
@@ -5329,11 +5366,19 @@ def registry_secret_environment_violations(workflow: str, document: dict) -> lis
             violations.append(
                 f"{workflow}: job ids {', '.join(sorted(spellings))} differ only in case"
             )
+    publisher_jobs = " or ".join(f"jobs.{registry.job}" for registry in REGISTRY_PUBLISHERS)
     for job_name, job in jobs.items():
         if not isinstance(job, dict):
             continue
         text = json.dumps(job, ensure_ascii=False)
-        publisher = workflow == REGISTRY_SECRET_WORKFLOW and job_name == REGISTRY_SECRET_JOB
+        own = next(
+            (
+                registry
+                for registry in REGISTRY_PUBLISHERS
+                if workflow == REGISTRY_SECRET_WORKFLOW and job_name == registry.job
+            ),
+            None,
+        )
         label = f"{workflow}: jobs.{job_name}"
         if _folded(job, "uses") is not None:
             violations.append(
@@ -5345,34 +5390,36 @@ def registry_secret_environment_violations(workflow: str, document: dict) -> lis
         name = _environment_name(value) if value is not _AMBIGUOUS else None
         if value is _AMBIGUOUS or name is _AMBIGUOUS:
             violations.append(f"{label}: `environment:` is spelled more than once")
-        if REGISTRY_SECRET_REFERENCE.search(text):
-            if not publisher:
+        for registry in REGISTRY_PUBLISHERS:
+            if not registry.reference.search(text):
+                continue
+            if registry is not own:
                 violations.append(
-                    f"{label}: secrets.DOCKERHUB_* may be read only by "
-                    f"{REGISTRY_SECRET_WORKFLOW} jobs.{REGISTRY_SECRET_JOB}"
+                    f"{label}: secrets.{registry.label} may be read only by "
+                    f"{REGISTRY_SECRET_WORKFLOW} jobs.{registry.job}"
                 )
             elif value is not job.get("environment") or _bound_environment(job) != RELEASE_ENVIRONMENT:
                 violations.append(
-                    f"{label}: reads secrets.DOCKERHUB_*, so it must "
+                    f"{label}: reads secrets.{registry.label}, so it must "
                     f"bind `environment: {RELEASE_ENVIRONMENT}`; without it the registry "
                     "push token is a repository or organization secret released to any "
                     "pushed branch"
                 )
         if (
-            not publisher
+            own is None
             and isinstance(name, str)
             and name.strip().casefold() == RELEASE_ENVIRONMENT
         ):
             violations.append(
                 f"{label}: only {REGISTRY_SECRET_WORKFLOW} "
-                f"jobs.{REGISTRY_SECRET_JOB} may bind the reviewer-free "
+                f"{publisher_jobs} may bind the reviewer-free "
                 f"`{RELEASE_ENVIRONMENT}` environment"
             )
         if value is not _AMBIGUOUS:
             violations.extend(
                 computed_environment_binding_violations(workflow, job_name, job, document)
             )
-        if publisher:
+        if own is not None:
             others = sorted(
                 {
                     match.group(0).split(".", 1)[1].strip().upper()
@@ -5380,11 +5427,11 @@ def registry_secret_environment_violations(workflow: str, document: dict) -> lis
                 }
                 - REGISTRY_JOB_OTHER_SECRETS
             )
-            others = [name for name in others if not name.startswith(REGISTRY_SECRET_PREFIX)]
+            others = [name for name in others if not own.owns(name)]
             if others:
                 violations.append(
                     f"{label}: the registry publishing job may read "
-                    f"only {REGISTRY_SECRET_PREFIX}* and GITHUB_TOKEN; found "
+                    f"only {own.label} and GITHUB_TOKEN; found "
                     + ", ".join(others)
                 )
     deduplicated: list[str] = []

@@ -38,12 +38,14 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from audit_settings import (  # noqa: E402  (the path bootstrap above must run first)
     ALLOWED_ACTION_PATTERNS,
+    CRATES_IO_SECRET,
     GITHUB_ACTIONS_APP_ID,
     RELEASE_ENVIRONMENT,
     RELEASE_TAG_PATTERN,
     REQUIRED_RULESET_WORKFLOWS,
     REQUIRED_STATUS_CHECKS,
     SETTINGS_AUDIT_ENVIRONMENT,
+    UPSTREAM_REPOSITORY,
     flatten_pages,
     release_publishing_enabled,
 )
@@ -1664,6 +1666,16 @@ def secret_remainder(
         for name, note in RELEASE_ENVIRONMENT_SECRETS:
             lines.append(
                 f"  gh secret set {name} --repo {repo} --env {RELEASE_ENVIRONMENT}   # {note}"
+            )
+        if repo.casefold() == UPSTREAM_REPOSITORY:
+            # Only the upstream repository owns the `gitforgeops` crate, so only
+            # its `crates-io` job publishes; a template copy never needs this.
+            lines.append(
+                f"  gh secret set {CRATES_IO_SECRET} --repo {repo} --env "
+                f"{RELEASE_ENVIRONMENT}   # crates.io API token for the gitforgeops "
+                "crate (release.yml crates-io job): publish-new and publish-update "
+                "for the first release, which creates the crate; publish-update "
+                "alone after it"
             )
         lines.append(
             f"  # Not repository or organization secrets: the {RELEASE_ENVIRONMENT} "
