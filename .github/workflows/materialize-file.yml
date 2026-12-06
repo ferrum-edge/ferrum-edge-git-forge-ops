@@ -184,6 +184,9 @@ jobs:
           FERRUM_GATEWAY_MODE: ${{ steps.deployment-mode.outputs.mode }}
           INPUT_ENVIRONMENT: ${{ inputs.environment }}
           INPUT_ACTOR: ${{ github.actor }}
+          # Read-only (`contents: read`). Authenticates the actor's SSH-key
+          # lookup so it does not depend on the runner IP's anonymous quota.
+          GITHUB_TOKEN: ${{ github.token }}
           # `export` also publishes the standalone {version, mesh} document
           # when the repo declares `kind: MeshConfig` fragments. It is a
           # separate artifact from the gateway file (`--output` names only the

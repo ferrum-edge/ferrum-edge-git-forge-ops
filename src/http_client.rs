@@ -124,7 +124,19 @@ async fn read_body_capped(mut resp: reqwest::Response) -> crate::error::Result<(
 /// [`bounded_error_message`]; otherwise a withheld-contents note. Raw
 /// excerpts are never returned — an unstructured body can reflect request
 /// material from a credential-bearing call.
-pub(crate) async fn read_error_body(mut resp: reqwest::Response) -> String {
+pub(crate) async fn read_error_body(resp: reqwest::Response) -> String {
+    read_error_body_for_classification(resp).await.0
+}
+
+/// [`read_error_body`] plus the unscrubbed structured `message`, if any.
+///
+/// The second value is for classifying the refusal (for example, telling a
+/// secondary rate limit from an authentication refusal) and must never be
+/// displayed: display scrubbing can withhold the whole message, which would
+/// otherwise erase the only signal.
+pub(crate) async fn read_error_body_for_classification(
+    mut resp: reqwest::Response,
+) -> (String, Option<String>) {
     let mut bytes = Vec::new();
     while bytes.len() < MAX_ERROR_BODY_BYTES {
         match resp.chunk().await {
@@ -137,12 +149,15 @@ pub(crate) async fn read_error_body(mut resp: reqwest::Response) -> String {
     }
     if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
         if let Some(message) = value.get("message").and_then(serde_json::Value::as_str) {
-            return bounded_error_message(message);
+            return (bounded_error_message(message), Some(message.to_string()));
         }
     }
-    format!(
-        "unstructured error body withheld ({} bytes read)",
-        bytes.len()
+    (
+        format!(
+            "unstructured error body withheld ({} bytes read)",
+            bytes.len()
+        ),
+        None,
     )
 }
 

@@ -3531,3 +3531,603 @@ fn backup_decode_records_unknown_keys_inside_identity_trigger_predicates() {
         .collect::<std::collections::BTreeSet<_>>()
     );
 }
+
+/// Issue #801: a transformer rule's `key` (and a rename's `new_key`) is the
+/// name of the header, query parameter or body field it acts on, not a
+/// credential. Import writes those rules without an allowance and nothing
+/// lists them for review; the plan-time security scan does not block them
+/// either. A credential-looking name still leaves its `value` judged by the
+/// schema rule (a long `request_transformer` value is brokered).
+#[test]
+fn transformer_rule_names_import_without_a_plaintext_allowance() {
+    let source = tempfile::tempdir().unwrap();
+    let backup_path = source.path().join("backup.yaml");
+    let mut config = make_test_config();
+    let plugin = |id: &str, plugin_name: &str, rules: serde_json::Value| PluginConfig {
+        labels: Default::default(),
+        extra: Default::default(),
+        id: id.to_string(),
+        plugin_name: plugin_name.to_string(),
+        namespace: "ferrum".to_string(),
+        config: serde_json::json!({ "rules": rules }),
+        scope: PluginScope::Global,
+        proxy_id: None,
+        enabled: true,
+        priority_override: None,
+        trigger: None,
+        api_spec_id: None,
+        created_at: None,
+        updated_at: None,
+    };
+    config.plugin_configs.push(plugin(
+        "web-headers",
+        "response_transformer",
+        serde_json::json!([
+            {"operation": "update", "target": "header", "key": "x-frame-options", "value": "DENY"},
+            {"operation": "remove", "target": "header", "key": "server"},
+            {"operation": "rename", "target": "header", "key": "x-old", "new_key": "x-new"},
+            {"operation": "rename", "target": "body", "key": "auth.key", "new_key": "auth.key_id"},
+            {"operation": "rename", "target": "body", "key": "person.first name",
+             "new_key": "person.given name"},
+            // Any non-empty body path segment is a name, a non-breaking space
+            // or an identifier containing `eyJ` included.
+            {"operation": "remove", "target": "body", "key": "person.middle\u{a0}name"},
+            {"operation": "remove", "target": "body", "key": "keyJSON.user.name"}
+        ]),
+    ));
+    config.plugin_configs.push(plugin(
+        "api-headers",
+        "request_transformer",
+        serde_json::json!([
+            {"operation": "add", "target": "header", "key": "x-migrated", "value": "true"},
+            {"operation": "add", "target": "header", "key": "x-api-key",
+             "value": "synthetic-transformer-credential-0801"},
+            {"operation": "rename", "target": "query", "key": "apikey", "new_key": "api_key"},
+            {"operation": "remove", "target": "query", "key": "search term"},
+            // The gateway accepts any query name without CR or LF, the empty
+            // name (a `?=value` pair) included.
+            {"operation": "remove", "target": "query", "key": ""},
+            {"operation": "rename", "target": "query", "key": "q", "new_key": ""},
+            {"operation": "remove", "target": "query", "key": "page\tsize"},
+            // An `@` with no `:` or `//` before it cannot be URL userinfo.
+            {"operation": "remove", "target": "body", "key": "data.@type"},
+            {"operation": "remove", "target": "body", "key": "@context"},
+            {"operation": "remove", "target": "query", "key": "contact@example.invalid"},
+            {"operation": "remove", "target": "query", "key": "user@host:8080"},
+            // Bracketed names that only contain or share a prefix with a
+            // redaction marker: Edge redacts these fields whole.
+            {"operation": "remove", "target": "query", "key": "labels[REDACTED_COUNT]"},
+            {"operation": "remove", "target": "query", "key": "labels[REDACTED_QUERY]"},
+            {"operation": "remove", "target": "query", "key": "user.[REDACTED]"},
+            // An authentication scheme inside a word, and a URL without `@`.
+            {"operation": "remove", "target": "query", "key": "pallbearer name"},
+            {"operation": "remove", "target": "body", "key": "attendees.pallbearer name"},
+            {"operation": "remove", "target": "query", "key": "https://schema.example/profile"}
+        ]),
+    ));
+    config.plugin_configs.push(plugin(
+        "mesh-headers",
+        "mesh_route_dispatch",
+        serde_json::json!([{
+            "request_transform": [
+                {"operation": "add", "target": "header", "key": "x-route-id", "value": "v1"},
+                {"operation": "remove", "key": "x-internal-key"}
+            ],
+            "response_transform": [
+                {"operation": "update", "target": "header", "key": "x-frame-options", "value": "DENY"},
+                {"operation": "remove", "key": "server"}
+            ]
+        }]),
+    ));
+    std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
+
+    let destination = tempfile::tempdir().unwrap();
+    let output = destination.path().join("resources");
+    let bundle_path = destination.path().join("migration.json");
+    let result = gitforgeops::import::from_file::import_from_file(
+        &backup_path,
+        &output,
+        Some(&bundle_path),
+        &strict_passthrough(),
+        &[],
+    )
+    .unwrap();
+    assert!(
+        result.custom_plugin_review_notice().is_none(),
+        "{:?}",
+        result.custom_plugin_review_notice()
+    );
+    // The long header value is brokered; every name stays literal.
+    assert_eq!(result.redacted_plugin_config_values, 1);
+    let response = std::fs::read_to_string(output.join("ferrum/plugins/web-headers.yaml")).unwrap();
+    for name in [
+        "x-frame-options",
+        "server",
+        "x-old",
+        "x-new",
+        "DENY",
+        "auth.key",
+        "auth.key_id",
+        "person.first name",
+        "person.given name",
+        "keyJSON.user.name",
+    ] {
+        assert!(response.contains(name), "{response}");
+    }
+    let request = std::fs::read_to_string(output.join("ferrum/plugins/api-headers.yaml")).unwrap();
+    for name in [
+        "x-migrated",
+        "x-api-key",
+        "apikey",
+        "api_key",
+        "search term",
+    ] {
+        assert!(request.contains(name), "{request}");
+    }
+    assert!(
+        !request.contains("synthetic-transformer-credential"),
+        "{request}"
+    );
+    let mesh = std::fs::read_to_string(output.join("ferrum/plugins/mesh-headers.yaml")).unwrap();
+    for name in [
+        "x-route-id",
+        "x-internal-key",
+        "x-frame-options",
+        "DENY",
+        "server",
+    ] {
+        assert!(mesh.contains(name), "{mesh}");
+    }
+
+    // The imported names do not trip the security scan plan and apply run.
+    let mut audited = make_test_config();
+    audited.plugin_configs = config.plugin_configs.clone();
+    audited.plugin_configs[1].config["rules"][1]["value"] =
+        serde_json::json!("${gh-env-secret:alloc=require}");
+    let findings = gitforgeops::diff::security::audit_security(&audited);
+    let blockers = gitforgeops::diff::security::security_blockers(&findings);
+    assert!(
+        blockers
+            .iter()
+            .all(|finding| !finding.message.contains("Literal plugin-config secret")),
+        "{blockers:#?}"
+    );
+
+    // A string the gateway would not read as a name (a credential pasted
+    // into a header-name field, a malformed body path) still needs the
+    // allowance, and nothing is written without it.
+    for (rule, path) in [
+        (
+            serde_json::json!({"operation": "remove", "target": "header",
+                               "key": "Bearer synthetic-transformer-credential-0801"}),
+            "rules.[0].key",
+        ),
+        (
+            serde_json::json!({"operation": "rename", "target": "body",
+                               "key": "auth..synthetic-transformer-credential-0801",
+                               "new_key": "auth.id"}),
+            "rules.[0].key",
+        ),
+        (
+            serde_json::json!({"operation": "remove", "target": "header",
+                               "key": "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0cmFuc2Zvcm1lciJ9.c3ludGhldGlj"}),
+            "rules.[0].key",
+        ),
+        (
+            serde_json::json!({"operation": "rename", "target": "body", "key": "auth.id",
+                               "new_key": "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0cmFuc2Zvcm1lciJ9.c3ludGhldGlj"}),
+            "rules.[0].new_key",
+        ),
+        (
+            serde_json::json!({"operation": "rename", "target": "body", "key": "auth.token"}),
+            "rules.[0].key",
+        ),
+        // A credential shape inside a body path: a nested field named like a
+        // GitHub token, and a JWT split by `\.` escapes in a destination.
+        (
+            serde_json::json!({"operation": "remove", "target": "body",
+                               "key": "user.ghp_0123456789abcdefghijABCDEFGHIJ012345"}),
+            "rules.[0].key",
+        ),
+        (
+            serde_json::json!({"operation": "rename", "target": "body", "key": "auth.id",
+                               "new_key": "auth.eyJhbGciOiJub25lIn0\\.eyJzdWIiOiJ0cmFuc2Zvcm1lciJ9\\.c3ludGhldGlj"}),
+            "rules.[0].new_key",
+        ),
+        // URL userinfo in a body path segment behind a parent field.
+        (
+            serde_json::json!({"operation": "remove", "target": "body",
+                               "key": "cfg.https:synthetic:transformer-credential-0801@example"}),
+            "rules.[0].key",
+        ),
+        // ... and split across segments by a dot inside the userinfo.
+        (
+            serde_json::json!({"operation": "remove", "target": "body",
+                               "key": "cfg.https:synthetic.transformer:credential-0801@example"}),
+            "rules.[0].key",
+        ),
+        // ... for any scheme, with a tab a URL parser drops.
+        (
+            serde_json::json!({"operation": "remove", "target": "body",
+                               "key": "cfg_data.redis:\t//synthetic.user:transformer-0801@example.invalid"}),
+            "rules.[0].key",
+        ),
+        // Userinfo Edge's URL parser reads, with a space in it.
+        (
+            serde_json::json!({"operation": "remove", "target": "query",
+                               "key": "https://synthetic user:transformer-0801@example.invalid"}),
+            "rules.[0].key",
+        ),
+        // Any `@` after a `:` or `//`, even in a URL's path (coarse by design),
+        // and URLs however they are enclosed or padded.
+        (
+            serde_json::json!({"operation": "remove", "target": "query",
+                               "key": "https://schema.example/profile/@id"}),
+            "rules.[0].key",
+        ),
+        (
+            serde_json::json!({"operation": "remove", "target": "query",
+                               "key": "x/(foo://synthetic user@example.invalid)"}),
+            "rules.[0].key",
+        ),
+        // The same URL inside quotes the name closes.
+        (
+            serde_json::json!({"operation": "remove", "target": "query",
+                               "key": "\"https://synthetic user:transformer-0801@example.invalid\""}),
+            "rules.[0].key",
+        ),
+        // ... and with padding inside the enclosure, which a parser trims.
+        (
+            serde_json::json!({"operation": "remove", "target": "query",
+                               "key": "( https://synthetic user:transformer-0801@example.invalid )"}),
+            "rules.[0].key",
+        ),
+        // A JWS with an unencoded payload (RFC 7797): `$`, `~` and a space
+        // in the payload.
+        (
+            serde_json::json!({"operation": "remove", "target": "query",
+                               "key": "eyJhbGciOiJIUzI1NiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19.$0~2 opaque.c2ln"}),
+            "rules.[0].key",
+        ),
+        // A body path whose segment dot divides userinfo with a space in it:
+        // Edge's parser reads the whole path.
+        (
+            serde_json::json!({"operation": "remove", "target": "body",
+                               "key": "https://synthetic.transformer user@example.invalid"}),
+            "rules.[0].key",
+        ),
+        // Userinfo in a network-path reference, with no scheme, bare or
+        // delimited.
+        (
+            serde_json::json!({"operation": "remove", "target": "query",
+                               "key": "('//synthetic:transformer-0801@example.invalid')"}),
+            "rules.[0].key",
+        ),
+        (
+            serde_json::json!({"operation": "remove", "target": "query",
+                               "key": "//synthetic:transformer-0801@example.invalid"}),
+            "rules.[0].key",
+        ),
+        // An HTTP Basic credential in a query name or body path.
+        (
+            serde_json::json!({"operation": "remove", "target": "query",
+                               "key": "Basic c3ludGhldGljOnRyYW5zZm9ybWVyLTA4MDE="}),
+            "rules.[0].key",
+        ),
+        (
+            serde_json::json!({"operation": "rename", "target": "body", "key": "auth.id",
+                               "new_key": "auth.basic c3ludGhldGljOnRyYW5zZm9ybWVyLTA4MDE"}),
+            "rules.[0].new_key",
+        ),
+        // Userinfo whose dot a body path escapes.
+        (
+            serde_json::json!({"operation": "remove", "target": "body",
+                               "key": "cfg.https:synthetic\\.user:transformer-0801@example"}),
+            "rules.[0].key",
+        ),
+        // A JWT whose `alg` member name is written with JSON escapes.
+        (
+            serde_json::json!({"operation": "remove", "target": "header",
+                               "key": "eyJcdTAwNjFsXHUwMDY3Ijoibm9uZSJ9.eyJzdWIiOiJ4In0."}),
+            "rules.[0].key",
+        ),
+        // A JWT whose protected header starts with JSON whitespace, as a
+        // rename destination.
+        (
+            serde_json::json!({"operation": "rename", "target": "body", "key": "auth.id",
+                               "new_key": "auth.CiB7InR5cCI6IkpXVCIsICJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln"}),
+            "rules.[0].new_key",
+        ),
+        // A rule the gateway refuses: a header add without its `value`, a
+        // body rename carrying `value: null`.
+        (
+            serde_json::json!({"operation": "add", "target": "header",
+                               "key": "synthetic-transformer-credential-0801"}),
+            "rules.[0].key",
+        ),
+        (
+            serde_json::json!({"operation": "rename", "target": "body",
+                               "key": "auth.synthetic-transformer-credential-0801",
+                               "new_key": "auth.id", "value": null}),
+            "rules.[0].key",
+        ),
+    ] {
+        let mut config = make_test_config();
+        config.plugin_configs.push(plugin(
+            "pasted",
+            "request_transformer",
+            serde_json::json!([rule]),
+        ));
+        std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
+        let output = destination.path().join("refused");
+        let error = gitforgeops::import::from_file::import_from_file(
+            &backup_path,
+            &output,
+            None,
+            &strict_passthrough(),
+            &[],
+        )
+        .expect_err("a non-name string at a rule name field needs the allowance")
+        .to_string();
+        assert!(
+            error.contains("refusing to import plaintext plugin config") && error.contains(path),
+            "{error}"
+        );
+        assert!(!output.exists());
+
+        // The plan-time security scan blocks the same literal.
+        let findings = gitforgeops::diff::security::audit_security(&config);
+        let blockers = gitforgeops::diff::security::security_blockers(&findings);
+        let expected = format!("Literal plugin-config secret in 'config.{path}'");
+        assert!(
+            blockers
+                .iter()
+                .any(|finding| finding.message.contains(&expected)),
+            "{rule}: {blockers:#?}"
+        );
+    }
+    // Same refusal and security blocker for `mesh_route_dispatch`
+    // `request_transform` and `response_transform` keys that carry a
+    // credential shape or fail the route-transform shape checks.
+    for field in ["request_transform", "response_transform"] {
+        for transform in [
+            serde_json::json!({"operation": "remove", "target": "header",
+                               "key": "Bearer synthetic-transformer-credential-0801"}),
+            serde_json::json!({"operation": "add", "target": "header",
+                               "key": "synthetic-transformer-credential-0801"}),
+            serde_json::json!({"operation": "remove", "target": "header",
+                               "key": "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0cmFuc2Zvcm1lciJ9.c3ludGhldGlj"}),
+        ] {
+            let path = format!("rules.[0].{field}.[0].key");
+            let mut config = make_test_config();
+            config.plugin_configs.push(plugin(
+                "pasted-mesh",
+                "mesh_route_dispatch",
+                serde_json::json!([{field: [transform.clone()]}]),
+            ));
+            std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
+            let output = destination.path().join("refused-mesh");
+            let error = gitforgeops::import::from_file::import_from_file(
+                &backup_path,
+                &output,
+                None,
+                &strict_passthrough(),
+                &[],
+            )
+            .expect_err("a non-name mesh route transform key needs the allowance")
+            .to_string();
+            assert!(
+                error.contains("refusing to import plaintext plugin config")
+                    && error.contains(&path),
+                "{field} {transform}: {error}"
+            );
+            assert!(!output.exists());
+
+            let findings = gitforgeops::diff::security::audit_security(&config);
+            let blockers = gitforgeops::diff::security::security_blockers(&findings);
+            let expected = format!("Literal plugin-config secret in 'config.{path}'");
+            assert!(
+                blockers
+                    .iter()
+                    .any(|finding| finding.message.contains(&expected)),
+                "{field} {transform}: {blockers:#?}"
+            );
+        }
+    }
+    // An authoritative source (no export `redaction` section) keeps literal
+    // names spelled like the gateway's redaction: a query parameter named
+    // `[REDACTED]` or a fingerprint-shaped name imports without an allowance
+    // and passes the plan/apply audit.
+    let fingerprint =
+        "hmac-sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let literal_rules = serde_json::json!([
+        {"operation": "remove", "target": "query", "key": "[REDACTED]"},
+        {"operation": "remove", "target": "query", "key": fingerprint},
+        {"operation": "rename", "target": "query", "key": "q", "new_key": "[REDACTED]"}
+    ]);
+    let mut config = make_test_config();
+    config.plugin_configs.push(plugin(
+        "literal",
+        "request_transformer",
+        literal_rules.clone(),
+    ));
+    std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
+    let output = destination.path().join("literal");
+    gitforgeops::import::from_file::import_from_file(
+        &backup_path,
+        &output,
+        None,
+        &strict_passthrough(),
+        &[],
+    )
+    .expect("literal names from an authoritative source import");
+    let written = std::fs::read_to_string(output.join("ferrum/plugins/literal.yaml")).unwrap();
+    assert!(
+        written.contains("[REDACTED]") && written.contains(fingerprint),
+        "{written}"
+    );
+    let findings = gitforgeops::diff::security::audit_security(&config);
+    let blockers = gitforgeops::diff::security::security_blockers(&findings);
+    assert!(
+        blockers
+            .iter()
+            .all(|finding| !finding.message.contains("Literal plugin-config secret")),
+        "{blockers:#?}"
+    );
+
+    // A redacted `GET /config/export` (its `redaction` section present)
+    // fingerprints every rule name: those are refused before anything is
+    // staged, even with the plugin's plaintext allowance.
+    let redacted_export = |config: &gitforgeops::config::schema::GatewayConfig| {
+        let mut document = serde_json::to_value(config).unwrap();
+        document["redaction"] = serde_json::json!({
+            "fingerprint_algorithm": "hmac-sha256",
+            "fingerprint_prefix": "hmac-sha256:",
+            "fingerprint_key_id": "0123456789abcdef",
+        });
+        serde_json::to_string(&document).unwrap()
+    };
+    for (rule, path) in [
+        (
+            serde_json::json!({"operation": "remove", "target": "query", "key": fingerprint}),
+            "config.rules.[0].key",
+        ),
+        (
+            serde_json::json!({"operation": "rename", "target": "query", "key": fingerprint,
+                               "new_key": "q2"}),
+            "config.rules.[0].key",
+        ),
+        // Edge keeps a stored `[REDACTED]` key, and fingerprints a rename
+        // destination only when it holds URL userinfo, so a fingerprint-shaped
+        // `new_key` may be a literal or a replacement: refused either way.
+        (
+            serde_json::json!({"operation": "rename", "target": "query", "key": "[REDACTED]",
+                               "new_key": fingerprint}),
+            "config.rules.[0].new_key",
+        ),
+        (
+            serde_json::json!({"operation": "rename", "target": "query", "key": "q",
+                               "new_key": fingerprint}),
+            "config.rules.[0].new_key",
+        ),
+    ] {
+        let mut config = make_test_config();
+        config.plugin_configs.push(plugin(
+            "pasted",
+            "request_transformer",
+            serde_json::json!([rule]),
+        ));
+        std::fs::write(&backup_path, redacted_export(&config)).unwrap();
+        for allowance in [vec![], vec!["request_transformer".to_string()]] {
+            let output = destination.path().join("redacted");
+            let bundle = destination.path().join("redacted-bundle.json");
+            let error = gitforgeops::import::from_file::import_from_file(
+                &backup_path,
+                &output,
+                Some(&bundle),
+                &strict_passthrough(),
+                &allowance,
+            )
+            .expect_err("a redacted export's rule name is never imported")
+            .to_string();
+            assert!(
+                error.contains("key fingerprints")
+                    && error.contains(path)
+                    && error.contains("unredacted backup"),
+                "{error}"
+            );
+            assert!(!output.exists() && !bundle.exists());
+        }
+    }
+    // Same unconditional refusal for fingerprinted `mesh_route_dispatch`
+    // `request_transform` and `response_transform` keys in a redacted export.
+    for field in ["request_transform", "response_transform"] {
+        let path = format!("config.rules.[0].{field}.[0].key");
+        let mut config = make_test_config();
+        config.plugin_configs.push(plugin(
+            "pasted-mesh",
+            "mesh_route_dispatch",
+            serde_json::json!([{
+                field: [{"operation": "remove", "target": "header", "key": fingerprint}]
+            }]),
+        ));
+        std::fs::write(&backup_path, redacted_export(&config)).unwrap();
+        for allowance in [vec![], vec!["mesh_route_dispatch".to_string()]] {
+            let output = destination.path().join("redacted-mesh");
+            let bundle = destination.path().join("redacted-mesh-bundle.json");
+            let error = gitforgeops::import::from_file::import_from_file(
+                &backup_path,
+                &output,
+                Some(&bundle),
+                &strict_passthrough(),
+                &allowance,
+            )
+            .expect_err("a redacted export's mesh route transform key is never imported")
+            .to_string();
+            assert!(
+                error.contains("key fingerprints")
+                    && error.contains(&path)
+                    && error.contains("unredacted backup"),
+                "{field}: {error}"
+            );
+            assert!(!output.exists() && !bundle.exists());
+        }
+    }
+    // Edge's export keeps a `key` whose stored value is the literal
+    // `[REDACTED]` and a rename destination that is not a URL with userinfo:
+    // such a rule imports from a redacted export as written.
+    let mut config = make_test_config();
+    config.plugin_configs.push(plugin(
+        "visible",
+        "request_transformer",
+        serde_json::json!([
+            {"operation": "rename", "target": "query", "key": "[REDACTED]", "new_key": "q2"}
+        ]),
+    ));
+    std::fs::write(&backup_path, redacted_export(&config)).unwrap();
+    let output = destination.path().join("visible");
+    gitforgeops::import::from_file::import_from_file(
+        &backup_path,
+        &output,
+        None,
+        &strict_passthrough(),
+        &[],
+    )
+    .expect("a redacted export's visible rule names import");
+    let written = std::fs::read_to_string(output.join("ferrum/plugins/visible.yaml")).unwrap();
+    assert!(
+        written.contains("[REDACTED]") && written.contains("q2"),
+        "{written}"
+    );
+    // The refusal is bounded: paths are capped per plugin with a count of
+    // the rest, and a source ID is sanitized once, not copied raw.
+    let rules: Vec<_> = (0..60)
+        .map(|_| serde_json::json!({"operation": "remove", "target": "query", "key": fingerprint}))
+        .collect();
+    let mut config = make_test_config();
+    config.plugin_configs.push(plugin(
+        "bulk\nINJECTED line",
+        "request_transformer",
+        serde_json::json!(rules),
+    ));
+    std::fs::write(&backup_path, redacted_export(&config)).unwrap();
+    let output = destination.path().join("bounded");
+    let error = gitforgeops::import::from_file::import_from_file(
+        &backup_path,
+        &output,
+        None,
+        &strict_passthrough(),
+        &[],
+    )
+    .expect_err("redacted rule names are refused")
+    .to_string();
+    assert!(
+        error.contains("unredacted backup")
+            && error.contains("config.rules.[49].key")
+            && !error.contains("config.rules.[50].key")
+            && error.contains("[10 more]")
+            && !error.contains("\nINJECTED"),
+        "{error}"
+    );
+    assert!(!output.exists());
+}

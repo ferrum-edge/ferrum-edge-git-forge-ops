@@ -5,6 +5,20 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- `docs/alloy-consumer.md` explains that when an Alloy manifest sets
+  `gateway.otel_endpoint`, the tree's `otel_tracing` `endpoint` must be a
+  broker placeholder, written as `${gh-env-secret:alloc=require}`, with the
+  endpoint seeded in the credential bundle. Alloy releases that include
+  [ferrum-alloy#373](https://github.com/ferrum-edge/ferrum-alloy/pull/373)
+  write the placeholder and print the slot to seed. Earlier exports, including
+  Alloy v1.0.0 and the pinned qualification producer, write a literal.
+  `validate` does not apply the literal-secret gate, so an otherwise valid
+  export passes it, while `plan` and `apply` refuse the literal by default.
+  The guide gives the edit and the slot name
+  ([ferrum-alloy#366](https://github.com/ferrum-edge/ferrum-alloy/issues/366)).
+
 ### Fixed
 
 - `docs/quickstart.md` step 8 now shows the convergence line a successful
@@ -15,6 +29,59 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `GET /cluster` answer (control plane, data plane, database/file mode, the
   scoped `403`, other failures) instead of calling the fallback "unknown". A
   quickstart unit test pins step 8's sample line to the CLI's constant (#804).
+
+- Credential-recipient SSH-key discovery (`GET /users/{login}/keys`, used by
+  `apply` allocation, `rotate` and `export --encrypt-to`) now authenticates
+  with the workflow `GITHUB_TOKEN` when one is set, instead of always using
+  GitHub's anonymous quota of 60 requests per hour shared by every process
+  behind the runner's egress IP. The provisioner token is still never sent
+  there. Without a token, or when GitHub refuses it (401, or a 403 that is not
+  a rate limit), discovery stays anonymous. An exhausted rate limit (429, or a
+  403 with `x-ratelimit-remaining: 0`, `retry-after` or a rate-limit message)
+  is reported as such, with when to retry. `rotate.yml` and
+  `materialize-file.yml` now bind their read-only `GITHUB_TOKEN` to the step
+  that delivers; `apply-on-merge.yml` already bound its job token, which can
+  also write pull-request comments (#806).
+
+- `import` no longer refuses every `request_transformer` and
+  `response_transformer` plugin config, and `plan` and `apply` no longer block
+  them as literal secrets (#801). A rule's `key` (and a rename's `new_key`),
+  and a `mesh_route_dispatch` request or response transform's `key`, name the header,
+  query parameter or body field the rule acts on, but the builtin key-name
+  heuristic flagged them because the field is called `key`. Those name fields
+  are now exempt from that heuristic only where the rule passes local shape
+  checks modeled on the gateway's: only the rule fields that plugin accepts, a
+  `target` and `operation` it accepts, the fields that operation requires and
+  none it forbids (an `add` or `update` has a `value`, a `rename` a `new_key`
+  and no `value`), and a valid header name, a query name without CR or LF, or
+  a body field path with no empty segment; a rename needs both of its names
+  valid. A mesh route transform may omit `target`, which defaults to
+  `header`. A query name or body path that may hold URL userinfo (an `@`
+  anywhere after a `:` or a `//`, tabs and newlines ignored, which every URL
+  with userinfo has however it is quoted, padded or split; coarse by design,
+  so `https://example/profile/@id` matches too) or a recognizable credential shape (a JWT or other compact
+  JWS/JWE, found by the `alg` its protected header names, an RFC 7797
+  unencoded payload included; a GitHub token; a
+  word after a `Bearer` that starts a word; an HTTP `Basic` credential)
+  anywhere in it, including split by body path `\.` escapes, a rule that fails
+  these local shape checks, an invalid header name or a malformed body path
+  still needs the allowance and is still a literal-secret finding. Literal
+  names spelled like the gateway's redaction (`[REDACTED]`, an `hmac-sha256:`
+  fingerprint) are ordinary names, but in a redacted `GET /config/export`
+  document (one with a `redaction` section), which fingerprints every rule
+  `key` (except a stored literal `[REDACTED]`) and a rename's `new_key` that
+  holds URL userinfo or a PEM private key and records no
+  per-field redaction, a fingerprint-shaped `key` or `new_key` is refused
+  before anything is written, with or without the allowance: it cannot be told
+  from a fingerprint that replaced the name, so import from an unredacted
+  `GET /backup`. The gateway's own
+  rules, such as refusing a gateway-owned header destination, are not repeated
+  here; `validate` applies them when it loads the config. A credential with no
+  recognizable shape pasted into a name field cannot be told from a name.
+  Value handling is unchanged; only ordinary rule names stop requiring
+  `--allow-plaintext-plugin-config` (another field of the same plugin still
+  can). Viewer drift checks still treat each `key` as the fingerprinted site
+  Edge's `/config/export` makes it.
 
 ## [1.0.1] - 2026-12-05
 
