@@ -560,7 +560,7 @@ jobs:
     # crates.io user would. That runs dependency build scripts, so it happens
     # here, in a job with no secret, and the crates-io job that holds the
     # token uploads with `--no-verify`. It also refuses a version crates.io
-    # already holds with other contents, before anything is released.
+    # already holds with other contents, before crates-io uploads.
     needs: [authorize-release]
     if: github.repository == 'ferrum-edge/ferrum-edge-git-forge-ops'
     runs-on: ubuntu-26.04
