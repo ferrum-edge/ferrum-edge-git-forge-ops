@@ -7,6 +7,23 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `release.yml` publishes the `gitforgeops` crate to crates.io in a new
+  `crates-io` job, after the GitHub Release succeeds. A secretless
+  `crates-verify` job first builds the crate from its package; `crates-io`
+  binds the `release` environment, reads its `CARGO_REGISTRY_TOKEN` secret
+  and uploads with `--no-verify`, so no dependency build script runs with the
+  token. `.github/scripts/publish_crates.py` checks that the tag matches
+  `Cargo.toml`, skips a version already on crates.io only when its checksum
+  (or, when only git VCS metadata differs on a later commit, its verified
+  published archive's packaged sources) matches this checkout's (and fails on
+  a yanked or foreign one), retries transient index errors, and waits until
+  the version is in the index. The package `include` list ships only the
+  sources, the build script and the embedded `audit_settings.py`.
+- `check_supply_chain.py` lets only the `crates-io` job read
+  `secrets.CARGO_REGISTRY_TOKEN` or bind `release` besides `docker`, and
+  `audit_settings.py` fences `CARGO_REGISTRY_TOKEN` like `DOCKERHUB_*`: an
+  environment secret of `release`, never a repository or organization secret;
+  on the upstream repository the audit also requires it there.
 - `diff`, `plan`, the interactive `apply` preview and PR review now attribute
   each `DELETE` they list of a live row whose `provisioned-by` label names
   another tool (`[provisioned-by: ferrum-nexus]` on the line;

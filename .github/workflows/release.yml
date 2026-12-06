@@ -553,3 +553,84 @@ jobs:
             echo "::error::Found ${existing_count} existing releases or drafts for tag ${tag}; resolve the duplicate before publishing."
             exit 1
           fi
+
+  crates-verify:
+    name: Verify the crates.io package
+    # Packages the crate and builds it from the packaged sources, as a
+    # crates.io user would. That runs dependency build scripts, so it happens
+    # here, in a job with no secret, and the crates-io job that holds the
+    # token uploads with `--no-verify`. It also refuses a version crates.io
+    # already holds with other contents, before crates-io uploads.
+    needs: [authorize-release]
+    if: github.repository == 'ferrum-edge/ferrum-edge-git-forge-ops'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # pinned action; Rust 1.100.0
+        with:
+          toolchain: 1.100.0
+
+      - name: Verify the gitforgeops crate
+        env:
+          RELEASE_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_REF" == refs/tags/v* ]] || {
+            echo "::error::Expected a v* release tag ref, got ${RELEASE_REF}."
+            exit 1
+          }
+          python3 -I .github/scripts/publish_crates.py --dry-run --expect-version "${RELEASE_REF#refs/tags/v}"
+
+  crates-io:
+    name: Publish to crates.io
+    # Runs last: a crates.io version can never be replaced, only yanked, so the
+    # crate goes out only after the image and the GitHub Release did, and after
+    # crates-verify built it from its package. Only the upstream repository
+    # owns the `gitforgeops` crate name, so a template copy that opted into
+    # GITFORGEOPS_RELEASE_ENABLED still publishes nothing here.
+    needs: [authorize-release, create-release, crates-verify]
+    if: github.repository == 'ferrum-edge/ferrum-edge-git-forge-ops'
+    # CARGO_REGISTRY_TOKEN is a secret of this environment, never of the
+    # repository or organization, for the same reason as the docker job's
+    # DOCKERHUB_* credentials. `check_supply_chain.py` lets only this job read
+    # it (and no other secret but GITHUB_TOKEN); `audit_settings.py` fails on
+    # a repository or organization secret of that name.
+    environment: release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # pinned action; Rust 1.100.0
+        with:
+          toolchain: 1.100.0
+
+      # Uploads with `cargo publish --no-verify`: crates-verify already built
+      # the package, and no third-party build script runs while the token is
+      # in the environment. A version already on crates.io with this
+      # checkout's checksum is skipped, so re-running only this job after a
+      # failure is safe; the job then waits until the version is in the index.
+      - name: Publish the gitforgeops crate
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          RELEASE_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_REF" == refs/tags/v* ]] || {
+            echo "::error::Expected a v* release tag ref, got ${RELEASE_REF}."
+            exit 1
+          }
+          version="${RELEASE_REF#refs/tags/v}"
+          python3 -I .github/scripts/publish_crates.py --expect-version "$version"
