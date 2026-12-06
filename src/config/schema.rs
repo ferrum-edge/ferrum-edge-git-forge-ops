@@ -466,11 +466,66 @@ pub struct ServiceDiscoveryConfig {
     pub default_weight: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Retry backoff, mirroring the gateway's externally tagged enum.
+///
+/// JSON (Admin API bodies, diffs) carries the variant as a one-key map,
+/// `{"fixed": {"delay_ms": 100}}`, which is also how repository files write
+/// it. The gateway's YAML file loader reads this enum only in YAML tag form,
+/// `!fixed {delay_ms: 100}`, and refuses the map. Every YAML document
+/// gitforgeops renders goes through [`crate::yaml::to_string`], whose own
+/// serializer (and only it) switches this type to the tag form (see
+/// [`crate::yaml::yaml_enum_tags_for`]);
+/// [`crate::yaml::parse_value_with`] reads the tag form back as the map in
+/// Proxy resources and imported gateway documents.
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BackoffStrategy {
     Fixed { delay_ms: u64 },
     Exponential { base_ms: u64, max_ms: u64 },
+}
+
+impl Serialize for BackoffStrategy {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStructVariant;
+
+        #[derive(Serialize)]
+        struct FixedBody {
+            delay_ms: u64,
+        }
+        #[derive(Serialize)]
+        struct ExponentialBody {
+            base_ms: u64,
+            max_ms: u64,
+        }
+
+        let tags = crate::yaml::yaml_enum_tags_for::<S>();
+        match *self {
+            Self::Fixed { delay_ms } if tags => serde_saphyr::Tagged(
+                FixedBody { delay_ms },
+                Some(crate::yaml::BACKOFF_FIXED_TAG.to_string()),
+            )
+            .serialize(serializer),
+            Self::Exponential { base_ms, max_ms } if tags => serde_saphyr::Tagged(
+                ExponentialBody { base_ms, max_ms },
+                Some(crate::yaml::BACKOFF_EXPONENTIAL_TAG.to_string()),
+            )
+            .serialize(serializer),
+            // Everywhere else, exactly what `#[derive(Serialize)]` emits.
+            Self::Fixed { delay_ms } => {
+                let mut variant =
+                    serializer.serialize_struct_variant("BackoffStrategy", 0, "fixed", 1)?;
+                variant.serialize_field("delay_ms", &delay_ms)?;
+                variant.end()
+            }
+            Self::Exponential { base_ms, max_ms } => {
+                let mut variant =
+                    serializer.serialize_struct_variant("BackoffStrategy", 1, "exponential", 2)?;
+                variant.serialize_field("base_ms", &base_ms)?;
+                variant.serialize_field("max_ms", &max_ms)?;
+                variant.end()
+            }
+        }
+    }
 }
 
 impl Default for BackoffStrategy {

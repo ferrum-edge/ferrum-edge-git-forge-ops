@@ -442,8 +442,14 @@ credentials.
 | `full_replace` | rejected | allowed |
 | Safety rail | deletes only what the ledger records, plus the `large_prune_threshold_percent` guard over that managed set | `large_prune_threshold_percent` guard over the prunable live set (override either with `--allow-large-prune`) |
 
-Choose `shared` when people still change the gateway by hand; choose
-`exclusive` when Git is the only source of truth. Resources created by the
+Choose `shared` when people still change the gateway by hand or another tool
+(such as Ferrum Nexus) provisions into the same namespace; choose `exclusive`
+when Git is the only source of truth. Exclusive mode prunes another tool's rows
+too: `plan` marks a `DELETE` whose live row carries another tool's
+`provisioned-by` label with `[provisioned-by: <tool>]` and warns, but does not
+stop. A row whose label was removed or withheld shows as a bare `DELETE`, so
+check deletes against the other tool's own inventory too. See
+[Sharing a namespace with other tools](docs/ownership.md#sharing-a-namespace-with-other-tools). Resources created by the
 gateway's OpenAPI importer (`api_spec_id`) are never modified or adopted in
 either mode, and deleted only with `--confirm-api-spec-deletion` in exclusive
 mode.

@@ -92,6 +92,10 @@ impl From<crate::error::Error> for AllocationFailure {
 /// Callers must surface `partial.allocated` before propagating the
 /// error — otherwise recipients whose shards DID commit lose their
 /// decryption material.
+///
+/// `discovery_token` authenticates the recipient's SSH-key lookup: pass the
+/// workflow `GITHUB_TOKEN`, never `provisioner_token`. `None` looks the key
+/// up anonymously.
 #[allow(clippy::too_many_arguments)]
 pub async fn allocate_and_deliver(
     client: &Client,
@@ -99,6 +103,7 @@ pub async fn allocate_and_deliver(
     environment: &str,
     provisioner_token: &str,
     pr_author: Option<&str>,
+    discovery_token: Option<&str>,
     report: &ResolveReport,
     shards: &mut BTreeMap<u32, CredentialBundle>,
     shard_count: &mut u32,
@@ -110,6 +115,7 @@ pub async fn allocate_and_deliver(
         environment,
         provisioner_token,
         pr_author,
+        discovery_token,
         report,
         shards,
         shard_count,
@@ -129,6 +135,7 @@ pub async fn allocate_and_deliver_at(
     environment: &str,
     provisioner_token: &str,
     pr_author: Option<&str>,
+    discovery_token: Option<&str>,
     report: &ResolveReport,
     shards: &mut BTreeMap<u32, CredentialBundle>,
     shard_count: &mut u32,
@@ -221,13 +228,14 @@ pub async fn allocate_and_deliver_at(
     }
 
     // Discover the recipient's SSH key once for the whole batch, then encrypt
-    // every delivery locally. Key discovery is an unauthenticated GitHub
-    // request walk; repeating it per slot spends the anonymous rate limit on
-    // identical answers. All of this happens BEFORE any GitHub write: if the
+    // every delivery locally. Key discovery is a rate-limited GitHub request
+    // walk (authenticated with the workflow `discovery_token` when there is
+    // one, never with the provisioner token); repeating it per slot spends
+    // the limit on identical answers. All of this happens BEFORE any GitHub write: if the
     // recipient has no compatible SSH key or discovery fails, phase 1 aborts
     // with nothing committed, and the next run can retry once keys are fixed.
     if let Some(login) = pr_author {
-        let Some(recipient) = discover_recipient_at(client, api_base, login)
+        let Some(recipient) = discover_recipient_at(client, api_base, login, discovery_token)
             .await
             .map_err(|source| AllocationFailure::with_partial(source, outcome.clone()))?
         else {
@@ -418,6 +426,8 @@ where
 /// compatible SSH key. This keeps rotation
 /// atomic from the operator's perspective: the GitHub secret is changed only
 /// after the new value has a deliverable ciphertext.
+///
+/// `discovery_token` is as for [`allocate_and_deliver`].
 #[allow(clippy::too_many_arguments)]
 pub async fn rotate_and_deliver(
     client: &Client,
@@ -425,6 +435,7 @@ pub async fn rotate_and_deliver(
     environment: &str,
     provisioner_token: &str,
     recipient_login: Option<&str>,
+    discovery_token: Option<&str>,
     slot: &str,
     length_bytes: usize,
     shards: &mut BTreeMap<u32, CredentialBundle>,
@@ -437,6 +448,7 @@ pub async fn rotate_and_deliver(
         environment,
         provisioner_token,
         recipient_login,
+        discovery_token,
         slot,
         length_bytes,
         shards,
@@ -457,6 +469,7 @@ pub async fn rotate_and_deliver_at(
     environment: &str,
     provisioner_token: &str,
     recipient_login: Option<&str>,
+    discovery_token: Option<&str>,
     slot: &str,
     length_bytes: usize,
     shards: &mut BTreeMap<u32, CredentialBundle>,
@@ -490,7 +503,7 @@ pub async fn rotate_and_deliver_at(
     // once the recipient fixes their keys. Mirrors the same invariant
     // allocate_and_deliver already enforces.
     let delivered = if let Some(login) = recipient_login {
-        match discover_recipient_at(client, api_base, login)
+        match discover_recipient_at(client, api_base, login, discovery_token)
             .await
             .map_err(|source| AllocationFailure::with_partial(source, partial.clone()))?
         {

@@ -228,7 +228,32 @@ delete the declaration instead: in `exclusive` mode an undeclared live row is
 - **Refused rather than rewritten:** tags other than `!!str`, `!!int`,
   `!!float`, `!!bool`, `!!null`, `!!map` and `!!seq` (including `!custom`
   tags and `!!binary`), `.inf`/`.nan`, integers outside the 64-bit range,
-  repeated keys, and more than one document per file.
+  repeated keys, and more than one document per file. The one exception is a
+  Proxy's retry backoff, below.
+- **Proxy retry backoff** may be written either way: as a one-key map, the
+  form the Admin API and every JSON document use, or in the YAML tag form the
+  Ferrum Edge retry documentation shows. Both load as the same value:
+
+  ```yaml
+  retry:
+    max_retries: 2
+    backoff:
+      exponential: {base_ms: 100, max_ms: 2000}  # map form
+    # backoff: !exponential {base_ms: 100, max_ms: 2000}   # tag form
+    # backoff: !fixed {delay_ms: 250}
+  ```
+
+  `!fixed` and `!exponential` are accepted only at `spec.retry.backoff` of a
+  `kind: Proxy` resource or overlay file (and at `proxies[N].retry.backoff`
+  in a file given to `import --from-file`). An alias that copies such a
+  tagged backoff, directly or inside a shared `retry` policy or proxy, is
+  accepted only where each copied tag lands at another proxy's
+  `retry.backoff`. Every YAML document gitforgeops
+  hands the gateway (the validator's input and the `export`/file-mode apply
+  output) writes the tag form, because the gateway's YAML loader reads this
+  field only as a tag. `import` writes the map form.
+  A `retry` block without `backoff` gets the gateway's default, `fixed` with
+  `delay_ms: 100`, which `diff` and `export` then show.
 - **Refused because YAML readers disagree on them:** raw U+0085, U+2028,
   U+2029 or U+FEFF characters, including a leading byte-order mark (save the
   file without one; write the others as `\N`, `\L`, `\P` or `\uFEFF` in a

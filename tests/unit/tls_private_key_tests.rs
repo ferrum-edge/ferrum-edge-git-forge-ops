@@ -890,6 +890,7 @@ fn review_comment_loses_live_private_keys() {
                     old_value: String::new(),
                     new_value: String::new(),
                 }],
+                provisioned_by: None,
             }];
             let comment = build_review_comment_with_preview(
                 ReviewValidationStatus::Passed,
