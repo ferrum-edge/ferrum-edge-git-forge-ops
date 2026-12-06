@@ -127,6 +127,12 @@ pub fn import_from_file_selected(
             // unmaterialized export, sealed only by `resource_counts`) never
             // has them, and its placeholders stay repository declarations.
             live_source: is_edge_backup_envelope(&snapshot),
+            // `GET /config/export` adds a `redaction` section `/backup` never
+            // has; its rule names are key fingerprints.
+            redacted_export: snapshot
+                .unsupported_sections
+                .iter()
+                .any(|section| section == "redaction"),
         },
         credential_bundle_output,
         true,

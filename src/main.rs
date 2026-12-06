@@ -724,6 +724,7 @@ async fn allocate_if_needed(
         &resolved.name,
         token,
         binding.recipient.as_deref(),
+        env_config.github_token.as_deref(),
         report,
         per_shard,
         shard_count,
@@ -1511,7 +1512,14 @@ async fn cmd_export(
     let plaintext_materialized = materialize && encrypt_to.is_none();
     let payload: Vec<u8> = if let Some(login) = encrypt_to {
         let client = secrets::github_api_client(&env_config)?;
-        match secrets::deliver_to_author(&client, login, yaml.as_bytes()).await? {
+        match secrets::deliver_to_author(
+            &client,
+            login,
+            yaml.as_bytes(),
+            env_config.github_token.as_deref(),
+        )
+        .await?
+        {
             Some(delivery) => {
                 eoutln!(
                     "Encrypted to @{} (ssh key {})",
@@ -5044,6 +5052,7 @@ async fn cmd_rotate(
         &resolved.name,
         &token,
         recipient,
+        env_config.github_token.as_deref(),
         &slot,
         placeholder_length,
         &mut per_shard,

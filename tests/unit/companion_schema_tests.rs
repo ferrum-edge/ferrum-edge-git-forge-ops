@@ -505,7 +505,9 @@ fn alloy_generated_resources_load_assemble_and_validate() {
         assert_eq!(gateway.proxies.len(), 1);
         assert_eq!(gateway.upstreams.len(), upstream_count);
         assert_eq!(gateway.plugin_configs.len(), 2);
-        // Alloy does not export Consumers or broker credential slots.
+        // The pinned producer exports no Consumers and no broker
+        // placeholders (its tracing endpoint is a literal; see
+        // docs/alloy-consumer.md).
         assert!(gateway.consumers.is_empty());
         gitforgeops::config::validate_unique_resource_keys(gateway).unwrap();
         gitforgeops::apply::validate_no_desired_spec_tags(gateway).unwrap();

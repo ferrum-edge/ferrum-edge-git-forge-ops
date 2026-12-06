@@ -1357,7 +1357,37 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
 
 - The rule table is deliberately incomplete. Builtin fallback also flags
   compound `*_key` names and extra/outbound/additional header maps. Other
-  builtin strings stay literal without a notice.
+  builtin strings stay literal without a notice. `name_field_paths` exempts
+  fields that hold a header/parameter/body-field *name* (`request_transformer`
+  and `response_transformer` `rules[].key` and a `rename` rule's `new_key`,
+  `mesh_route_dispatch` `rules[].request_transform[].key` and
+  `rules[].response_transform[].key`; exact spellings in
+  arrays of rule objects only) from the key-name heuristic, but only for a
+  rule passing the gateway's shape checks (`transformer_rule_shape`,
+  `route_transform_is_well_formed`: known fields only, an accepted
+  `target`/`operation`, the operation's required fields present and forbidden
+  ones absent) and a string in that target's name syntax (`is_rule_name`:
+  `HeaderName::from_bytes` for headers; query names without CR/LF, empty
+  included; body paths with no empty segment or, in a rename, an index; a
+  rename needs both names valid; never a query name or body path that may
+  hold URL userinfo (`may_hold_url_userinfo`: an `@` after a `:` or two
+  consecutive `/`/`\`, tabs and newlines dropped; deliberately coarse, no
+  URL parsing, so quoting, padding, escapes and segment dots cannot hide
+  one) or a credential shape anywhere in it,
+  `display::embeds_credential_shape`, which finds compact JOSE by decoding
+  each base64url run followed by a dot (and another dot later, anything but a
+  dot between them, a superset of RFC 7797 unencoded payloads) for an `alg`
+  member name,
+  escapes included, and `Bearer`/`Basic`
+  only where the scheme starts a word, as written or with backslashes
+  dropped).
+  Redaction-shaped literals are names; import refuses a rule `key` or rename
+  `new_key` that is fingerprint-shaped only in a redacted `/config/export`
+  document (`redaction` section; Edge fingerprints `key`, and `new_key` when
+  it holds URL userinfo or a PEM private key, with no per-field record;
+  `redacted_rule_name_paths`), before staging, with no allowance (#801); their sibling `value` is still judged. Shape checks only: Edge's own rule checks still run in `validate`.
+  `export_redacted_paths` keeps each `key` there as a site, because Edge's
+  `/config/export` name heuristic fingerprints any field spelled `key`.
 - Custom plugins: heuristic matches are brokered; unflagged strings need review.
 - Both kinds of unbrokered string **fail the import**
   (`import::enforce_plaintext_plugin_config_allowance`) unless
@@ -1366,8 +1396,9 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
   refusal names the plugin id, `plugin_name` and every path, echoes no value,
   and writes nothing (no tree, no bundle).
 - `sensitive_string_paths` still includes builtin heuristic matches for
-  redaction and security checks. This gate is import-only; `apply`/`plan` are
-  unaffected.
+  redaction and security checks. The allowance flag is import-only; `plan`
+  and `apply` independently refuse those matches as literal secrets in the
+  security audit (`check_literal_plugin_config_secrets`).
 - Schema rules cover OAuth/OIDC client secrets and private keys, OIDC session
   encryption secrets, LDAP service-account passwords, SOAP WS-Security Redis
   and UsernameToken credentials, the `waf` and `openapi_validator`
@@ -1933,7 +1964,12 @@ without `--recipient` prints no ciphertext and no such notice.
   the environment public key → discover and encrypt → PUT. `cmd_rotate`
   prints the ciphertext after the PUT and before the gateway push.
 
-Discovery is unauthenticated and rate-limited; never call it per slot. The
+Discovery is rate-limited; never call it per slot. It authenticates with the
+workflow `GITHUB_TOKEN` (`discovery_token`) when set and is anonymous
+otherwise; the provisioner token never reaches it. A 401, or a 403 that is not
+a rate limit, to the token falls back to anonymous discovery; a rate limit
+(429, or 403 with `x-ratelimit-remaining: 0`, `retry-after` or a rate-limit
+message) says when to retry. The
 recipient decrypts with `age -d -i ~/.ssh/id_ed25519`.
 
 ### Downstream template updates
