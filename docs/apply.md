@@ -27,7 +27,25 @@ Apply works one namespace at a time (`apply_api` over
   Each restore is atomic for its namespace, but **not across namespaces**: a
   runtime failure on `beta` after `alpha` succeeded leaves `alpha` replaced.
   Scope `full_replace` to one namespace if you need environment-wide
-  atomicity. Namespaces that completed keep their ledger results.
+  atomicity. Namespaces that completed keep their ledger results. The
+  `Applied:` created, updated and deleted counts are the proxy, consumer,
+  upstream and plugin-config differences the restore resolves: the
+  exclusive-scope diff between the apply run's desired configuration (after
+  credential allocation) and the snapshot the restore is fenced to. A pruned
+  live row counts as deleted, and a namespace already in sync reports
+  nothing, although its restore is still sent. This is the comparison `plan`
+  previews, and it usually lists the same changes. It can differ where `plan`
+  had less to go on: `plan` leaves a brokered credential it cannot resolve
+  out of the comparison (listing it under Credentials as pending allocation,
+  or as a blocker when a required value or an allocation prerequisite is
+  missing), while apply compares the row with the resolved value. With `apply --confirm-api-spec-deletion`, the pruned
+  spec-owned rows count as deleted too; `plan` does not take that flag and
+  lists them as spec-owned rather than as deletes. The counts are measured
+  before the restore, so a row whose only difference is one the gateway
+  normalizes on write (for example a host name's case, or a brokered Basic
+  auth password stored as a hash when no verified binding proves it
+  unchanged) counts as updated on every run, as `plan` lists it as `MODIFY`
+  every time.
 
 Set the strategy per environment with `apply_strategy` in
 `.gitforgeops/config.yaml`, or with `FERRUM_APPLY_STRATEGY` when no
@@ -440,13 +458,25 @@ that form. See also
 
 ## Post-apply convergence
 
-After an api-mode apply, GitForgeOps calls `GET /cluster` and prints a
-one-line summary: gateway mode, connected data-plane and mesh-node counts, the
-oldest `last_sync_at`, and a warning if any node reports `config_diverged`. It
-is advisory: an unanswered call prints "unknown" and never fails the apply.
-`GET /cluster` is fleet-global. Ferrum Edge v0.9.16 and later answer `403` to
-the run's namespace-scoped token, and the line then says that the cluster view
-is not served to a namespace-scoped token. See
+After a successful api-mode apply, GitForgeOps calls `GET /cluster` and prints
+one advisory line; it never fails the apply. The line reports only what the
+answer contains:
+
+- When the gateway serves the call, a `convergence: mode=…` summary of what
+  its answer reports: for example connected data-plane and mesh-node counts
+  with the oldest `last_sync_at`, a data plane's control-plane connection, a
+  database- or file-mode gateway's message that there is no cluster, or
+  `no connected nodes reported`. A `config_diverged` flag adds a warning.
+- A `403` to the run's namespace-scoped token, which is what Ferrum Edge
+  v0.9.16 and later answer, because `GET /cluster` is fleet-global:
+  `convergence status unavailable: GET /cluster is fleet-global, and the
+  gateway does not serve it to this run's namespace-scoped admin token`. Against
+  those gateways this is the expected line.
+- Any other failure (a timeout, an unreadable body):
+  `convergence status unavailable`.
+
+To see node counts and sync times, read `GET /cluster` on the control plane
+with a separate operator credential that carries no `ns` claim. See
 [Namespace-scoped admin tokens](reference.md#namespace-scoped-admin-tokens).
 
 ## Timeouts

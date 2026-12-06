@@ -410,6 +410,273 @@ pub fn incremental_prune_notice(
     }
 }
 
+/// Most characters of a `provisioned-by` label shown in output; the rest is
+/// elided with `…`.
+pub const MAX_PROVISIONER_DISPLAY_CHARS: usize = 64;
+
+/// How terminal output names labels the output scrubber withholds whole
+/// (they hold a registered secret that cannot be redacted safely). It is
+/// printed bare, and a real label holding brackets is always printed in double
+/// quotes, so a label that literally reads `[label withheld]` stays
+/// distinguishable. The deletions are still counted and warned about.
+pub const PROVISIONER_WITHHELD: &str = "[label withheld]";
+
+/// A live `provisioned-by` label as one bounded, inert line of text, or
+/// `None` when the output scrubber withholds it.
+///
+/// The label is untrusted gateway text. Every display of it (terminal, JSON,
+/// PR review) goes through here. It is first quoted as peer text
+/// ([`crate::display::peer_text`]: a registered secret is redacted, a
+/// hazardous one withheld, which this reports as `None` so callers never
+/// confuse it with a label that reads like the marker). It is then cut to
+/// [`MAX_PROVISIONER_DISPLAY_CHARS`]; controls, bidi overrides and isolates
+/// and zero-width characters become U+FFFD so the text can neither add a line
+/// nor reorder one, and a workflow-command introducer is neutralized.
+/// Decisions read the raw label.
+pub fn display_provisioner(tool: &str) -> Option<String> {
+    let peer = crate::display::shown_peer_text(tool)?;
+    let mut characters = peer.chars();
+    let mut shown: String = characters
+        .by_ref()
+        .take(MAX_PROVISIONER_DISPLAY_CHARS)
+        .map(|character| {
+            if crate::review::pr_comment::is_unsafe_format_character(character) || character == '\t'
+            {
+                '\u{fffd}'
+            } else {
+                character
+            }
+        })
+        .collect();
+    if characters.next().is_some() {
+        shown.push('…');
+    }
+    Some(crate::diagnostics::sanitize(&shown))
+}
+
+/// [`display_provisioner`] for a terminal line that puts the label between
+/// its own delimiters (`[provisioned-by: …]`, `tool (count), …`).
+///
+/// A label made of ordinary name characters prints as is. One that holds a
+/// delimiter, a quote, a backslash or edge whitespace prints in double quotes
+/// with `"` and `\` escaped, so a reader can always tell where it ends. A
+/// withheld label prints as the bare [`PROVISIONER_WITHHELD`].
+pub fn terminal_provisioner(tool: &str) -> String {
+    terminal_shown(display_provisioner(tool))
+}
+
+/// A terminal preview line (`  DELETE Proxy id`, …) with its
+/// ` [provisioned-by: <tool>]` suffix when the row is another tool's.
+///
+/// The complete line is checked against the display sink: a registered
+/// value can span the end of the label and the closing bracket even when the
+/// label alone passed [`display_provisioner`], and the sink would then
+/// withhold the whole line, action, kind and id included. Then the label is
+/// shown as [`PROVISIONER_WITHHELD`], or left out if even that would not
+/// survive.
+pub fn attributed_line(line: &str, diff: &ResourceDiff) -> String {
+    let Some(tool) = diff.foreign_provisioner() else {
+        return line.to_string();
+    };
+    let shown = format!("{line} [provisioned-by: {}]", terminal_provisioner(tool));
+    if crate::display::displays_unchanged(&shown) {
+        return shown;
+    }
+    let withheld = format!("{line} [provisioned-by: {PROVISIONER_WITHHELD}]");
+    if crate::display::displays_unchanged(&withheld) {
+        withheld
+    } else {
+        line.to_string()
+    }
+}
+
+fn terminal_shown(shown: Option<String>) -> String {
+    match shown {
+        Some(shown) => quote_provisioner(shown),
+        None => PROVISIONER_WITHHELD.to_string(),
+    }
+}
+
+/// A shown label as is when it is made of ordinary name characters,
+/// otherwise in double quotes with `"` and `\` escaped: one that holds a
+/// bracket, parenthesis, comma, quote or backslash, or starts or ends with
+/// whitespace. Terminal output and PR review both use it, so a reader can
+/// always tell where a label ends and two labels never look alike.
+pub fn quote_provisioner(shown: String) -> String {
+    let plain = !shown.is_empty()
+        && shown.trim() == shown
+        && !shown
+            .chars()
+            .any(|c| matches!(c, '[' | ']' | '(' | ')' | ',' | '"' | '\\'));
+    if plain {
+        shown
+    } else {
+        format!("\"{}\"", shown.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+}
+
+/// One entry of a foreign-deletion report: a label in its
+/// [`display_provisioner`] form (`None` for the labels the scrubber
+/// withholds) and how many deletions carry it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForeignProvisionerCount {
+    pub tool: Option<String>,
+    pub count: usize,
+}
+
+/// The per-tool entries every foreign-deletion report lists: one per distinct
+/// raw label, in label order, except that every label the scrubber withholds
+/// is counted in one final entry with no tool (withheld labels would
+/// otherwise print as identical entries). Withholding is the scrubber's
+/// outcome, never inferred from the displayed text.
+pub fn foreign_provisioned_deletion_counts(diffs: &[ResourceDiff]) -> Vec<ForeignProvisionerCount> {
+    let mut entries = Vec::new();
+    let mut withheld = 0;
+    for (tool, count) in foreign_provisioned_deletions(diffs) {
+        match display_provisioner(&tool) {
+            Some(shown) => entries.push(ForeignProvisionerCount {
+                tool: Some(shown),
+                count,
+            }),
+            None => withheld += count,
+        }
+    }
+    if withheld > 0 {
+        entries.push(ForeignProvisionerCount {
+            tool: None,
+            count: withheld,
+        });
+    }
+    entries
+}
+
+/// Tools other than GitForgeOps whose rows the previewed deletions remove,
+/// with how many rows each, keyed by the raw `provisioned-by` label. Render
+/// keys with [`display_provisioner`] or [`terminal_provisioner`].
+pub fn foreign_provisioned_deletions(diffs: &[ResourceDiff]) -> BTreeMap<String, usize> {
+    let mut by_tool = BTreeMap::new();
+    for tool in diffs.iter().filter_map(ResourceDiff::foreign_provisioner) {
+        *by_tool.entry(tool.to_string()).or_insert(0) += 1;
+    }
+    by_tool
+}
+
+/// [`foreign_provisioned_deletion_counts`] as JSON: an array of
+/// `{"tool": …, "withheld": …, "count": …}` objects. Tool names are values,
+/// never property names, so output scrubbing treats them like any other live
+/// text. The withheld entry has `"tool": null` and `"withheld": true`.
+pub fn foreign_provisioned_deletions_json(diffs: &[ResourceDiff]) -> serde_json::Value {
+    serde_json::Value::Array(
+        foreign_provisioned_deletion_counts(diffs)
+            .into_iter()
+            .map(|entry| {
+                serde_json::json!({
+                    "withheld": entry.tool.is_none(),
+                    "tool": entry.tool,
+                    "count": entry.count,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Warn when a preview deletes rows another tool provisioned.
+///
+/// `provisioned-by` is attribution, not ownership, so the diff still deletes
+/// such rows (exclusive mode prunes every undeclared row in an owned
+/// namespace). The warning makes the attribution visible before the run, the
+/// one point where an operator sharing a namespace with Ferrum Nexus or
+/// another tool can still switch to `shared` ownership. Tool names are in
+/// their [`terminal_provisioner`] form, so the result is one line.
+pub fn foreign_provisioned_deletion_notice(diffs: &[ResourceDiff]) -> Option<String> {
+    let by_tool = foreign_provisioned_deletion_counts(diffs);
+    if by_tool.is_empty() {
+        return None;
+    }
+    Some(render_with_surviving_labels(
+        &by_tool,
+        render_foreign_deletion_notice,
+    ))
+}
+
+fn render_foreign_deletion_notice(by_tool: &[ForeignProvisionerCount]) -> String {
+    let total: usize = by_tool.iter().map(|entry| entry.count).sum();
+    let mut tools = by_tool
+        .iter()
+        .take(FOREIGN_DELETION_TOOLS_LISTED)
+        .map(|entry| format!("{} ({})", terminal_shown(entry.tool.clone()), entry.count))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let omitted = by_tool.len().saturating_sub(FOREIGN_DELETION_TOOLS_LISTED);
+    if omitted > 0 {
+        tools.push_str(&format!(" and {omitted} more tool(s)"));
+    }
+    format!(
+        "WARNING: {total} deletion(s) remove rows whose provisioned-by label names another tool: \
+         {tools}. {FOREIGN_DELETION_ADVICE}"
+    )
+}
+
+/// `render(by_tool)`, unless the display sink would change the composed
+/// text: a registered value can span a label and the text around it (its
+/// count, a delimiter) even when the label alone passed
+/// [`display_provisioner`], and the sink would then withhold the whole
+/// warning, advice included. In that case the labels that survive on their
+/// own are kept, the rest are counted in the withheld entry, and if the
+/// survivors still combine into a match every label is withheld.
+pub fn render_with_surviving_labels(
+    by_tool: &[ForeignProvisionerCount],
+    render: impl Fn(&[ForeignProvisionerCount]) -> String,
+) -> String {
+    let rendered = render(by_tool);
+    if crate::display::displays_unchanged(&rendered) {
+        return rendered;
+    }
+    let total: usize = by_tool.iter().map(|entry| entry.count).sum();
+    let with_withheld = |shown: Vec<ForeignProvisionerCount>| {
+        let count = total - shown.iter().map(|entry| entry.count).sum::<usize>();
+        let mut entries = shown;
+        if count > 0 {
+            entries.push(ForeignProvisionerCount { tool: None, count });
+        }
+        render(&entries)
+    };
+    let survivors: Vec<_> = by_tool
+        .iter()
+        .filter(|entry| {
+            entry.tool.is_some()
+                && crate::display::displays_unchanged(&render(std::slice::from_ref(entry)))
+        })
+        .cloned()
+        .collect();
+    let rendered = with_withheld(survivors);
+    if crate::display::displays_unchanged(&rendered) {
+        rendered
+    } else {
+        with_withheld(Vec::new())
+    }
+}
+
+/// Most distinct tools the terminal warning names; the rest are counted.
+const FOREIGN_DELETION_TOOLS_LISTED: usize = 20;
+
+/// What a foreign-provisioned deletion warning tells the operator, shared by
+/// the terminal notice and the PR review banner.
+pub const FOREIGN_DELETION_ADVICE: &str = "The label is attribution, not ownership, so this run \
+     deletes them like any other row it owns: in `exclusive` mode every undeclared row of an \
+     owned namespace (API-spec-owned rows only with `--confirm-api-spec-deletion`), in `shared` \
+     mode rows the ledger records as applied or adopted by this repository. If that tool still \
+     manages them, do not apply. Use `shared` ownership with `incremental` apply for that \
+     namespace, and in the same change, whatever the mode was, release the rows from the \
+     ledger with the state override instead of declaring them again (a declaration overwrites \
+     the other tool's version). Before merging, let older applies finish, then confirm that \
+     `gitforgeops export` on the branch declares none of them and that the live plan writes \
+     none of them. Recovering deleted rows can cost credentials: Ferrum Nexus's repair \
+     recreates a deleted client consumer but revokes the keys it held, while restoring an Edge \
+     backup taken before the prune rolls back everything the restore covers to that point \
+     (follow Nexus's backup and restore runbook). See docs/ownership.md, \"Sharing a namespace \
+     with other tools\".";
+
 /// Everything `apply_api` materializes before its first write.
 #[derive(Default)]
 struct PreparedApply<'a> {
@@ -433,6 +700,36 @@ struct PreparedApply<'a> {
 struct PreparedFullReplace {
     config: GatewayConfig,
     extras: BackupExtras,
+    /// What the restore changes, from the exclusive-scope diff against the
+    /// same snapshot the restore is fenced to: the run's reported counts.
+    changes: RestoreChanges,
+}
+
+/// Rows a namespace restore creates, updates and deletes, counted from the
+/// diff that justified it: this run's desired configuration (credentials
+/// resolved) against the snapshot the restore is fenced to, the comparison
+/// `plan` previews (`plan` leaves unresolved credentials out of it). `/restore`
+/// rewrites every row it carries, but a row the diff found identical is not
+/// a change, and a live row the payload omits is a delete.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct RestoreChanges {
+    created: usize,
+    updated: usize,
+    deleted: usize,
+}
+
+impl RestoreChanges {
+    fn from_diff(diff: &crate::diff::DiffResult) -> Self {
+        let mut changes = Self::default();
+        for resource in &diff.diffs {
+            match resource.action {
+                DiffAction::Add => changes.created += 1,
+                DiffAction::Modify => changes.updated += 1,
+                DiffAction::Delete => changes.deleted += 1,
+            }
+        }
+        changes
+    }
 }
 
 /// Namespaces an apply will refuse to write, keyed to the refusal it will
@@ -764,15 +1061,7 @@ async fn apply_prepared(
                     ));
                     break;
                 };
-                match apply_full_replace(
-                    full_replace,
-                    client,
-                    namespace,
-                    &desired_namespace,
-                    options,
-                )
-                .await
-                {
+                match apply_full_replace(full_replace, client, namespace, options).await {
                     Ok(r) => r,
                     Err(e) if is_fatal(&e) => {
                         aggregate.fatal_error = Some(format!("[{namespace}] {e}"));
@@ -971,6 +1260,20 @@ async fn prepare_apply<'a>(
                 ))
             })?;
             ensure_restore_sections_supported(namespace, live_extras)?;
+            // The preview's options: with `--confirm-api-spec-deletion` the
+            // restore also prunes the spec-owned rows, and they are deletes.
+            let changes = if options.confirm_api_spec_deletion {
+                RestoreChanges::from_diff(&compute_diff_with_options(
+                    &desired_namespace,
+                    actual,
+                    OwnershipScope::Exclusive,
+                    DiffOptions {
+                        prune_spec_owned: true,
+                    },
+                )?)
+            } else {
+                RestoreChanges::from_diff(&diff)
+            };
             let full_replace = prepare_full_replace(
                 &desired_namespace,
                 actual,
@@ -978,6 +1281,7 @@ async fn prepare_apply<'a>(
                 namespace,
                 options,
                 require_evidence,
+                changes,
             )?;
             // The restore body re-creates every row it carries, including the
             // live spec-owned rows `preserve_spec_owned_graph` copied in. Those
@@ -1353,6 +1657,7 @@ fn prepare_full_replace(
     namespace: &str,
     options: &ApplyOptions,
     require_evidence: bool,
+    changes: RestoreChanges,
 ) -> crate::error::Result<PreparedFullReplace> {
     let conditional = live_extras.conditional.clone();
     if require_evidence
@@ -1381,6 +1686,7 @@ fn prepare_full_replace(
                 conditional,
                 ..BackupExtras::default()
             },
+            changes,
         });
     }
 
@@ -1398,6 +1704,7 @@ fn prepare_full_replace(
             conditional,
             ..BackupExtras::default()
         },
+        changes,
     })
 }
 
@@ -1405,7 +1712,6 @@ async fn apply_full_replace(
     prepared: &PreparedFullReplace,
     client: &AdminClient,
     namespace: &str,
-    desired: &GatewayConfig,
     options: &ApplyOptions,
 ) -> crate::error::Result<ApplyResult> {
     client
@@ -1417,11 +1723,18 @@ async fn apply_full_replace(
         )
         .await?;
 
+    // Report the change set the diff found, not every row the payload
+    // carries: an in-sync namespace restores with nothing created, and a live
+    // row the payload omits counts as deleted.
+    let RestoreChanges {
+        created,
+        updated,
+        deleted,
+    } = prepared.changes;
     Ok(ApplyResult {
-        created: desired.proxies.len()
-            + desired.consumers.len()
-            + desired.upstreams.len()
-            + desired.plugin_configs.len(),
+        created,
+        updated,
+        deleted,
         // /restore is atomic for the namespace — on success, the entire
         // namespace's desired state is live. cmd_apply rebuilds
         // state.resources for this namespace from `desired` without per-op
@@ -4031,6 +4344,7 @@ pub fn pending_create_assertion_diffs(
             id: id.to_string(),
             namespace: namespace.to_string(),
             details: Vec::new(),
+            provisioned_by: None,
         });
     };
 
@@ -4095,7 +4409,9 @@ pub fn dedupe_pending_assertions(
 ///
 /// - the repo declares the same id (an ownership conflict — the repo and the
 ///   `/api-specs` importer are both trying to own one row),
-/// - the run is leaving it alone (the default), or
+/// - the run is leaving it alone (the default; the
+///   `--confirm-api-spec-deletion` remedy is offered only in exclusive mode,
+///   the one mode in which that flag prunes), or
 /// - the run is deleting it because `--confirm-api-spec-deletion` was passed.
 ///
 /// Pure so the wording is testable without a gateway.
@@ -4115,10 +4431,17 @@ pub fn spec_owned_skip_messages(spec_owned: &[SpecOwnedResource]) -> Vec<String>
                     "deleting {} `{}` owned by API spec `{}` (--confirm-api-spec-deletion)",
                     s.kind, s.id, s.api_spec_id
                 )
-            } else {
+            } else if s.prune_eligible {
                 format!(
                     "skipping {} `{}`: owned by API spec `{}`. Re-run with \
                      --confirm-api-spec-deletion to prune spec-owned resources.",
+                    s.kind, s.id, s.api_spec_id
+                )
+            } else {
+                format!(
+                    "skipping {} `{}`: owned by API spec `{}`. Shared ownership never prunes \
+                     spec-owned resources, with or without --confirm-api-spec-deletion; manage \
+                     it through /api-specs, or own the namespace in exclusive mode to prune it.",
                     s.kind, s.id, s.api_spec_id
                 )
             }

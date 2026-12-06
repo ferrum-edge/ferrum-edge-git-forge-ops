@@ -679,6 +679,103 @@ fn real_edge_multiple_namespaces_excluding_ferrum() {
     }
 }
 
+/// A Proxy `retry` block reaches the real gateway in the form its YAML loader
+/// reads (issue #800): the backoff Edge defaults when the author omits it, a
+/// map-form backoff as repository files and the Admin API write it, and the
+/// `!exponential` tag Edge's own documentation uses. Every shared command
+/// passes, the published document passes `ferrum-edge validate` on its own,
+/// and importing that document gives back the repository's map form.
+#[test]
+fn real_edge_accepts_retry_backoff_on_every_shared_command() {
+    let Some(binary) = real_validator() else {
+        return;
+    };
+    let repo = Repo::new(&[], None, Some(&binary));
+    for (id, retry) in [
+        (
+            "omitted",
+            "max_retries: 2\n    retry_on_connect_failure: true\n",
+        ),
+        ("fixed", "backoff:\n      fixed:\n        delay_ms: 250\n"),
+        (
+            "exponential",
+            "backoff: {exponential: {base_ms: 50, max_ms: 2000}}\n",
+        ),
+        (
+            "edge-tag",
+            "backoff: !exponential {base_ms: 10, max_ms: 100}\n",
+        ),
+    ] {
+        repo.write(
+            &format!("resources/ferrum/proxies/{id}.yaml"),
+            &format!(
+                "kind: Proxy\nspec:\n  id: retry-{id}\n  listen_path: /retry-{id}\n  \
+                 backend_scheme: http\n  backend_host: 127.0.0.1\n  backend_port: 9101\n  \
+                 retry:\n    {retry}"
+            ),
+        );
+    }
+    repo.write("expected-namespaces", "ferrum");
+
+    for args in [
+        vec!["validate", "--format", "json"],
+        vec!["plan", "--format", "json"],
+        vec!["apply", "--auto-approve"],
+    ] {
+        let output = repo.run(&args, &[]);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            output_text(&output)
+        );
+    }
+
+    let published = std::fs::read_to_string(repo.published()).unwrap();
+    assert_eq!(
+        published.matches("backoff: !fixed").count(),
+        2,
+        "{published}"
+    );
+    assert_eq!(
+        published.matches("backoff: !exponential").count(),
+        2,
+        "{published}"
+    );
+    let empty = tempfile::tempdir().unwrap();
+    let mut command = Command::new(&binary);
+    command
+        .args(["validate", "-m", "file", "-c"])
+        .arg(repo.published())
+        .current_dir(empty.path())
+        .env_clear()
+        .env("FERRUM_NAMESPACE", "ferrum");
+    for name in ["PATH", "HOME", "TMPDIR"] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{}", output_text(&output));
+
+    let imported = repo.dir.path().join("imported");
+    let output = repo.run(
+        &[
+            "import",
+            "--from-file",
+            repo.published().to_str().unwrap(),
+            "--output-dir",
+            imported.to_str().unwrap(),
+        ],
+        &[],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", output_text(&output));
+    let tree = std::fs::read_to_string(imported.join("ferrum/proxies/retry-edge-tag.yaml"))
+        .unwrap_or_else(|error| panic!("{error}: {}", output_text(&output)));
+    assert!(tree.contains("exponential:"), "{tree}");
+    assert!(!tree.contains('!'), "{tree}");
+}
+
 /// A brokered leaf of each plugin whose stand-in shape #744 / #745 fixed. The
 /// non-brokered settings are taken from Ferrum Edge's own accepted test
 /// configurations, so a failure here is a verdict on the stand-in.
@@ -963,4 +1060,92 @@ fn an_unconfigured_lambda_region_stands_in_with_the_environment_region() {
         let text = output_text(&repo.run(&["validate"], env));
         assert!(text.contains(expected), "{env:?}: {text}");
     }
+}
+
+/// Each shipped `_example.yaml`, renamed and uncommented as its header says
+/// (#802): the header names both steps, and the result loads and assembles.
+/// Read through the fixture copies: unit tests never read the customer-owned
+/// `resources/` tree.
+fn uncommented_shipped_examples() -> Vec<(&'static str, String)> {
+    ["consumers", "mesh", "plugins", "proxies", "upstreams"]
+        .into_iter()
+        .map(|kind| {
+            let text = std::fs::read_to_string(format!(
+                "{}/tests/fixtures/shipped-examples/ferrum/{kind}/_example.yaml",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .expect("shipped example exists");
+            let header = text
+                .lines()
+                .take_while(|line| line.starts_with('#'))
+                .take(4)
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(
+                header.contains("rename this file") && header.contains("uncomment"),
+                "{kind}: {header}"
+            );
+            // Remove one leading `# ` (or a bare `#`) per line, from `kind:` down.
+            let body = text
+                .lines()
+                .map(|line| {
+                    line.strip_prefix("# ")
+                        .or_else(|| line.strip_prefix('#'))
+                        .unwrap_or(line)
+                })
+                .skip_while(|line| !line.starts_with("kind:"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            (kind, body + "\n")
+        })
+        .collect()
+}
+
+#[test]
+fn shipped_examples_load_when_renamed_and_uncommented() {
+    let workspace = tempfile::tempdir().unwrap();
+    for (kind, body) in uncommented_shipped_examples() {
+        let path = workspace
+            .path()
+            .join(format!("resources/ferrum/{kind}/example.yaml"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    }
+    let resources =
+        gitforgeops::config::loader::load_resources(&workspace.path().join("resources")).unwrap();
+    assert_eq!(resources.len(), 5);
+    let assembled = gitforgeops::config::assembler::assemble(resources).unwrap();
+    assert_eq!(assembled.gateway.proxies.len(), 1);
+    assert_eq!(assembled.gateway.consumers.len(), 1);
+    assert_eq!(assembled.gateway.upstreams.len(), 1);
+    assert_eq!(assembled.gateway.plugin_configs.len(), 1);
+    // The gateway requires a peer authentication's `scope`; the mesh body is
+    // opaque to assembly, so check it here, where CI runs without Edge.
+    let mesh = assembled
+        .mesh
+        .expect("the mesh example declares a fragment");
+    assert_eq!(mesh.peer_authentications.len(), 1);
+    assert_eq!(
+        mesh.peer_authentications[0]["scope"],
+        serde_json::json!({"kind": "namespace", "namespace": "ferrum"})
+    );
+}
+
+/// The pinned gateway validator accepts every shipped example, renamed and
+/// uncommented, gateway resources and the mesh document alike (#802).
+#[test]
+fn real_edge_accepts_every_shipped_example_when_uncommented() {
+    let Some(binary) = real_validator() else {
+        return;
+    };
+    let repo = Repo::new(&[], None, Some(&binary));
+    for (kind, body) in uncommented_shipped_examples() {
+        repo.write(&format!("resources/ferrum/{kind}/example.yaml"), &body);
+    }
+    repo.write("expected-namespaces", "ferrum");
+    let output = repo.run(&["validate"], &[]);
+    let text = output_text(&output);
+    assert_eq!(output.status.code(), Some(0), "{text}");
+    assert!(text.contains("Mesh document:"), "{text}");
+    assert!(!text.contains("Validation failed"), "{text}");
 }

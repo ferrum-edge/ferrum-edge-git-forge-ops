@@ -66,7 +66,225 @@ is refused with its namespace and label (`namespace/mesh/id`). A namespace
 filter outside the owned list is refused even when it selects nothing.
 
 Use it for production or regulated environments where Git is the single source
-of truth.
+of truth. Do not use it for a namespace another tool also provisions into; see
+[Sharing a namespace with other tools](#sharing-a-namespace-with-other-tools).
+
+## Sharing a namespace with other tools
+
+Other Ferrum products create gateway rows of their own. Ferrum Nexus, for
+example, creates the proxy and auth plugin of every API it publishes and, once
+a portal account or application is approved or issued a credential, a consumer
+for it, in the namespace its `FERRUM_NAMESPACE` names, which must be the
+gateway's proxy namespace. Those rows are not in your repository, so
+GitForgeOps classifies them as unmanaged unless its ledger records them.
+
+- **`shared` mode** never itself deletes an undeclared row its ledger does
+  not record; it lists it under unmanaged resources. Use `shared` for any
+  namespace another tool provisions into. A row this repository applied or
+  adopted earlier (in exclusive mode, for example) stays in the ledger after
+  its declaration is removed, and shared mode then deletes it: for an
+  existing deployment, follow step 4 below. In either mode, Edge also
+  cleans up rows on its own when an apply updates or deletes a proxy, and no
+  plan shows it. For example, it removes every `proxy_group` config in the
+  namespace that no proxy references, and can remove an upstream (other than
+  a spec-owned one) that the change leaves without a reference, an
+  operator's deliberately unattached config or upstream included. Before
+  applying, look for unattached `proxy_group` configs in the namespace and
+  check each proxy `MODIFY` or `DELETE` for an `upstream_id` or group config
+  it stops referencing (step 4 says how to keep one).
+- **`exclusive` mode** prunes them on the next apply, like any other
+  undeclared row that is eligible for pruning (rows an API spec import owns are
+  kept unless the apply passes `--confirm-api-spec-deletion`; see
+  [Spec-owned resources](#spec-owned-resources)). That is the mode's contract,
+  not a fault. The
+  `large_prune_threshold_percent` guard does not protect you once your own
+  rows are live: three Nexus rows next to twelve live declared resources are
+  20% of the prunable set, under the default 25%.
+
+The `provisioned-by` label the suite stamps (`ferrum-nexus`, `ferrum-foundry`,
+…) is attribution, not ownership, so it does not exempt a row from pruning.
+GitForgeOps does show it. When a `DELETE` would remove a row whose live
+`provisioned-by` label names a tool other than GitForgeOps, `diff`, `plan` and
+the interactive apply preview append `[provisioned-by: <tool>]` to that line
+and print a warning that counts the rows per tool. PR review adds the label to
+each such row it shows in the Changes table (the table lists at most 100
+changes, and size trimming can drop more) and the warning, which counts every
+such deletion, to the environment banner. In
+`--format json`, `diff` and `plan` report the same warning as
+`foreign_provisioned_deletion_notice` and the per-tool counts as
+`foreign_provisioned_deletions`, an array of
+`{"tool": …, "withheld": false, "count": …}` with one entry per distinct label.
+The warning's total always counts every such deletion, but its tool list is
+bounded (20 tools in the terminal, a byte budget in the review) and counts the
+rest as more tools; the JSON array has the complete breakdown, withheld group
+included.
+Labels are live gateway text, so every display shows at most 64 characters of
+one (then `…`), with control, bidi and zero-width characters replaced (two long
+labels can therefore look alike), and redacts a registered secret. When a registered
+secret cannot be redacted safely, every label is withheld and the reports
+count those rows in one entry: bare `[label withheld]` in the terminal,
+`{"tool": null, "withheld": true, …}` in JSON, and *label withheld* in the
+review. The review shows a label only inside a code span, where Markdown is
+inert; if the output scrub run on the comment before it is posted would cut
+into that code span (a registered secret that spans its delimiter), the label
+is shown as *label withheld* instead. In terminal output and in the review, a
+label holding brackets, parentheses, commas, quotes, backslashes or edge
+whitespace is shown in double quotes, with `"` and `\` escaped. A blank label
+names no tool. The warning never blocks an apply. If you see it and the other tool
+still manages those rows, do not apply.
+
+Deleting Nexus rows is not cleanly reversible. With `incremental` apply, an
+API Nexus published with the default `docs_only` enforcement loses its proxy
+and answers `404`. One published with `routes` enforcement has a proxy its API
+spec import owns, which an apply without `--confirm-api-spec-deletion` keeps,
+but the authentication, access-control and other configs Nexus attached to
+it are ordinary rows and are deleted, so the API keeps serving without them
+until an operator takes it down (step 1 of the recovery below). A
+`full_replace` apply sends one restore per namespace: Edge refuses the
+restore of a namespace where such a proxy still references configs it drops,
+and leaves that namespace untouched, but namespaces the same apply restored
+before it stay replaced. Restoring an Edge backup taken before the prune brings the rows back
+with the credentials they held at that point, and rolls back everything else
+the restore covers. Without one, Nexus's repair
+(`POST /api/admin/gateway/repair`, then "Restore gateway deployment" per API)
+recreates each client consumer but revokes every credential it held, so every
+client must issue new keys. As long as the namespace stays exclusive, the next
+apply deletes the restored rows again.
+
+To run GitForgeOps next to Nexus on one gateway:
+
+1. Give the namespace Nexus provisions into `shared` ownership, with
+   `incremental` apply: `full_replace` works only with `exclusive`, so
+   changing just the mode of an environment like the `production` example
+   leaves an invalid configuration.
+
+   ```yaml
+   production:
+     overlay: production
+     apply_strategy: incremental
+     ownership:
+       mode: shared
+   ```
+
+   An `exclusive` environment must not list that namespace in
+   `ownership.namespaces` (and then cannot declare resources in it); owning
+   other namespaces exclusively is safe.
+2. Do not declare a resource Nexus created. A declared row is reconciled to
+   the repository's version, which overwrites what Nexus deployed. Identify
+   Nexus rows with the portal inventory and matching rules in Nexus's
+   [runbook](https://github.com/ferrum-edge/ferrum-nexus/blob/main/docs/operations.md#sharing-the-namespace-with-gitforgeops)
+   (the gateway ids Nexus stores, and any consumer whose live username
+   matches a `ferrum_username` Nexus stores), not only by the
+   `provisioned-by: ferrum-nexus` label: the label is an attribution hint
+   that an Admin API update can remove. Every "Nexus row" check in steps 4
+   and 5 uses those rules.
+3. Run every plan you rely on below against the gateway with the scope the
+   apply will have: the same environment, gateway and credentials, and the
+   same namespace selection. The bundled workflow sets no namespace filter,
+   so unset `FERRUM_NAMESPACE` locally (a local value narrows the comparison
+   to that one namespace and can hide the one that matters) and keep any
+   `namespace_filter` the environment configures. A plan counts only if it
+   compared live state: its `=== Changes ===` section must list changes,
+   `ADOPT` lines only, or `None (in sync)`, not
+   `SKIPPED (no live config available)`, and it must carry no
+   `=== Live Data Provenance ===` warning.
+4. When an existing environment switches to `shared` (from `exclusive`, or
+   when it stops declaring rows Nexus now manages), switching is not enough:
+   shared mode still deletes a row the ledger records as applied or adopted
+   by this repository once it is no longer declared, and still overwrites a
+   row the repository declares. The bundled `apply-on-merge.yml` applies as
+   soon as the change merges, and an apply still running the old
+   configuration can add to the ledger (an adoption, for example) after you
+   checked it. So first drain the old configuration: wait until no
+   `apply-on-merge.yml` run for the environment is running or queued, and
+   merge nothing else that triggers an apply for it until the switch has
+   merged. Keep the workflow enabled: it runs only on pushes to `main`, so
+   the switch's merge must trigger it. Then check all three on the
+   branch, against the current `main`, and merge:
+   - **Ledger:** read `.state/<env>.json` on `main`. If it records a Nexus
+     row, remove that entry in the same pull request through the state
+     override ([State file trust model](#state-file-trust-model)).
+   - **Declarations:** run `gitforgeops export --env <env>` on the branch (it
+     writes the assembled resources, overlays included) and check that it
+     declares none of the Nexus rows' ids. A declaration that stays lets a
+     later apply overwrite or reclaim the row.
+   - **Plan:** run `gitforgeops plan --env <env>` on the branch as in step 3
+     and check that it shows no `DELETE`, `MODIFY` or adoption of a Nexus
+     row.
+
+   Before the switch merges, also take a full Edge backup of the namespace
+   (its database, or `GET /backup` with `X-Ferrum-Namespace` set to it, no
+   `resources` filter, and no `X-Data-Source: cached` on the response), so
+   rows Edge cleans up as a side effect of the first shared apply's proxy
+   writes (above) can be recreated. If the plan modifies a repository proxy
+   that carries an operator's `proxy_group` membership or upstream the
+   repository does not declare, settle it in the repository before the
+   merge: declare the group config as a `PluginConfig` together with its
+   entry in that `Proxy`'s `plugins`, and the upstream as an `Upstream` with
+   the `Proxy` keeping its `upstream_id`. Otherwise the first shared apply
+   detaches it and Edge deletes it, and an authentication group stops
+   protecting the route as soon as the apply lands. After that apply,
+   compare the namespace's upstreams, plugin configs and proxy memberships
+   with the backup and restore what Edge's cleanup removed.
+5. Before switching a namespace from `shared` to `exclusive`, run the plan
+   with the new setting as in step 3. Then check every `DELETE` against the
+   live rows, not only the attributed ones: a `[provisioned-by: <tool>]`
+   suffix shows another tool's row, but a missing or withheld label does not
+   prove the row is yours.
+
+If an exclusive apply already deleted Nexus rows:
+
+1. Block every route of the Nexus namespace first, at the ingress in front
+   of Edge: the Nexus APIs and every other route there, GitForgeOps's and
+   other tools' included, since the prune may also have deleted a
+   namespace-global config (an IP restriction, for example) that protected
+   all of them, and a surviving `routes` proxy may be serving without its
+   policy. Keep each route blocked until it has been verified; the next
+   steps take time. Nexus's
+   [runbook](https://github.com/ferrum-edge/ferrum-nexus/blob/main/docs/operations.md#sharing-the-namespace-with-gitforgeops)
+   (ferrum-edge/ferrum-nexus#790) gives the same recovery from the portal's
+   side: block first, switch to shared, restore the matching Edge and Nexus
+   backup pair or run the gateway repair, then reconcile, confirm each
+   route's policy is back and test it through Edge before lifting the block.
+2. Stop the deletions before anything is restored: switch the environment
+   to `shared` with `incremental` apply as in step 4 above (drain the old
+   applies, run the three checks, merge), and confirm the first apply after
+   the merge ran with the shared configuration.
+3. If consumers were deleted and you have an Edge backup taken before the
+   prune, with the Nexus backup taken with it, that holds the credentials
+   clients use now, restoring the pair is the only way to keep those
+   credentials working. A backup brings back only the consumers and
+   credentials it contains: a consumer created, or a key rotated, after it
+   was taken stays lost. Restoring the pair is a
+   point-in-time rollback, and its scope depends on the method: Edge's
+   `POST /restore?confirm=true` replaces the whole namespace the request
+   selects, so send it, and the `GET /backup` it restores, with
+   `X-Ferrum-Namespace: <Nexus namespace>` (without the header Edge selects
+   `ferrum` and rewrites the restored rows into it). Restoring Edge's
+   database with its own tooling rolls back every namespace in that
+   database. Across that scope, rows any tool, GitForgeOps included, added
+   since disappear, and keys revoked or rotated since come back. Stopping
+   Nexus does not stop Edge serving, so extend the block of step 1 to Edge's
+   traffic for that whole scope before restoring, and pause every writer to
+   that scope (other tools' deployments, Admin API changes) except the
+   reconciliation's own writes below; hold the block and the pause until the
+   reconciliation is done. Restore it only as Nexus's
+   [backup and restore runbook](https://github.com/ferrum-edge/ferrum-nexus/blob/main/docs/operations.md#5-backup-and-restore)
+   describes, with the matching Nexus backup and its preserved secrets. Then
+   reconcile every change made since the snapshot across the restored scope
+   (re-run the GitForgeOps apply and any other tool's deployment, reapply
+   revocations and rotations) before reopening the portal or traffic. The
+   restore also brings back rows retired since the snapshot, routes and
+   consumers any tool deleted. GitForgeOps's ledger no longer records the ones it deleted, so
+   shared mode lists them as unmanaged and leaves them live. Compare the
+   restored inventory, unmanaged rows included, with what should exist, and
+   delete retired rows again.
+4. Otherwise (no consumer deleted, or no backup holding the current
+   credentials), follow the repair in Nexus's runbook (linked in step 1): the
+   gateway repair, then "Restore gateway deployment" per API, reconciliation
+   scans that report `complete`, and a test of each API through Edge before
+   reopening it. The repair revokes the credentials of every consumer it
+   recreates, so each affected client must issue new ones.
 
 ## First apply
 
@@ -166,7 +384,9 @@ whatever the ledger says:
   of the run and listed in the apply errors, so the run exits non-zero. Other
   namespaces reconcile normally.
 - **Never deleted**, except in `exclusive` mode with
-  `apply --confirm-api-spec-deletion`. Otherwise apply lists each skipped row.
+  `apply --confirm-api-spec-deletion`. Otherwise apply lists each skipped row;
+  only an exclusive-mode run suggests the flag, since in `shared` mode it
+  prunes nothing.
 - **Never claimed after the plan.** Every overwrite is sent with `If-Match` on
   a read that must still show the planned owner, so a row an `/api-specs`
   import tags between apply's plan and its write is refused, not modified or

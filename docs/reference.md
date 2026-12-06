@@ -547,7 +547,7 @@ applicable:
 | Section | Contents |
 |---|---|
 | `## Ferrum Edge Config Review` / `### Validation: PASSED` | Gateway and mesh validation (`PASSED`, `FAILED` or `ERROR`). |
-| `### Changes` | Add / Modify / Delete per resource, or `None (in sync)`. |
+| `### Changes` | Add / Modify / Delete per resource, or `None (in sync)`. A Delete of a row whose live `provisioned-by` label names another tool shows `provisioned-by: <tool>` in Details, and the environment banner above carries a warning ([Sharing a namespace with other tools](ownership.md#sharing-a-namespace-with-other-tools)). |
 | `### Breaking Changes` | Changes that can break live traffic ([below](#breaking-changes)). |
 | `### Security Findings` | Audit findings; blocking ones marked. |
 | `### Best Practice Recommendations` | Advisory notes. |
@@ -764,6 +764,47 @@ unchanged. File-mode drift jobs still skip before receiving gateway credentials.
   `GET /backup`) and re-run.
 - A secret-looking value outside those rules, or any custom-plugin string the
   heuristics do not flag, **fails the import** before anything is written.
+  The key-name heuristic skips a transformer rule's name: the `key` of a
+  `request_transformer` or `response_transformer` rule (and a `rename` rule's
+  `new_key`), and a `mesh_route_dispatch` request or response transform's
+  `key`, written
+  in the rule shape checked locally: `rules` a list of rule objects, each with
+  only the fields that plugin accepts, a `target` and `operation` it accepts,
+  and the fields that operation requires and none it forbids (`add` and
+  `update` need a `value`, `rename` a `new_key` and no `value`, `remove`
+  neither). A mesh route transform may omit `target`, which defaults to
+  `header`, and its `remove` may carry `value: null`. These fields name the header, query parameter or body field the
+  rule acts on. Only a string that passes the local name checks is skipped: a
+  valid header name, a query name without CR or LF (the empty name
+  included), or a body field path with no empty segment and no array index
+  in a `rename`; a `rename` needs both names valid. Anything else there,
+  including a query name or body path that may hold URL userinfo (an `@`
+  anywhere after a `:` or a `//`, tabs and newlines ignored: every URL with
+  userinfo has one, however it is quoted, padded, escaped or split by body
+  path dots; the check is coarse by design, so an `@` in a URL's path, as in
+  `https://example/profile/@id`, or in text after a URL also counts, while
+  `data.@type` or `contact@example.com` does not), a JWT or other compact JWS/JWE (recognized by the `alg` its
+  protected header names, with two dots after it and anything but a dot
+  between them, which also covers an RFC 7797 unencoded payload), a GitHub token, a `Bearer …` value or an HTTP
+  `Basic` credential (the scheme starting a word, so `pallbearer` is a name)
+  anywhere in a name (split by body path `\.` escapes included), is judged
+  like any other secret-looking value. Literal names spelled like the
+  gateway's redaction (`[REDACTED]`, an `hmac-sha256:` fingerprint) are
+  ordinary names. A redacted `GET /config/export` document (one with a
+  `redaction` section) writes a key fingerprint for every rule `key` (keeping
+  a stored literal `[REDACTED]`) and for a rename's `new_key` that its content
+  sweeps match, URL userinfo or a PEM private-key block (keeping any other
+  `new_key` as stored), and records no per-field
+  redaction; a fingerprint-shaped `key` or `new_key` there cannot be told from
+  one that replaced the name, so it **fails the import** before anything is
+  written, and no flag accepts it: import from an unredacted `GET /backup`
+  instead. These checks
+  cover the rule's shape and name syntax only: the gateway's own rules, such
+  as refusing a gateway-owned header destination, are applied when
+  `validate` loads the config. A credential with no
+  recognizable shape cannot be told from a name, so check rule names before
+  importing. The URL-userinfo and TLS private-key checks still apply, and the
+  rule's `value` is judged as above.
   After confirming the named paths hold no credentials, re-run with
   `--allow-plaintext-plugin-config <plugin_name>`; accepted values stay literal
   and are listed in a review notice.

@@ -290,8 +290,7 @@ rotation delivery; the refusal names the resource and field path (for example
 `Consumer ferrum/app credentials.keyauth[0].key`), never the value; a location
 that repeats any credential in the same snapshot is withheld. An empty
 live leaf has nothing to protect and is skipped. A short live value that only
-the key-name heuristics flag (a `*key` field such as a `request_transformer`
-header name, a header-map value, a Kafka producer property not named like a
+the key-name heuristics flag (a header-map value, a Kafka producer property not named like a
 credential, a custom plugin's secret-looking field) may be an ordinary setting: it is not registered and
 does not refuse the run. Operator-chosen values Ferrum Edge redacts without
 requiring them to be secret (a `request_transformer` rule value, a
@@ -446,9 +445,14 @@ Values live in JSON bundles, one GitHub Environment Secret each:
   per environment.
 - `MAX_BUNDLE_SHARDS` is 16. `import`, `apply` and `rotate` refuse to create a
   17th shard.
-- The prefix is reserved. When a bundle file is loaded, only the exact names
-  above are accepted; a name such as `FERRUM_CREDS_BUNDLE_01` would alias a
-  shard and fails.
+- The prefix is reserved. When a bundle file is loaded, only the canonical
+  spellings `FERRUM_CREDS_BUNDLE` and `FERRUM_CREDS_BUNDLE_<N>` are accepted;
+  a name such as `FERRUM_CREDS_BUNDLE_01` would alias a shard and fails.
+- The workflows load only the 16 names above. The CLI reading a local bundle
+  file also accepts a higher shard number (so a repository that allocated
+  beyond an older ceiling keeps resolving), which means a slot placed in, say,
+  `FERRUM_CREDS_BUNDLE_16` resolves in a local `plan` but is missing in CI.
+  When you assemble shards by hand, use only the names above.
 
 ### Loading bundles in workflows
 

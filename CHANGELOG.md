@@ -13,18 +13,109 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   binds the `release` environment, reads its `CARGO_REGISTRY_TOKEN` secret
   and uploads with `--no-verify`, so no dependency build script runs with the
   token. `.github/scripts/publish_crates.py` checks that the tag matches
-  `Cargo.toml`, skips a version already on crates.io only when its checksum is
-  this checkout's (and fails on a yanked or foreign one), retries transient
-  index errors, and waits until the version is in the index. The package
-  `include` list ships only the sources, the build script and the embedded
-  `audit_settings.py`.
+  `Cargo.toml`, skips a version already on crates.io only when its checksum
+  (or, when only git VCS metadata differs on a later commit, its verified
+  published archive's packaged sources) matches this checkout's (and fails on
+  a yanked or foreign one), retries transient index errors, and waits until
+  the version is in the index. The package `include` list ships only the
+  sources, the build script and the embedded `audit_settings.py`.
 - `check_supply_chain.py` lets only the `crates-io` job read
   `secrets.CARGO_REGISTRY_TOKEN` or bind `release` besides `docker`, and
   `audit_settings.py` fences `CARGO_REGISTRY_TOKEN` like `DOCKERHUB_*`: an
   environment secret of `release`, never a repository or organization secret;
   on the upstream repository the audit also requires it there.
+- `diff`, `plan`, the interactive `apply` preview and PR review now attribute
+  each `DELETE` they list of a live row whose `provisioned-by` label names
+  another tool (`[provisioned-by: ferrum-nexus]` on the line;
+  `provisioned-by: <tool>` in the rows the review's Changes table shows) and
+  print a warning counting all those rows (per tool for the first 20 tools in
+  the terminal or within a byte budget in the review; the JSON array has every
+  tool).
+  `diff --format json` and `plan --format json` report it as
+  `foreign_provisioned_deletion_notice` and `foreign_provisioned_deletions`
+  (an array of `{"tool", "withheld", "count"}` objects, one per distinct
+  label). Labels are untrusted live text: every display quotes them as peer
+  text (registered secrets redacted), shows at most 64 characters of each
+  (then `…`) and replaces control, bidi and zero-width characters, terminal
+  output and the review double-quote a label holding delimiters or edge
+  whitespace, the review shows a label only in
+  a code span the final output scrub leaves intact (otherwise *label
+  withheld*), the review warning's tool list has a byte budget, labels the
+  scrubber withholds are counted together in one entry (`"tool": null,
+  "withheld": true` in JSON), and a blank label names no tool. Pruning is
+  unchanged: exclusive mode still deletes every undeclared row eligible for
+  pruning in an owned namespace (API-spec-owned rows only with
+  `--confirm-api-spec-deletion`), and the warning does not block (#808).
+
+
+### Changed
+
+- `docs/ownership.md` "Sharing a namespace with other tools", the README
+  ownership table note and the `exclusive` comment in
+  `.gitforgeops/config.example.yaml` state that a namespace Ferrum Nexus (or
+  another tool) provisions into must use `shared` ownership with `incremental`
+  apply, explain why the prune guard does not catch it, that Edge itself
+  cleans up rows such as unreferenced `proxy_group` configs and orphaned
+  upstreams when an apply updates or deletes a proxy (so take a full namespace
+  backup before switching to shared), that a Nexus API with `routes`
+  enforcement keeps its spec-owned proxy but loses its authentication and
+  access-control configs (so it serves without them until taken down), that a
+  `full_replace` apply leaves a refused namespace untouched but keeps the
+  namespaces it restored before it, when deleted Nexus client consumers lose
+  their credentials (repair) and what a point-in-time Edge backup restore
+  rolls back (the namespace its `X-Ferrum-Namespace` header selects, or every
+  namespace for a database restore) and that the restore scope's writers stay
+  paused until reconciled, how to check a switch to exclusive against a live
+  plan with the apply's namespace scope, the ledger, declaration and plan
+  checks (identifying Nexus rows with Nexus's inventory rules, ids and the
+  consumer username match, not the label alone, and settling operator group
+  memberships and upstreams on repository proxies in Git; after draining older
+  applies) before any switch to shared merges, how to recover (blocking every
+  route of the namespace first) without letting the post-merge apply delete
+  what is being restored, and that a restore brings back rows retired since
+  the snapshot (#808; Nexus side: ferrum-edge/ferrum-nexus#790).
+- The foreign-deletion warning (terminal, JSON and review) and each attributed
+  preview line withhold a label whose text next to its count or delimiters
+  would match a registered secret, instead of the display sink withholding the
+  whole warning or line (#808).
+- The terminal copy of the PR review (`review` stdout and the job log) now
+  leaves code span text as GitHub shows it instead of decoding Markdown
+  escapes inside it, and code spans outside table cells (list items, the
+  policy override instruction, traffic-check names) no longer carry the table
+  pipe escape, which GitHub showed as a backslash (#808).
+- PR review code spans in table cells no longer double a literal backslash:
+  GFM removes only the backslash before an escaped `|`, so `north\south`
+  showed as `north\\south` (#808).
+
+- `docs/alloy-consumer.md` explains that when an Alloy manifest sets
+  `gateway.otel_endpoint`, the tree's `otel_tracing` `endpoint` must be a
+  broker placeholder, written as `${gh-env-secret:alloc=require}`, with the
+  endpoint seeded in the credential bundle. Alloy releases that include
+  [ferrum-alloy#373](https://github.com/ferrum-edge/ferrum-alloy/pull/373)
+  write the placeholder and print the slot to seed. Earlier exports, including
+  Alloy v1.0.0 and the pinned qualification producer, write a literal.
+  `validate` does not apply the literal-secret gate, so an otherwise valid
+  export passes it, while `plan` and `apply` refuse the literal by default.
+  The guide gives the edit and the slot name
+  ([ferrum-alloy#366](https://github.com/ferrum-edge/ferrum-alloy/issues/366)).
 
 ### Fixed
+
+- A `shared`-mode `apply` no longer tells the operator to re-run with
+  `--confirm-api-spec-deletion` for a spec-owned row the repository does not
+  declare: that flag never prunes in `shared` mode, so the re-run printed the
+  same hint again. The skip line now says shared ownership leaves the row alone
+  and points to `/api-specs` or exclusive ownership; exclusive-mode runs keep
+  the hint (#807).
+
+- `docs/quickstart.md` step 8 now shows the convergence line a successful
+  apply actually prints against the pinned Ferrum Edge release
+  (`convergence status unavailable: GET /cluster is fleet-global, …`) and
+  explains that the namespace-scoped apply token cannot read `GET /cluster`;
+  `docs/apply.md` "Post-apply convergence" says what the line holds for each
+  `GET /cluster` answer (control plane, data plane, database/file mode, the
+  scoped `403`, other failures) instead of calling the fallback "unknown". A
+  quickstart unit test pins step 8's sample line to the CLI's constant (#804).
 
 - Credential-recipient SSH-key discovery (`GET /users/{login}/keys`, used by
   `apply` allocation, `rotate` and `export --encrypt-to`) now authenticates
@@ -38,6 +129,109 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `materialize-file.yml` now bind their read-only `GITHUB_TOKEN` to the step
   that delivers; `apply-on-merge.yml` already bound its job token, which can
   also write pull-request comments (#806).
+
+- README "Adopting an existing gateway" now describes what adopting a gateway
+  that GitForgeOps did not create actually shows: `plan` lists one `MODIFY`
+  per row without a `provisioned-by` label, `diff` shows the label as its only
+  change (`labels: null -> {"provisioned-by":"ferrum-edge-git-forge-ops"}`),
+  the first apply reports those rows as `N updated`, and `Adopted M` counts
+  only matching rows that already carry `provisioned-by` and were not yet in
+  the ledger. The guide now previews with the `shared`/`incremental` settings
+  and namespace scope the first apply uses, runs `plan` and an admin-backed
+  `diff` with the credential bundle exported against a fresh live read,
+  accepts a label `MODIFY` only when it adds `provisioned-by` and keeps every
+  existing label, and confirms each imported row in the ledger instead of
+  comparing a count with the import total. Step 4 now warns that seeding
+  replaces whole bundle secrets and says to merge the imported slots into a
+  current copy of an environment's existing bundle using only the 16 shard
+  names the workflows load, and step 1 names the environment so its
+  `namespace_filter` governs the import. The credential-broker Storage
+  section notes that a local bundle file may hold higher shard numbers that
+  CI never loads (#805).
+
+- `import` no longer refuses every `request_transformer` and
+  `response_transformer` plugin config, and `plan` and `apply` no longer block
+  them as literal secrets (#801). A rule's `key` (and a rename's `new_key`),
+  and a `mesh_route_dispatch` request or response transform's `key`, name the header,
+  query parameter or body field the rule acts on, but the builtin key-name
+  heuristic flagged them because the field is called `key`. Those name fields
+  are now exempt from that heuristic only where the rule passes local shape
+  checks modeled on the gateway's: only the rule fields that plugin accepts, a
+  `target` and `operation` it accepts, the fields that operation requires and
+  none it forbids (an `add` or `update` has a `value`, a `rename` a `new_key`
+  and no `value`), and a valid header name, a query name without CR or LF, or
+  a body field path with no empty segment; a rename needs both of its names
+  valid. A mesh route transform may omit `target`, which defaults to
+  `header`. A query name or body path that may hold URL userinfo (an `@`
+  anywhere after a `:` or a `//`, tabs and newlines ignored, which every URL
+  with userinfo has however it is quoted, padded or split; coarse by design,
+  so `https://example/profile/@id` matches too) or a recognizable credential shape (a JWT or other compact
+  JWS/JWE, found by the `alg` its protected header names, an RFC 7797
+  unencoded payload included; a GitHub token; a
+  word after a `Bearer` that starts a word; an HTTP `Basic` credential)
+  anywhere in it, including split by body path `\.` escapes, a rule that fails
+  these local shape checks, an invalid header name or a malformed body path
+  still needs the allowance and is still a literal-secret finding. Literal
+  names spelled like the gateway's redaction (`[REDACTED]`, an `hmac-sha256:`
+  fingerprint) are ordinary names, but in a redacted `GET /config/export`
+  document (one with a `redaction` section), which fingerprints every rule
+  `key` (except a stored literal `[REDACTED]`) and a rename's `new_key` that
+  holds URL userinfo or a PEM private key and records no
+  per-field redaction, a fingerprint-shaped `key` or `new_key` is refused
+  before anything is written, with or without the allowance: it cannot be told
+  from a fingerprint that replaced the name, so import from an unredacted
+  `GET /backup`. The gateway's own
+  rules, such as refusing a gateway-owned header destination, are not repeated
+  here; `validate` applies them when it loads the config. A credential with no
+  recognizable shape pasted into a name field cannot be told from a name.
+  Value handling is unchanged; only ordinary rule names stop requiring
+  `--allow-plaintext-plugin-config` (another field of the same plugin still
+  can). Viewer drift checks still treat each `key` as the fingerprinted site
+  Edge's `/config/export` makes it.
+
+- The shipped `resources/ferrum/mesh/_example.yaml` is accepted by the pinned
+  Ferrum Edge validator once renamed and uncommented: its
+  `peer_authentications` entry now sets the `scope` Edge 1.0 requires
+  (`kind: namespace`), so `validate`, `plan` and file-mode `apply` no longer
+  fail with ``missing field `scope` `` (#802). Every shipped `_example.yaml`
+  header now says to rename the file *and* uncomment everything from `kind:`
+  down; renaming alone left a file of comments that failed to load. New tests
+  load all five examples renamed and uncommented, and (with
+  `GITFORGEOPS_TEST_EDGE_BINARY`) run `validate` on them against the real
+  Ferrum Edge binary.
+
+- A Proxy with a `retry` block now validates, plans, applies and exports
+  against the pinned Ferrum Edge v1.0.1 (#800). The gateway's YAML loader
+  reads `retry.backoff` only in YAML tag form (`!fixed {delay_ms: …}`,
+  `!exponential {base_ms: …, max_ms: …}`) and refused the one-key map
+  gitforgeops wrote, so `validate`, `plan` and file-mode `apply` failed and
+  `export` wrote a document `ferrum-edge validate` rejected, even for a
+  `retry` block that omitted `backoff`. The YAML gitforgeops hands the
+  gateway (the validator's spec, `export` and the file-mode document) now
+  writes the tag form; JSON (Admin API bodies, diffs) keeps the map. A
+  `kind: Proxy` resource or overlay file (at `spec.retry.backoff`) and
+  `import --from-file` (at `proxies[N].retry.backoff`) also accept the tag
+  form, so Edge-documented YAML and gitforgeops' own export import cleanly;
+  the imported tree keeps the map form. Everywhere else the tags are still
+  refused, and an alias (of a tagged backoff, or of a `retry` policy or proxy
+  holding one) is accepted only where each copied tag lands at another
+  proxy's `retry.backoff`. A new real-validator test (`GITFORGEOPS_TEST_EDGE_BINARY`) covers
+  `validate`, `plan`, file-mode `apply`, `ferrum-edge validate` on the
+  published document and the import round trip.
+
+- A `full_replace` apply now reports the changes its restore made (#803). It
+  printed every desired row as created and nothing as updated or deleted, so
+  a run that pruned an unmanaged row said `0 deleted`, and an in-sync re-run
+  said `4 created` again. The created, updated and deleted counts now come
+  from the exclusive-scope diff between the run's desired configuration
+  (after credential allocation) and the snapshot the restore is fenced to,
+  the comparison `plan` previews, so an in-sync re-run reports
+  `0 created, 0 updated, 0 deleted`. `plan` can show less where it cannot
+  resolve a brokered credential. With `apply --confirm-api-spec-deletion`,
+  the spec-owned rows the restore prunes also count as deleted (`plan` lists
+  them as spec-owned). A difference the gateway normalizes away on write
+  still counts as updated, as `plan` still shows it. The restore itself is
+  unchanged.
 
 ## [1.0.1] - 2026-12-05
 

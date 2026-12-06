@@ -540,6 +540,107 @@ fn edge_0_9_19_redacted_plugin_values_are_not_false_drift() {
     }
 }
 
+/// Issue #801: a transformer rule's `key` is a header name, not a secret, but
+/// Edge v1.0.1's name heuristic still fingerprints every field spelled `key`
+/// in `/config/export` (`new_key` it sends literally). Each `key` must stay
+/// an uncompared site whose declared value is put back, so an unchanged rule
+/// is neither drift nor a baseline change.
+#[test]
+fn transformer_rule_names_edge_fingerprints_are_not_false_drift() {
+    let cases = [
+        (
+            "request_transformer",
+            json!({"rules": [
+                {"operation": "update", "target": "header", "key": "x-frame-options", "value": "1"},
+                {"operation": "rename", "target": "header", "key": "x-old", "new_key": "x-new"}
+            ]}),
+            vec![
+                "/config/rules/0/key",
+                "/config/rules/0/value",
+                "/config/rules/1/key",
+            ],
+        ),
+        (
+            "response_transformer",
+            json!({"rules": [
+                {"operation": "remove", "target": "header", "key": "server"},
+                {"operation": "rename", "target": "header", "key": "x-old", "new_key": "x-new"}
+            ]}),
+            vec!["/config/rules/0/key", "/config/rules/1/key"],
+        ),
+        (
+            "mesh_route_dispatch",
+            json!({"rules": [{
+                "match": {"methods": ["GET"]},
+                "destination": {"backend_host": "dispatch.internal", "backend_port": 8080},
+                "request_transform": [
+                    {"operation": "update", "target": "header", "key": "x-route",
+                     "value": "literal-dispatch-value"}
+                ],
+                "response_transform": [
+                    {"operation": "update", "target": "header", "key": "x-frame-options",
+                     "value": "DENY"},
+                    {"operation": "remove", "target": "header", "key": "server"}
+                ]
+            }]}),
+            vec![
+                "/config/rules/0/request_transform/0/key",
+                "/config/rules/0/request_transform/0/value",
+                "/config/rules/0/response_transform/0/key",
+                "/config/rules/0/response_transform/1/key",
+            ],
+        ),
+    ];
+    for (plugin_name, config, pointers) in cases {
+        let desired: GatewayConfig = serde_json::from_value(json!({
+            "plugin_configs": [{
+                "id": "transform",
+                "namespace": "ferrum",
+                "plugin_name": plugin_name,
+                "scope": "global",
+                "config": config,
+            }],
+        }))
+        .unwrap();
+        let mut live = serde_json::to_value(&desired.plugin_configs[0]).unwrap();
+        for pointer in &pointers {
+            *live.pointer_mut(pointer).unwrap() = json!(fp('e'));
+        }
+        let body = document("ferrum", KEY_ID, json!([]), json!([live])).to_string();
+        let export = ConfigExport::from_response(&body, "ferrum", false).unwrap();
+        let view = export.live_view_with(&desired, &desired).unwrap();
+        let mut uncompared: Vec<&str> = view
+            .uncompared
+            .iter()
+            .map(|site| site.pointer.as_str())
+            .collect();
+        uncompared.sort_unstable();
+        assert_eq!(uncompared, pointers, "{plugin_name}");
+        assert!(view.masked_ancestors.is_empty(), "{plugin_name}");
+        let diffs = compute_diff(&desired, &view.actual).unwrap();
+        assert!(diffs.is_empty(), "{plugin_name}: {diffs:?}");
+
+        // A recorded baseline re-reads the same export as unchanged.
+        let exports = [export];
+        let mut baseline = FingerprintBaseline::default();
+        baseline.record(&exports[0]);
+        let summary =
+            SecretFingerprintSummary::evaluate(&exports, pointers.len(), Some(&baseline), &desired);
+        assert!(!summary.baseline_invalidated(), "{plugin_name}");
+        assert!(
+            summary.baseline_complete,
+            "{plugin_name}: {:?}",
+            summary.notes
+        );
+        assert!(
+            summary.changes.is_empty(),
+            "{plugin_name}: {:?}",
+            summary.changes
+        );
+        assert!(summary.verified(), "{plugin_name}");
+    }
+}
+
 /// URL userinfo spellings Ferrum Edge's WHATWG parser reads as credentials.
 const WHATWG_USERINFO_URLS: [&str; 5] = [
     "https:///svc:SYNTHETIC-URL-PASSWORD@collector.internal:4318/v1",
@@ -1525,4 +1626,82 @@ fn visible_trigger_predicates_are_excluded_from_the_generic_secret_scan() {
     assert_eq!(diffs.len(), 1, "{diffs:?}");
     assert_eq!(diffs[0].id, "partner");
     assert_eq!(diffs[0].details[0].field, "trigger");
+}
+
+/// #801: a viewer export fingerprints every transformer rule `key`, so an
+/// imported export must not turn the fingerprint into a rule name. Import
+/// refuses it before staging both with and without
+/// `--allow-plaintext-plugin-config`, writing nothing.
+#[test]
+fn importing_a_viewer_export_never_treats_a_key_fingerprint_as_a_name() {
+    let cases = [
+        (
+            "query-cleanup",
+            "request_transformer",
+            json!({"rules": [
+                {"operation": "remove", "target": "query", "key": fp('a')}
+            ]}),
+            "config.rules.[0].key",
+        ),
+        (
+            "mesh-req-headers",
+            "mesh_route_dispatch",
+            json!({"rules": [{
+                "request_transform": [
+                    {"operation": "remove", "target": "header", "key": fp('b')}
+                ]
+            }]}),
+            "config.rules.[0].request_transform.[0].key",
+        ),
+        (
+            "mesh-resp-headers",
+            "mesh_route_dispatch",
+            json!({"rules": [{
+                "response_transform": [
+                    {"operation": "remove", "target": "header", "key": fp('c')}
+                ]
+            }]}),
+            "config.rules.[0].response_transform.[0].key",
+        ),
+    ];
+    for (id, plugin_name, config, expected_path) in cases {
+        let plugins = json!([{
+            "id": id,
+            "plugin_name": plugin_name,
+            "namespace": "ferrum",
+            "scope": "global",
+            "enabled": true,
+            "config": config,
+        }]);
+        let source = tempfile::tempdir().unwrap();
+        let export_path = source.path().join("export.json");
+        std::fs::write(
+            &export_path,
+            serde_json::to_string(&document("ferrum", KEY_ID, json!([]), plugins)).unwrap(),
+        )
+        .unwrap();
+        // Refused before anything is staged, with or without the plugin's
+        // plaintext allowance: the fingerprint is not the name, and the name
+        // cannot be recovered from it.
+        for allowance in [vec![], vec![plugin_name.to_string()]] {
+            let output = source.path().join("resources");
+            let bundle = source.path().join("migration.json");
+            let error = gitforgeops::import::from_file::import_from_file(
+                &export_path,
+                &output,
+                Some(&bundle),
+                &gitforgeops::import::ImportPassthroughPolicy::strict(),
+                &allowance,
+            )
+            .expect_err("a fingerprint at a rule name is never imported")
+            .to_string();
+            assert!(
+                error.contains("key fingerprints")
+                    && error.contains(expected_path)
+                    && error.contains("unredacted backup"),
+                "{id}: {error}"
+            );
+            assert!(!output.exists() && !bundle.exists());
+        }
+    }
 }

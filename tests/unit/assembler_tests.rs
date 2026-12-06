@@ -1156,3 +1156,60 @@ fn overlay_keeps_the_effective_namespace_it_matched_from_the_default_directory()
     assert_eq!(config.proxies[0].backend_host, "overlayed.internal");
     assert_eq!(config.proxies[0].namespace, "team-beta");
 }
+
+/// Issue #800: a Proxy resource and a Proxy overlay may write the retry
+/// backoff in the gateway's YAML tag form; it loads as the map. The tag is
+/// still refused on any other kind, even an unknown `spec` field kept under
+/// `FERRUM_ALLOW_UNKNOWN_FIELDS`.
+#[test]
+fn retry_backoff_tag_loads_on_proxies_only() {
+    use gitforgeops::config::{load_resources_with_options, LoadOptions};
+
+    let backoff = |config: &GatewayConfig| {
+        serde_json::to_value(&config.proxies[0].retry.as_ref().unwrap().backoff).unwrap()
+    };
+    let tree = tempfile::tempdir().unwrap();
+    write_overlay(
+        tree.path(),
+        "team-alpha/proxies/shared.yaml",
+        "kind: Proxy\nspec:\n  id: shared\n  listen_path: /shared\n  backend_scheme: http\n  \
+         backend_host: 127.0.0.1\n  backend_port: 80\n  retry:\n    \
+         backoff: !fixed {delay_ms: 250}\n",
+    );
+    let mut resources = load_resources(tree.path()).unwrap();
+    assert_eq!(
+        backoff(&assemble_gateway(resources.clone())),
+        serde_json::json!({"fixed": {"delay_ms": 250}})
+    );
+
+    let overlay = tempfile::tempdir().unwrap();
+    write_overlay(
+        overlay.path(),
+        "team-alpha/proxies/shared.yaml",
+        "kind: Proxy\nspec:\n  id: shared\n  retry:\n    backoff: !fixed {delay_ms: 900}\n",
+    );
+    apply_overlay(&mut resources, overlay.path()).unwrap();
+    assert_eq!(
+        backoff(&assemble_gateway(resources)),
+        serde_json::json!({"fixed": {"delay_ms": 900}})
+    );
+
+    let other = tempfile::tempdir().unwrap();
+    write_overlay(
+        other.path(),
+        "team-alpha/plugins/cfg.yaml",
+        "kind: PluginConfig\nspec:\n  id: cfg\n  plugin_name: cors\n  scope: global\n  \
+         config: {}\n  retry:\n    backoff: !fixed {delay_ms: 1}\n",
+    );
+    for allow_unknown_fields in [false, true] {
+        let error = load_resources_with_options(
+            other.path(),
+            LoadOptions {
+                allow_unknown_fields,
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("kind: Proxy"), "{error}");
+    }
+}

@@ -1,4 +1,12 @@
-# Example plugin config resource — rename this file (remove leading _) to use it.
+# Example plugin config resource.
+# To use it, rename this file (remove the leading `_`; files starting with `_`
+# are skipped by the loader) and uncomment everything from `kind:` down
+# (remove one leading `# ` per line).
+#
+# It is scoped to the sibling proxy example (resources/ferrum/proxies/_example.yaml,
+# id `proxy-my-api`), which in turn uses the sibling upstream example
+# (resources/ferrum/upstreams/_example.yaml), so enable all three together:
+# the gateway refuses a plugin config whose proxy is missing.
 #
 # kind: PluginConfig
 # spec:
