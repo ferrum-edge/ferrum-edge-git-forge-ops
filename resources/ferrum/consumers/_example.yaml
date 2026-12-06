@@ -1,4 +1,7 @@
-# Example consumer resource — rename this file (remove leading _) to use it.
+# Example consumer resource.
+# To use it, rename this file (remove the leading `_`; files starting with `_`
+# are skipped by the loader) and uncomment everything from `kind:` down
+# (remove one leading `# ` per line).
 #
 # ferrum-edge recognizes exactly five credential types, and each one is an
 # ARRAY of entries. Write them that way: `GET /backup` always returns the

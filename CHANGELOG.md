@@ -172,6 +172,17 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   can). Viewer drift checks still treat each `key` as the fingerprinted site
   Edge's `/config/export` makes it.
 
+- The shipped `resources/ferrum/mesh/_example.yaml` is accepted by the pinned
+  Ferrum Edge validator once renamed and uncommented: its
+  `peer_authentications` entry now sets the `scope` Edge 1.0 requires
+  (`kind: namespace`), so `validate`, `plan` and file-mode `apply` no longer
+  fail with ``missing field `scope` `` (#802). Every shipped `_example.yaml`
+  header now says to rename the file *and* uncomment everything from `kind:`
+  down; renaming alone left a file of comments that failed to load. New tests
+  load all five examples renamed and uncommented, and (with
+  `GITFORGEOPS_TEST_EDGE_BINARY`) run `validate` on them against the real
+  Ferrum Edge binary.
+
 - A Proxy with a `retry` block now validates, plans, applies and exports
   against the pinned Ferrum Edge v1.0.1 (#800). The gateway's YAML loader
   reads `retry.backoff` only in YAML tag form (`!fixed {delay_ms: …}`,

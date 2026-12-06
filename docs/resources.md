@@ -319,7 +319,8 @@ gateway ignores `mesh:`. GitForgeOps therefore produces two documents.
 Author mesh config as fragments under `resources/<namespace>/mesh/*.yaml`.
 This is the smallest fragment the validator accepts
 (`tests/fixtures/mesh-minimal/`); `resources/ferrum/mesh/_example.yaml` shows
-more fields.
+more fields (rename it and uncomment everything from `kind:` down, as with
+every shipped `_example.yaml`).
 
 ```yaml
 kind: MeshConfig

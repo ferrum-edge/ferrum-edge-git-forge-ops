@@ -1,4 +1,7 @@
-# Example upstream resource — rename this file (remove leading _) to use it.
+# Example upstream resource.
+# To use it, rename this file (remove the leading `_`; files starting with `_`
+# are skipped by the loader) and uncomment everything from `kind:` down
+# (remove one leading `# ` per line).
 #
 # kind: Upstream
 # spec:
