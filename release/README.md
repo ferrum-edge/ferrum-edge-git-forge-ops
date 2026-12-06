@@ -186,8 +186,16 @@ and `v*` tags, so a workflow on any other branch cannot read the push token.
 Last, the `crates-io` job publishes the `gitforgeops` crate to crates.io with
 `CARGO_REGISTRY_TOKEN`, a secret of the same environment (upstream only). A
 crates.io version is permanent, so it runs only after the GitHub Release
-succeeded and skips a version already on crates.io: re-running it after a
-failure is safe. These must never be repository or organization secrets; see
+succeeded and after the secretless `crates-verify` job built the crate from its
+package; it uploads with `cargo publish --no-verify`, so no dependency build
+script runs while the token is in the environment. If it fails, fix the cause
+and re-run only the failed `crates-io` job (a full re-run stops at the docker
+job, which refuses an existing release): it skips a version crates.io already
+holds with this checkout's checksum, and fails rather than skips one with
+other contents or a yanked one. The token needs the `publish-new` and
+`publish-update` scopes for the first release, which creates the crate, and
+`publish-update` alone after it; `v1.0.1` and earlier predate this job, so the
+first crates.io version is the next release. These must never be repository or organization secrets; see
 [GitHub launch controls](../docs/github-launch-controls.md) for the setting
 and the migration of an existing install. No post-release record-only commit
 is required.

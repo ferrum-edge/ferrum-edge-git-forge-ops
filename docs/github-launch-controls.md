@@ -226,7 +226,9 @@ secrets of a **`release`** GitHub Environment, which the `docker` job binds:
 - upstream only: `CARGO_REGISTRY_TOKEN`, the crates.io token the `crates-io`
   job publishes the `gitforgeops` crate with, set the same way and likewise
   never a repository or organization secret (a template copy never publishes
-  the crate and needs no such secret);
+  the crate and needs no such secret). Scope it to the `gitforgeops` crate:
+  `publish-new` and `publish-update` for the first release, which creates
+  the crate, then `publish-update` alone;
 - no required reviewer is needed: only a `v*` tag publishes, and
   `authorize-release` is the publication gate. A reviewer you add is kept
   by the bootstrap and accepted by the audit;
@@ -1172,8 +1174,9 @@ preflight refuses it as a dispatch input.
   which `settings-audit.yml` passes when `GITFORGEOPS_RELEASE_ENABLED` is
   `true`): that the `release` environment (matched case-insensitively)
   exists with exactly the default-branch and `v*` tag rules and holds only
-  `DOCKERHUB_*` and `CARGO_REGISTRY_TOKEN` secrets, and that no such secret is
-  a repository or organization secret (section 2). A secret listing that cannot be read in
+  `DOCKERHUB_*` and `CARGO_REGISTRY_TOKEN` secrets (and, upstream, does hold
+  `CARGO_REGISTRY_TOKEN`), and that no such secret is a repository or
+  organization secret (section 2). A secret listing that cannot be read in
   full fails the audit. Listing secret names needs
   **Secrets: read** (repository and organization secrets) and
   **Environments: read** (the `release` environment's secrets) on the audit

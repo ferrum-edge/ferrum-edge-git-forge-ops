@@ -1672,8 +1672,10 @@ def secret_remainder(
             # its `crates-io` job publishes; a template copy never needs this.
             lines.append(
                 f"  gh secret set {CRATES_IO_SECRET} --repo {repo} --env "
-                f"{RELEASE_ENVIRONMENT}   # crates.io API token with publish-update "
-                "scope on the gitforgeops crate (release.yml crates-io job)"
+                f"{RELEASE_ENVIRONMENT}   # crates.io API token for the gitforgeops "
+                "crate (release.yml crates-io job): publish-new and publish-update "
+                "for the first release, which creates the crate; publish-update "
+                "alone after it"
             )
         lines.append(
             f"  # Not repository or organization secrets: the {RELEASE_ENVIRONMENT} "

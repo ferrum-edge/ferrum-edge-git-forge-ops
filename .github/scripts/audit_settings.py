@@ -713,6 +713,18 @@ def audit_release_secrets(audit: Audit, repo: str, name: str) -> None:
         "authority must never live there",
         f"environment {name}: holds only {REGISTRY_SECRETS_LABEL} secrets",
     )
+    if repo.casefold() == UPSTREAM_REPOSITORY:
+        # Only the upstream repository publishes the `gitforgeops` crate. Its
+        # `crates-io` job is the release's last step, so a missing token would
+        # fail only after the image and the GitHub Release are already out.
+        audit.require(
+            any(secret.casefold() == CRATES_IO_SECRET.casefold() for secret in secret_names),
+            f"registry-credential environment {name!r} lacks {CRATES_IO_SECRET}; "
+            "release.yml's crates-io job would fail after the GitHub Release is "
+            f"published. Set it with `gh secret set {CRATES_IO_SECRET} --repo {repo} "
+            f"--env {name}`",
+            f"environment {name}: holds {CRATES_IO_SECRET} for the crates-io job",
+        )
 
 
 def audit_settings_audit_secrets(audit: Audit, repo: str, name: str) -> None:

@@ -749,6 +749,41 @@ class ReleaseEnvironmentTests(unittest.TestCase):
         self.assertTrue(audit_settings.is_registry_secret("cargo_registry_token"))
         self.assertFalse(audit_settings.is_registry_secret("CARGO_REGISTRY_TOKEN_OLD"))
 
+    def test_the_upstream_release_environment_must_hold_the_crates_io_token(self):
+        path = (
+            f"repos/{audit_settings.UPSTREAM_REPOSITORY}/environments/"
+            f"{audit_settings.RELEASE_ENVIRONMENT}/secrets?per_page=100"
+        )
+        for names, ok in (
+            (["DOCKERHUB_TOKEN", "DOCKERHUB_USERNAME", "CARGO_REGISTRY_TOKEN"], True),
+            (["DOCKERHUB_TOKEN", "DOCKERHUB_USERNAME"], False),
+        ):
+            with self.subTest(names=names):
+                audit = audit_settings.Audit()
+                with patch.object(
+                    audit_settings,
+                    "listed_secret_names",
+                    side_effect=lambda listing, scope, names=names: (
+                        set(names) if listing == path else self.fail(listing)
+                    ),
+                ):
+                    audit_settings.audit_release_secrets(
+                        audit, audit_settings.UPSTREAM_REPOSITORY, audit_settings.RELEASE_ENVIRONMENT
+                    )
+                if ok:
+                    self.assertEqual(audit.violations, [])
+                else:
+                    self.assert_violation(audit, "lacks CARGO_REGISTRY_TOKEN", "gh secret set")
+        # A template copy never publishes the crate, so it needs no token.
+        audit = audit_settings.Audit()
+        with patch.object(
+            audit_settings, "listed_secret_names", return_value={"DOCKERHUB_TOKEN"}
+        ):
+            audit_settings.audit_release_secrets(
+                audit, "acme/repo", audit_settings.RELEASE_ENVIRONMENT
+            )
+        self.assertEqual(audit.violations, [])
+
     def test_a_user_owned_repository_lists_no_organization_secrets(self):
         responses = release_responses()
         responses["repos/acme/repo"]["owner"] = {"type": "User"}
