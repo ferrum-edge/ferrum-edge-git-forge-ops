@@ -783,8 +783,8 @@ unchanged. File-mode drift jobs still skip before receiving gateway credentials.
   quotes or brackets the name closes reads up to the closer, a space in its
   userinfo included; an `@` in a URL's path, or in text after the URL ends, is not
   userinfo), a JWT or other compact JWS/JWE (recognized by the `alg` its
-  protected header names, with two dots after it; an RFC 7797 unencoded
-  payload may hold any character but a dot), a GitHub token, a `Bearer …` value or an HTTP
+  protected header names, with two dots after it and anything but a dot
+  between them, which also covers an RFC 7797 unencoded payload), a GitHub token, a `Bearer …` value or an HTTP
   `Basic` credential (the scheme starting a word, so `pallbearer` is a name)
   anywhere in a name (split by body path `\.` escapes included), is judged
   like any other secret-looking value. Literal names spelled like the

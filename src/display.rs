@@ -1164,8 +1164,9 @@ fn embeds_basic_credential(text: &str, lower: &str) -> bool {
 /// `alg`, and the parts after it may be empty (an unsecured JWT's signature, a
 /// JWE's encrypted key under direct encryption) or, in a JWS with an
 /// unencoded payload (RFC 7797 §5.2), hold characters outside the base64url
-/// alphabet (`~`, `$`, spaces), so only the dots that delimit them are
-/// required. The header may start anywhere in its run (`x-<jwt>`), so the run
+/// alphabet (printable ASCII but `.`, such as `~` and `$`). This check is
+/// broader than that: it requires only the delimiting dots, and accepts
+/// anything else between them. The header may start anywhere in its run (`x-<jwt>`), so the run
 /// is decoded at all four character alignments. One pass over the runs, which
 /// do not overlap, with one reused decode buffer.
 fn embeds_compact_jose(text: &str) -> bool {
@@ -1662,7 +1663,8 @@ mod tests {
         let escaped = URL_SAFE_NO_PAD.encode("{\"\\u0061l\\u0067\":\"none\"}");
         let escaped_jwt = format!("{escaped}.eyJzdWIiOiJ4In0.");
         // A JWS with an unencoded payload (RFC 7797 §5.2): the payload holds
-        // characters outside base64url, such as `$`, `~` and a space.
+        // printable characters outside base64url, such as `$`, `~` and a
+        // space.
         let unencoded_header =
             URL_SAFE_NO_PAD.encode("{\"alg\":\"HS256\",\"b64\":false,\"crit\":[\"b64\"]}");
         let unencoded = format!("{unencoded_header}.$0~2 opaque.c2ln");

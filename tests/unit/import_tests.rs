@@ -3747,6 +3747,12 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
                                "key": "\"https://synthetic user:transformer-0801@example.invalid\""}),
             "rules.[0].key",
         ),
+        // ... and with padding inside the enclosure, which a parser trims.
+        (
+            serde_json::json!({"operation": "remove", "target": "query",
+                               "key": "( https://synthetic user:transformer-0801@example.invalid )"}),
+            "rules.[0].key",
+        ),
         // A JWS with an unencoded payload (RFC 7797): `$`, `~` and a space
         // in the payload.
         (

@@ -1358,8 +1358,9 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
   scanned as `segmented_body_path`, escapes decoded and each unescaped `.` a
   segment break) or a credential shape anywhere in it,
   `display::embeds_credential_shape`, which finds compact JOSE by decoding
-  each base64url run followed by a dot (and another dot later: RFC 7797
-  unencoded payloads hold any non-dot character) for an `alg` member name,
+  each base64url run followed by a dot (and another dot later, anything but a
+  dot between them, a superset of RFC 7797 unencoded payloads) for an `alg`
+  member name,
   escapes included, and `Bearer`/`Basic`
   only where the scheme starts a word, as written or with backslashes
   dropped; plus `url_userinfo::parsed_url_has_userinfo` on a whole query

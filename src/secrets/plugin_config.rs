@@ -1358,8 +1358,9 @@ const USERINFO_SPECIAL_SCHEMES: [&str; 5] = ["http", "https", "ws", "wss", "ftp"
 /// where a reference starts (see below). Every authority also ends where the
 /// reference does ([`ends_reference`]: whitespace, `<`, `"` and the like), so
 /// `https://example <contact@example>` has no userinfo, except that a URL
-/// right after an opening quote or bracket that the text closes reads up to
-/// that closer (`"https://user name@host"`). For a body path,
+/// after an opening quote or bracket that the text closes (spaces and
+/// control characters between them trimmed, as a parser trims them) reads up
+/// to that closer (`"https://user name@host"`, `( https://user name@host )`). For a body path,
 /// pass [`segmented_body_path`]: each segment then starts a new reference,
 /// and an authority reads across segment breaks. So an `@` in a path, query
 /// or fragment is not userinfo. Linear: authorities are scanned left to
@@ -1392,18 +1393,16 @@ fn embeds_url_userinfo(text: &str) -> bool {
         };
         plain.get(stop) == Some(&b'@')
     };
-    // A URL right after an opening quote or bracket is read up to the
-    // matching closer, as a parser handed the enclosed text reads it: a
-    // space or other character a URL never holds unencoded stays inside its
-    // userinfo (`"https://user name@host"`). Linear: `@` counts by position,
-    // and the closer and terminator searches only move forward.
-    let mut at_counts = Vec::with_capacity(plain.len() + 1);
-    at_counts.push(0usize);
-    for &c in &plain {
-        at_counts.push(at_counts[at_counts.len() - 1] + usize::from(c == b'@'));
-    }
+    // A URL after an opening quote or bracket (and any spaces or control
+    // characters, which a parser trims) is read up to the matching closer,
+    // as a parser handed the enclosed text reads it: a space or other
+    // character a URL never holds unencoded stays inside its userinfo
+    // (`"https://user name@host"`, `( https://user name@host )`). Linear,
+    // in constant extra space: the `@`, closer and terminator searches only
+    // move forward.
     let mut closers: [Option<(usize, Option<usize>)>; 7] = [None; 7];
     let mut terminators: [Option<(usize, Option<usize>)>; 2] = [None, None];
+    let mut next_at: Option<(usize, Option<usize>)> = None;
     let mut delimited_authority_has_at = |opener: Option<u8>, start: usize, special: bool| {
         let Some((slot, closer)) = opener.and_then(closing_delimiter) else {
             return false;
@@ -1415,9 +1414,10 @@ fn embeds_url_userinfo(text: &str) -> bool {
             matches!(c, b'/' | b'?' | b'#') || (special && c == b'\\')
         })
         .map_or(close, |terminator| terminator.min(close));
-        start < end && at_counts[end] > at_counts[start]
+        next_position(&plain, start, &mut next_at, |c| c == b'@').is_some_and(|at| at < end)
     };
-    let before = |position: usize| position.checked_sub(1).map(|previous| plain[previous]);
+    // The character before `position`, past any spaces or control characters.
+    let before = |position: usize| plain[..position].iter().rev().find(|&&c| c > b' ').copied();
     // One left-to-right pass tracks whether a URL is open: one opens at a
     // `:`, `?` or `#` or at any slash (a scheme's or a relative reference's
     // path, query or fragment: `profile//x@y`, `p?next=//x@y`,
@@ -2152,6 +2152,9 @@ mod tests {
             "<https://user<name@host>",
             "{x://user name@host}",
             "`https://user name@host`",
+            "\" https://user name@host \"",
+            "( //user name@host )",
+            "x=[\u{1}https://user name@host]",
         ] {
             assert!(embeds_url_userinfo(text), "{text}");
             assert!(body(text), "{text}");
@@ -2202,6 +2205,8 @@ mod tests {
             "a.".repeat(1 << 19),
             "\"https://a ".repeat(1 << 18),
             "(https://a (".repeat(1 << 18),
+            format!("\"{}https://a", " ".repeat(1 << 20)),
+            format!("({}", " https://a ".repeat(1 << 18)),
             format!("\"{}\"", "https:".repeat(1 << 18)),
         ] {
             assert!(!embeds_url_userinfo(&long));
