@@ -84,6 +84,15 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `docs/quickstart.md` step 8 now shows the convergence line a successful
+  apply actually prints against the pinned Ferrum Edge release
+  (`convergence status unavailable: GET /cluster is fleet-global, …`) and
+  explains that the namespace-scoped apply token cannot read `GET /cluster`;
+  `docs/apply.md` "Post-apply convergence" says what the line holds for each
+  `GET /cluster` answer (control plane, data plane, database/file mode, the
+  scoped `403`, other failures) instead of calling the fallback "unknown". A
+  quickstart unit test pins step 8's sample line to the CLI's constant (#804).
+
 - Credential-recipient SSH-key discovery (`GET /users/{login}/keys`, used by
   `apply` allocation, `rotate` and `export --encrypt-to`) now authenticates
   with the workflow `GITHUB_TOKEN` when one is set, instead of always using

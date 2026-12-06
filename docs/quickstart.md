@@ -451,10 +451,19 @@ Protected main HEAD: 4f2c…
 Allocated 1 credential slot(s):
   ferrum/orders-client/keyauth/key -> @you (ssh SHA256:…)
 Applied: 4 created, 0 updated, 0 deleted, 0 deletes deferred, 0 unmanaged skipped, 0 spec-owned skipped
-convergence: mode=cp, 1 data-plane node(s), 0 mesh node(s) connected; oldest last_sync_at …
+convergence status unavailable: GET /cluster is fleet-global, and the gateway does not serve it to this run's namespace-scoped admin token
 ...
 Pushed state on attempt 1.
 ```
+
+The `convergence status unavailable` line is expected, not a failure. The
+apply's admin token is scoped to the namespaces it touches, and Ferrum Edge
+v0.9.16 and later (including the pinned release) answer the fleet-wide
+`GET /cluster` with `403` for such a token. The line is advisory and never
+fails the apply; see
+[Namespace-scoped admin tokens](reference.md#namespace-scoped-admin-tokens).
+To see the connected data-plane nodes, query `GET /cluster` on the control
+plane with an operator credential that has no `ns` claim.
 
 Then check three things:
 
