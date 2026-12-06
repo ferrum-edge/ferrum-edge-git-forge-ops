@@ -355,6 +355,7 @@ fn diff(action: DiffAction) -> ResourceDiff {
         id: "app".to_string(),
         namespace: "ferrum".to_string(),
         details: vec![],
+        provisioned_by: None,
     }
 }
 

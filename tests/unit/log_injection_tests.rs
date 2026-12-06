@@ -137,6 +137,7 @@ fn review_terminal_output_neutralizes_fenced_workflow_commands() {
         id: "proxy-##[add-mask]masked-value".into(),
         namespace: "ferrum".into(),
         details: vec![],
+        provisioned_by: None,
     }];
     let comment = build_review_comment_with_preview(
         ReviewValidationStatus::Rejected,

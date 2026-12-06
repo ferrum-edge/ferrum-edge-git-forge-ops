@@ -273,11 +273,23 @@ fn companion_schema_fixture_survives_an_export_round_trip() {
     // Every mirrored field is still there after serialization, and the
     // document re-parses into the same configuration. It is read back with
     // serde_yaml 0.9, the gateway's own reader, not with the code under test.
+    // The fixture's retry backoff is written in the YAML tag form the
+    // gateway's loader requires (`!exponential {…}`, issue #800), which the
+    // gateway reads into its externally tagged enum, i.e. the one-key map.
+    assert!(
+        exported.contains("backoff: !exponential"),
+        "retry backoff must be rendered as a YAML tag:\n{exported}"
+    );
     let document: serde_yaml::Value = serde_yaml::from_str(&exported).unwrap();
-    let document = serde_json::to_value(document).unwrap();
+    let document = super::yaml_compat_tests::gateway_json(document);
     assert_eq!(
         document,
-        gitforgeops::yaml::parse_value(&exported, gitforgeops::yaml::RESOURCE_LIMITS).unwrap(),
+        gitforgeops::yaml::parse_value_with(
+            &exported,
+            gitforgeops::yaml::RESOURCE_LIMITS,
+            gitforgeops::yaml::BackoffTags::GatewayDocument,
+        )
+        .unwrap(),
         "the gateway and gitforgeops must read the export identically"
     );
     let reparsed: gitforgeops::config::GatewayConfig = serde_json::from_value(document).unwrap();
@@ -505,7 +517,9 @@ fn alloy_generated_resources_load_assemble_and_validate() {
         assert_eq!(gateway.proxies.len(), 1);
         assert_eq!(gateway.upstreams.len(), upstream_count);
         assert_eq!(gateway.plugin_configs.len(), 2);
-        // Alloy does not export Consumers or broker credential slots.
+        // The pinned producer exports no Consumers and no broker
+        // placeholders (its tracing endpoint is a literal; see
+        // docs/alloy-consumer.md).
         assert!(gateway.consumers.is_empty());
         gitforgeops::config::validate_unique_resource_keys(gateway).unwrap();
         gitforgeops::apply::validate_no_desired_spec_tags(gateway).unwrap();

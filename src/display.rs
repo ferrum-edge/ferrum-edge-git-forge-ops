@@ -672,8 +672,14 @@ impl Registry {
         if let Some(reason) = &self.refusal {
             return reason.clone();
         }
-        if self.hazardous {
-            return DISPLAY_WITHHELD.to_string();
+        self.shown_peer_text(text)
+            .unwrap_or_else(|| DISPLAY_WITHHELD.to_string())
+    }
+
+    /// [`Self::peer_text`]'s excerpt, or `None` when it is withheld.
+    fn shown_peer_text(&self, text: &str) -> Option<String> {
+        if self.refusal.is_some() || self.hazardous {
+            return None;
         }
         // Only a bounded excerpt is ever shown, so only that much is
         // processed: an accepted response field can be tens of megabytes.
@@ -686,12 +692,12 @@ impl Registry {
         if self.has_leak(redacted.as_bytes(), &mut cache)
             || self.leaks_when_decoded(&redacted, &mut cache)
         {
-            return DISPLAY_WITHHELD.to_string();
+            return None;
         }
         if truncated {
             redacted.push_str(" [truncated]");
         }
-        redacted
+        Some(redacted)
     }
 }
 
@@ -863,6 +869,16 @@ pub fn scrub_json_text(text: &str) -> String {
     with_registry(|registry| rewrite_json_strings(text, |value| registry.scrub_json_string(value)))
 }
 
+/// Whether the sink would show `text` unchanged, written as plain text or as
+/// a JSON string value. A caller that composes live text with its own prose
+/// (a label next to a count) checks the composed result, because a
+/// registered value can span the joint even when no part holds it alone.
+pub fn displays_unchanged(text: &str) -> bool {
+    with_registry(|registry| {
+        registry.scrub_text(text) == text && registry.scrub_json_string(text) == text
+    })
+}
+
 /// What the sink does to `text` before writing it: [`scrub_json_text`] for a
 /// JSON document, [`scrub_text`] for anything else.
 pub fn scrub_output(text: &str) -> String {
@@ -887,6 +903,13 @@ pub fn scrub_output(text: &str) -> String {
 /// kept. Use it only on the displayed copy; decisions read the raw value.
 pub fn peer_text(text: &str) -> String {
     with_registry(|registry| registry.peer_text(text))
+}
+
+/// [`peer_text`] with the withholding outcome as data: `None` when the text
+/// is withheld (or a registration was refused), never a marker string a peer
+/// could also send.
+pub fn shown_peer_text(text: &str) -> Option<String> {
+    with_registry(|registry| registry.shown_peer_text(text))
 }
 
 /// Write `text` to stdout through the sink. Used by [`out!`](crate::out) and
@@ -1067,6 +1090,191 @@ macro_rules! eout {
     };
 }
 
+/// GitHub token prefixes, each followed by at least 16 token characters.
+const GITHUB_TOKEN_PREFIXES: [&str; 6] = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"];
+
+/// Whether one of the credential shapes [`redact_credential_shapes`]
+/// recognizes appears anywhere in `text`, including inside a longer word or
+/// split by backslash escapes, which the display sink's word boundaries miss:
+/// `field.ghp_…`, `a.eyJ….eyJ….…`, `eyJ…\.eyJ…\.…`, `x.Bearer token`.
+/// A JWT or other compact JOSE value (JWS or JWE, signature or encrypted key
+/// possibly empty) is recognized by its protected header, which must name
+/// its `alg`, however the JSON spells it ([`embeds_compact_jose`]), so an
+/// identifier such as
+/// `keyJSON.user.name` is not one. For callers that exempt a string from
+/// secret handling only when it carries none of these. Linear in the length
+/// of `text`, allocating three copies of it and one decode buffer.
+pub(crate) fn embeds_credential_shape(text: &str) -> bool {
+    let flat: String = text.chars().filter(|&c| c != '\\').collect();
+    let github = GITHUB_TOKEN_PREFIXES.iter().any(|prefix| {
+        flat.match_indices(prefix).any(|(at, _)| {
+            flat[at + prefix.len()..]
+                .chars()
+                .take_while(|&c| c.is_ascii_alphanumeric() || c == '_')
+                .take(16)
+                .count()
+                == 16
+        })
+    });
+    // ASCII lowercasing keeps byte offsets.
+    let lower = flat.to_ascii_lowercase();
+    // Authentication schemes are looked for in the text as written too: a
+    // backslash the flat copy drops may be the boundary before the scheme
+    // (`x\Bearer token`), and Edge keeps it in a query name.
+    let written = text.to_ascii_lowercase();
+    github
+        || embeds_bearer_credential(&lower)
+        || embeds_bearer_credential(&written)
+        || embeds_basic_credential(&flat, &lower)
+        || embeds_basic_credential(text, &written)
+        || embeds_compact_jose(&flat)
+}
+
+/// Whether `lower` (ASCII-lowercased) holds `bearer` starting a word,
+/// blanks, then a word.
+fn embeds_bearer_credential(lower: &str) -> bool {
+    scheme_words(lower, "bearer").any(|at| {
+        let rest = &lower[at + "bearer".len()..];
+        let word = rest.trim_start_matches([' ', '\t']);
+        word.len() < rest.len() && word.chars().next().is_some_and(|c| !c.is_whitespace())
+    })
+}
+
+/// Offsets of `scheme` in `lower` where it starts a word: at the start of the
+/// text or after a character that is not an ASCII letter or digit (a space,
+/// a body path `.`, a `-`), so `pallbearer` holds no `bearer`.
+fn scheme_words<'a>(lower: &'a str, scheme: &'a str) -> impl Iterator<Item = usize> + 'a {
+    lower
+        .match_indices(scheme)
+        .map(|(at, _)| at)
+        .filter(move |&at| {
+            lower.as_bytes()[..at]
+                .last()
+                .is_none_or(|c| !c.is_ascii_alphanumeric())
+        })
+}
+
+/// Whether `text` holds an HTTP Basic credential: the `basic` scheme in any
+/// case (`lower` is `text` ASCII-lowercased, so offsets agree), blanks, then
+/// a base64 token decoding to `user-id:password` (RFC 7617 §2; the colon is
+/// required, padding optional). Tokens following different `basic` words do
+/// not overlap, so each character is decoded at most once.
+fn embeds_basic_credential(text: &str, lower: &str) -> bool {
+    use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
+    const STANDARD_ANY_PADDING: GeneralPurpose = GeneralPurpose::new(
+        &base64::alphabet::STANDARD,
+        GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
+    );
+    scheme_words(lower, "basic").any(|at| {
+        let rest = &text[at + "basic".len()..];
+        let token = rest.trim_start_matches([' ', '\t']);
+        if token.len() == rest.len() {
+            return false;
+        }
+        let token = &token[..token
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=')))
+            .unwrap_or(token.len())];
+        STANDARD_ANY_PADDING
+            .decode(token)
+            .is_ok_and(|decoded| decoded.contains(&b':'))
+    })
+}
+
+/// Whether `text` holds a compact JOSE value (a JWS or JWE, such as a JWT):
+/// a run of base64url characters whose decoding names an `alg` member
+/// ([`decodes_to_alg_member`]), directly followed by a `.`, with another `.`
+/// somewhere after that one. Every JWS and JWE protected header must name its
+/// `alg`, and the parts after it may be empty (an unsecured JWT's signature, a
+/// JWE's encrypted key under direct encryption) or, in a JWS with an
+/// unencoded payload (RFC 7797 §5.2), hold characters outside the base64url
+/// alphabet (printable ASCII but `.`, such as `~` and `$`). This check is
+/// broader than that: it requires only the delimiting dots, and accepts
+/// anything else between them. The header may start anywhere in its run (`x-<jwt>`), so the run
+/// is decoded at all four character alignments. One pass over the runs, which
+/// do not overlap, with one reused decode buffer.
+fn embeds_compact_jose(text: &str) -> bool {
+    let base64url = |c: u8| c.is_ascii_alphanumeric() || c == b'-' || c == b'_';
+    let bytes = text.as_bytes();
+    let Some(last_dot) = bytes.iter().rposition(|&c| c == b'.') else {
+        return false;
+    };
+    let mut decoded = Vec::new();
+    let mut start = 0;
+    while start < last_dot {
+        if !base64url(bytes[start]) {
+            start += 1;
+            continue;
+        }
+        let end = start + bytes[start..].iter().take_while(|&&c| base64url(c)).count();
+        if end < last_dot
+            && bytes[end] == b'.'
+            && decodes_to_alg_member(&text[start..end], &mut decoded)
+        {
+            return true;
+        }
+        start = end;
+    }
+    false
+}
+
+/// Whether some suffix of the base64url `part`, decoded, holds a JSON member
+/// name equal to `alg` (`"alg"` followed by optional whitespace and `:`),
+/// letters written plainly or as `\uXXXX` escapes, as RFC 8259 allows and
+/// RFC 7515 compares them. Decodes `part` from each of its first four
+/// characters, which covers every suffix's byte alignment.
+fn decodes_to_alg_member(part: &str, decoded: &mut Vec<u8>) -> bool {
+    let sextet = |c: u8| match c {
+        b'A'..=b'Z' => c - b'A',
+        b'a'..=b'z' => c - b'a' + 26,
+        b'0'..=b'9' => c - b'0' + 52,
+        b'-' => 62,
+        _ => 63,
+    };
+    (0..4.min(part.len())).any(|offset| {
+        decoded.clear();
+        let (mut bits, mut width) = (0u32, 0u32);
+        for &c in &part.as_bytes()[offset..] {
+            bits = (bits << 6) | u32::from(sextet(c));
+            width += 6;
+            if width >= 8 {
+                width -= 8;
+                decoded.push((bits >> width) as u8);
+                bits &= (1 << width) - 1;
+            }
+        }
+        names_alg_member(decoded)
+    })
+}
+
+/// Whether `json` holds the member name `alg` (see [`decodes_to_alg_member`]).
+/// Each attempt starts at a `"` and reads a bounded token, then the
+/// whitespace before `:`, which no other attempt reads again.
+fn names_alg_member(json: &[u8]) -> bool {
+    let letter = |at: usize, expected: u8| -> Option<usize> {
+        match json.get(at..)? {
+            [c, ..] if *c == expected => Some(at + 1),
+            [b'\\', b'u', hex @ ..] if hex.len() >= 4 => {
+                let digits = std::str::from_utf8(&hex[..4]).ok()?;
+                (u32::from_str_radix(digits, 16).ok()? == u32::from(expected)).then_some(at + 6)
+            }
+            _ => None,
+        }
+    };
+    json.iter().enumerate().any(|(quote, &c)| {
+        c == b'"'
+            && b"alg"
+                .iter()
+                .try_fold(quote + 1, |at, &expected| letter(at, expected))
+                .filter(|&at| json.get(at) == Some(&b'"'))
+                .is_some_and(|at| {
+                    json[at + 1..]
+                        .iter()
+                        .find(|c| !matches!(c, b' ' | b'\t' | b'\n' | b'\r'))
+                        == Some(&b':')
+                })
+    })
+}
+
 /// Replace credential-shaped words with [`REDACTION`]: the word after a
 /// `Bearer` scheme, a JWT (`eyJ…` in three dot-separated parts, which is what
 /// the admin client sends), and a GitHub token by its documented prefix.
@@ -1084,7 +1292,7 @@ pub fn redact_credential_shapes(text: &str) -> String {
     fn is_credential_shaped(word: &str) -> bool {
         let jwt =
             word.starts_with("eyJ") && word.split('.').filter(|part| !part.is_empty()).count() == 3;
-        let github = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"]
+        let github = GITHUB_TOKEN_PREFIXES
             .iter()
             .any(|prefix| word.starts_with(prefix) && word.len() >= prefix.len() + 16);
         jwt || github
@@ -1456,6 +1664,110 @@ mod tests {
 
     fn enable() {
         enable_display_scrubbing_on_this_thread();
+    }
+
+    #[test]
+    fn embedded_credential_shapes_are_found_anywhere_in_a_name() {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        const JWT: &str = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJvcGFxdWUtMDgwMSJ9.c3ludGhldGlj";
+        const GITHUB: &str = "ghp_0123456789abcdefghijABCDEFGHIJ012345";
+        // A protected header with leading JSON whitespace and another key
+        // first (its encoding has no `eyJ`), an unsecured JWT with an empty
+        // signature, and a compact JWE under direct encryption (empty
+        // encrypted key).
+        let spaced = URL_SAFE_NO_PAD.encode("\n {\"typ\":\"JWT\", \"alg\":\"HS256\"}");
+        assert!(!spaced.contains("eyJ"), "{spaced}");
+        let spaced_jws = format!("{spaced}.eyJzdWIiOiJ4In0.c2ln");
+        let unsecured = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4In0.".to_string();
+        let jwe_header = URL_SAFE_NO_PAD.encode("{\"enc\":\"A128GCM\",\"alg\":\"dir\"}");
+        let jwe = format!("{jwe_header}..aXY.Y2lwaGVy.dGFn");
+        // The `alg` member name written with JSON escapes, so its encoding
+        // carries no literal `"alg"`.
+        let escaped = URL_SAFE_NO_PAD.encode("{\"\\u0061l\\u0067\":\"none\"}");
+        let escaped_jwt = format!("{escaped}.eyJzdWIiOiJ4In0.");
+        // A JWS with an unencoded payload (RFC 7797 §5.2): the payload holds
+        // printable characters outside base64url, such as `$`, `~` and a
+        // space.
+        let unencoded_header =
+            URL_SAFE_NO_PAD.encode("{\"alg\":\"HS256\",\"b64\":false,\"crit\":[\"b64\"]}");
+        let unencoded = format!("{unencoded_header}.$0~2 opaque.c2ln");
+        for text in [
+            JWT.to_string(),
+            format!("user.{JWT}"),
+            format!("x-{JWT}"),
+            JWT.replace('.', "\\."),
+            format!("auth.{}", JWT.replace('.', "\\.")),
+            spaced_jws.clone(),
+            format!("user.{spaced_jws}"),
+            unsecured,
+            jwe.clone(),
+            format!("auth.{jwe}"),
+            escaped_jwt.clone(),
+            format!("x-{escaped_jwt}"),
+            unencoded.clone(),
+            format!("user.{unencoded}"),
+            format!("{unencoded_header}.~.c2ln"),
+            GITHUB.to_string(),
+            format!("user.{GITHUB}"),
+            "Bearer opaque".to_string(),
+            "user.bearer\topaque".to_string(),
+            // HTTP Basic `user:pass` and `user:password`, padded or not, in
+            // any case, behind a prefix or split by a body path escape.
+            "Basic dXNlcjpwYXNz".to_string(),
+            "user.basic\tdXNlcjpwYXNz".to_string(),
+            "x.BASIC  dXNlcjpwYXNzd29yZA==".to_string(),
+            "auth.Basic dXNlcjpwYXNzd29yZA".to_string(),
+            "auth.Basic dXNlcjpw\\YXNz".to_string(),
+            "x-Bearer opaque".to_string(),
+            // A backslash before the scheme is its boundary, in a query name
+            // and before an ordinary character in a body path.
+            "x\\Bearer opaque".to_string(),
+            "x\\Basic dXNlcjpwYXNz".to_string(),
+            "user.x\\Bearer opaque".to_string(),
+        ] {
+            assert!(embeds_credential_shape(&text), "{text}");
+        }
+        for text in [
+            "keyJSON.user.name",
+            "eyJSON.user.name",
+            "eyJhbGciOiJub25lIn0",
+            "eyJhbGciOiJub25lIn0.only-one-more",
+            "x-frame-options",
+            "ghp_short",
+            "bearer",
+            "bearer.token",
+            "person.first name",
+            "basic_auth",
+            "x-basic-auth",
+            "Basic realm",
+            "basic dXNlcg",
+            "basic",
+            // The scheme inside a word is not one.
+            "pallbearer name",
+            "attendees.pallbearer name",
+            "xbasic dXNlcjpwYXNz",
+        ] {
+            assert!(!embeds_credential_shape(text), "{text}");
+        }
+        // Linear and allocation-free in the input's shape: a long part, a
+        // long run of parts, and both together.
+        let long = "eyJ".repeat(1 << 20);
+        assert!(!embeds_credential_shape(&long));
+        assert!(!embeds_credential_shape(&format!("{long}.a.b")));
+        // A header deep inside a long part is still decoded and found.
+        let header = URL_SAFE_NO_PAD.encode("{\"alg\":\"none\"}");
+        assert!(embeds_credential_shape(&format!("{long}{header}.a.b")));
+        assert!(embeds_credential_shape(&format!("{long}{header}.~ $.b")));
+        assert!(!embeds_credential_shape(&format!("{header}.only-one-more")));
+        assert!(!embeds_credential_shape(&"eyJ~.".repeat(1 << 19)));
+        assert!(!embeds_credential_shape(&"basic ".repeat(1 << 20)));
+        assert!(!embeds_credential_shape(&format!(
+            "basic {}",
+            "A".repeat(1 << 20)
+        )));
+        let parts = "a.".repeat(1 << 20);
+        assert!(!embeds_credential_shape(&parts));
+        assert!(embeds_credential_shape(&format!("{parts}{header}.{parts}")));
     }
 
     #[test]

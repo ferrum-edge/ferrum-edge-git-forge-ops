@@ -679,6 +679,103 @@ fn real_edge_multiple_namespaces_excluding_ferrum() {
     }
 }
 
+/// A Proxy `retry` block reaches the real gateway in the form its YAML loader
+/// reads (issue #800): the backoff Edge defaults when the author omits it, a
+/// map-form backoff as repository files and the Admin API write it, and the
+/// `!exponential` tag Edge's own documentation uses. Every shared command
+/// passes, the published document passes `ferrum-edge validate` on its own,
+/// and importing that document gives back the repository's map form.
+#[test]
+fn real_edge_accepts_retry_backoff_on_every_shared_command() {
+    let Some(binary) = real_validator() else {
+        return;
+    };
+    let repo = Repo::new(&[], None, Some(&binary));
+    for (id, retry) in [
+        (
+            "omitted",
+            "max_retries: 2\n    retry_on_connect_failure: true\n",
+        ),
+        ("fixed", "backoff:\n      fixed:\n        delay_ms: 250\n"),
+        (
+            "exponential",
+            "backoff: {exponential: {base_ms: 50, max_ms: 2000}}\n",
+        ),
+        (
+            "edge-tag",
+            "backoff: !exponential {base_ms: 10, max_ms: 100}\n",
+        ),
+    ] {
+        repo.write(
+            &format!("resources/ferrum/proxies/{id}.yaml"),
+            &format!(
+                "kind: Proxy\nspec:\n  id: retry-{id}\n  listen_path: /retry-{id}\n  \
+                 backend_scheme: http\n  backend_host: 127.0.0.1\n  backend_port: 9101\n  \
+                 retry:\n    {retry}"
+            ),
+        );
+    }
+    repo.write("expected-namespaces", "ferrum");
+
+    for args in [
+        vec!["validate", "--format", "json"],
+        vec!["plan", "--format", "json"],
+        vec!["apply", "--auto-approve"],
+    ] {
+        let output = repo.run(&args, &[]);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            output_text(&output)
+        );
+    }
+
+    let published = std::fs::read_to_string(repo.published()).unwrap();
+    assert_eq!(
+        published.matches("backoff: !fixed").count(),
+        2,
+        "{published}"
+    );
+    assert_eq!(
+        published.matches("backoff: !exponential").count(),
+        2,
+        "{published}"
+    );
+    let empty = tempfile::tempdir().unwrap();
+    let mut command = Command::new(&binary);
+    command
+        .args(["validate", "-m", "file", "-c"])
+        .arg(repo.published())
+        .current_dir(empty.path())
+        .env_clear()
+        .env("FERRUM_NAMESPACE", "ferrum");
+    for name in ["PATH", "HOME", "TMPDIR"] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{}", output_text(&output));
+
+    let imported = repo.dir.path().join("imported");
+    let output = repo.run(
+        &[
+            "import",
+            "--from-file",
+            repo.published().to_str().unwrap(),
+            "--output-dir",
+            imported.to_str().unwrap(),
+        ],
+        &[],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", output_text(&output));
+    let tree = std::fs::read_to_string(imported.join("ferrum/proxies/retry-edge-tag.yaml"))
+        .unwrap_or_else(|error| panic!("{error}: {}", output_text(&output)));
+    assert!(tree.contains("exponential:"), "{tree}");
+    assert!(!tree.contains('!'), "{tree}");
+}
+
 /// A brokered leaf of each plugin whose stand-in shape #744 / #745 fixed. The
 /// non-brokered settings are taken from Ferrum Edge's own accepted test
 /// configurations, so a failure here is a verdict on the stand-in.
