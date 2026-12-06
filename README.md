@@ -862,10 +862,14 @@ bundle.
    export FERRUM_ADMIN_JWT_SECRET=...            # >= 32 chars, matches the gateway
    export FERRUM_NAMESPACE=ferrum
 
-   gitforgeops import --from-api \
+   gitforgeops import --from-api --env production \
      --output-dir /secure/scratch/ferrum \
      --credential-bundle-output /secure/scratch/credential-import.json
    ```
+
+   Name the environment you will apply with. If it sets `namespace_filter`,
+   that takes precedence over `FERRUM_NAMESPACE` and must name the namespace
+   you mean to import.
 
    `--credential-bundle-output` is required whenever a secret is captured. It is
    written mode 0600 and must be outside the tree and any Git worktree.
@@ -899,21 +903,109 @@ bundle.
    done
    ```
 
-5. **Check locally, then open the PR.** A clean plan means every placeholder
-   resolved and the tree matches the gateway:
+   `gh secret set` replaces the whole secret. Run the loop as is only when the
+   environment has no `FERRUM_CREDS_BUNDLE*` secrets yet. If it already has
+   some (it manages other namespaces), the import's bundle holds only this
+   namespace's slots and would overwrite them. Instead, add the imported slots
+   to your private copy of the environment's bundle file. Keep every existing
+   slot in its current shard, put each slot in exactly one shard, and keep each
+   shard under GitHub's 48 KB secret limit
+   ([Storage](docs/credential-broker.md#storage)). Use only the shard names the
+   workflows load: `FERRUM_CREDS_BUNDLE` and `FERRUM_CREDS_BUNDLE_1` through
+   `FERRUM_CREDS_BUNDLE_15`. A local `plan` also reads a higher number such as
+   `FERRUM_CREDS_BUNDLE_16`, so a slot put there passes step 5 and is missing
+   in CI. If the merged slots do not fit in those 16 shards, stop before
+   seeding anything. The merge needs a current
+   copy of every shard you replace: GitHub never returns secret values, and
+   `apply` and `rotate` rewrite shards. If you cannot be sure your copy is
+   current, do not upload over it. Run step 5 with that merged file, check that
+   every slot `plan` lists is `[resolved]`, and update only the changed shards
+   once it passes.
 
-   ```bash
-   FERRUM_CREDS_JSON_FILE=/secure/scratch/credential-import.json gitforgeops plan --env production
+5. **Check locally, then open the PR.** First configure the environment the
+   way CI will apply the adoption: `shared` ownership with `incremental` apply
+   (`full_replace` works only with `exclusive`). The `exclusive`/`full_replace`
+   `production` example above plans differently, so preview with the settings
+   the first apply will use:
+
+   ```yaml
+   production:
+     overlay: production
+     apply_strategy: incremental
+     # namespace_filter: ferrum   # optional: this namespace only
+     ownership:
+       mode: shared
    ```
 
-   After the first apply succeeds, securely delete `/secure/scratch`.
+   Preview the same namespaces CI will apply. Step 1 exported
+   `FERRUM_NAMESPACE` to scope the import. Left set, it narrows `plan` and
+   `diff` to that namespace, while CI applies every namespace the environment
+   declares or has managed before. So `unset FERRUM_NAMESPACE` first. If the
+   environment should only ever touch this namespace, set `namespace_filter`
+   in its config instead: that applies to the preview and to CI alike.
 
-Start the adopted namespace in `shared` mode. Its first apply usually changes
-nothing but still records ownership, printing
-`Adopted N already-matching resource(s) into the ledger`. Compare that count
-with the import total: a row skipped as changed or spec-owned is not in the
-ledger, and shared mode will not delete it later. Switch to `exclusive` only
-after a clean apply. More options: [Import details](docs/reference.md#import-details).
+   Every placeholder must resolve. Run `plan` and `diff` in one shell with the
+   bundle exported, so `diff` compares the resolved credentials instead of
+   masking them. Blank `FERRUM_ADMIN_JWT_VIEWER_SECRET` for the `diff`: with it
+   set, `diff` reads the viewer export, which cannot compare credentials,
+   instead of `GET /backup` with the admin key:
+
+   ```bash
+   unset FERRUM_NAMESPACE
+   export FERRUM_CREDS_JSON_FILE=/secure/scratch/credential-import.json  # or the merged file from step 4
+   gitforgeops plan --env production
+   FERRUM_ADMIN_JWT_VIEWER_SECRET= gitforgeops diff --env production
+   ```
+
+   `import` writes rows as the gateway holds them, and assembly then stamps
+   `provisioned-by: ferrum-edge-git-forge-ops` on every row that has no
+   `provisioned-by` label ([Resource labels](docs/resources.md#resource-labels)).
+   So `plan` lists `MODIFY <Kind> <id>` for every row without a
+   `provisioned-by` label (created by hand, or by a tool that does not set
+   it), and `diff` shows the label as the only change:
+
+   ```
+   MODIFY Proxy legacy-api (legacy)
+     labels: null -> {"provisioned-by":"ferrum-edge-git-forge-ops"}
+   ```
+
+   `diff` prints the whole `labels` map as one field. A row that already has
+   other labels shows them on both sides, with `provisioned-by` added only on
+   the right.
+
+   A row that already carries a `provisioned-by` label (any value), otherwise
+   matches, and is not yet in the environment's ledger is listed as
+   `ADOPT <Kind> <id>` instead. A matching row the ledger already records
+   needs no change and is not listed.
+
+   Judge the result only against a fresh live read. `plan` must list its
+   changes under `=== Changes ===`, not `SKIPPED (no live config available)`,
+   with no `=== Live Data Provenance ===` warning and no
+   `=== Apply Blockers ===` section. `diff` must not warn that it is
+   approximate because cached data was served. If either reports missing or cached live data, retry once
+   the gateway serves a database read. The plan is as expected when its changes
+   are only `ADOPT` entries and `MODIFY` entries whose only `diff` change is
+   that added `provisioned-by` entry, with every existing label kept. Any other
+   `ADD` or `DELETE`, a `MODIFY` that touches another field, or a label that is
+   removed or changes value means the tree and the gateway differ; resolve it
+   before merging.
+
+   After the first apply succeeds, securely delete `/secure/scratch` and
+   `unset FERRUM_CREDS_JSON_FILE`.
+
+The first apply, in that `shared` mode, writes the label onto each row without
+`provisioned-by`, which counts as an update
+(`Applied: 0 created, N updated, …`), and claims each `ADOPT` row, printing
+`Adopted M already-matching resource(s) into the ledger`. Both end up in the
+ledger. Apply omits the `Adopted` line when M is 0. Then confirm that every
+imported row is in the ledger: a row skipped as changed or spec-owned is not,
+and shared mode will not delete it later. Check that `resources` in
+`.state/production.json`, which CI commits to `main`, has a key ending in
+`<namespace>:<Kind>:<id>` (for example `…:legacy:Proxy:legacy-api`) for each
+imported row. When none of the imported rows was in the ledger before and the
+apply changed nothing else, `updated + adopted` also equals the import total.
+A second apply should change nothing. Switch to `exclusive` only after a clean
+apply. More options: [Import details](docs/reference.md#import-details).
 
 ## CLI
 

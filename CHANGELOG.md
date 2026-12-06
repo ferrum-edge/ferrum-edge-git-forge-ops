@@ -106,6 +106,25 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   that delivers; `apply-on-merge.yml` already bound its job token, which can
   also write pull-request comments (#806).
 
+- README "Adopting an existing gateway" now describes what adopting a gateway
+  that GitForgeOps did not create actually shows: `plan` lists one `MODIFY`
+  per row without a `provisioned-by` label, `diff` shows the label as its only
+  change (`labels: null -> {"provisioned-by":"ferrum-edge-git-forge-ops"}`),
+  the first apply reports those rows as `N updated`, and `Adopted M` counts
+  only matching rows that already carry `provisioned-by` and were not yet in
+  the ledger. The guide now previews with the `shared`/`incremental` settings
+  and namespace scope the first apply uses, runs `plan` and an admin-backed
+  `diff` with the credential bundle exported against a fresh live read,
+  accepts a label `MODIFY` only when it adds `provisioned-by` and keeps every
+  existing label, and confirms each imported row in the ledger instead of
+  comparing a count with the import total. Step 4 now warns that seeding
+  replaces whole bundle secrets and says to merge the imported slots into a
+  current copy of an environment's existing bundle using only the 16 shard
+  names the workflows load, and step 1 names the environment so its
+  `namespace_filter` governs the import. The credential-broker Storage
+  section notes that a local bundle file may hold higher shard numbers that
+  CI never loads (#805).
+
 - `import` no longer refuses every `request_transformer` and
   `response_transformer` plugin config, and `plan` and `apply` no longer block
   them as literal secrets (#801). A rule's `key` (and a rename's `new_key`),
