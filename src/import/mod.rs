@@ -110,6 +110,10 @@ pub(crate) struct ImportInventory {
     /// declaration; see
     /// [`reject_live_marker_trigger_operands`].
     pub live_source: bool,
+    /// The source is a redacted `GET /config/export` document (it carries the
+    /// export's `redaction` section), whose rule names are key fingerprints;
+    /// see [`reject_import_redacted_rule_names`].
+    pub redacted_export: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -595,6 +599,9 @@ pub(crate) fn split_config_with_inventory(
     reject_import_unknown_credential_types(&safe_config)?;
     crate::config::schema::validate_credential_entry_shapes(&safe_config)?;
     reject_import_trigger_placeholders(&safe_config)?;
+    if inventory.redacted_export {
+        reject_import_redacted_rule_names(&safe_config)?;
+    }
     if inventory.live_source {
         reject_live_marker_trigger_operands(&safe_config)?;
     }
@@ -954,6 +961,69 @@ fn reject_import_trigger_placeholders(config: &GatewayConfig) -> crate::error::R
         })?;
     }
     Ok(())
+}
+
+/// In a redacted `GET /config/export` document, refuse a transformer or mesh
+/// rule name that is a key fingerprint: the export replaces every rule `key`
+/// with an `hmac-sha256:` fingerprint, the original name cannot be recovered
+/// from it, and publishing it would make the rule act on the fingerprint, so
+/// no plaintext allowance accepts it (#801). An authoritative source (`GET
+/// /backup`, a repository export) keeps a literal name of any spelling.
+/// Names paths, never values.
+fn reject_import_redacted_rule_names(config: &GatewayConfig) -> crate::error::Result<()> {
+    let mut message = String::new();
+    let mut listed = 0usize;
+    let mut omitted = 0usize;
+    for plugin in config
+        .plugin_configs
+        .iter()
+        .filter(|plugin| plugin.api_spec_id.is_none())
+    {
+        let paths = crate::secrets::plugin_config::redacted_rule_name_paths(
+            &plugin.plugin_name,
+            &plugin.config,
+        );
+        if paths.is_empty() {
+            continue;
+        }
+        if listed == MAX_PATHS_PER_PLUGIN {
+            omitted += 1;
+            continue;
+        }
+        listed += 1;
+        let mut shown = paths
+            .iter()
+            .take(MAX_PATHS_PER_PLUGIN)
+            .map(|path| format!("config.{path}"))
+            .collect::<Vec<_>>();
+        if paths.len() > MAX_PATHS_PER_PLUGIN {
+            shown.push(format!("[{} more]", paths.len() - MAX_PATHS_PER_PLUGIN));
+        }
+        message.push_str(&format!(
+            "\n  PluginConfig {} ({}, plugin_name={}): {}",
+            diagnostic_metadata(&plugin.id),
+            diagnostic_metadata(&plugin.namespace),
+            diagnostic_metadata(&plugin.plugin_name),
+            shown.join(", ")
+        ));
+    }
+    if listed == 0 {
+        return Ok(());
+    }
+    if omitted > 0 {
+        message.push_str(&format!("\n  [{omitted} more PluginConfigs]"));
+    }
+    Err(crate::error::Error::Config(format!(
+        "refusing to import: these rule names are fingerprint-shaped in a redacted Ferrum Edge \
+         `GET /config/export`. That export writes key fingerprints in place of every rule \
+         `key` (except a stored literal `[REDACTED]`) and of a rename `new_key` that holds \
+         URL userinfo or a PEM private key, and records no per-field redaction, so these \
+         names cannot be told from fingerprints that replaced the names. \
+         The original names cannot be recovered from this input, and \
+         --allow-plaintext-plugin-config does not accept them. Import from an unredacted \
+         backup instead (`GET /backup` with the admin credential). Nothing has been written.\
+         {message}"
+    )))
 }
 
 /// Refuse a live trigger operand that spells broker-placeholder text.

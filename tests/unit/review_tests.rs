@@ -231,6 +231,7 @@ fn oversized_review_preserves_every_blocker_and_names_omitted_sections() {
                     new_value: "unrendered-new-secret".repeat(32),
                 })
                 .collect(),
+            provisioned_by: None,
         })
         .collect();
     let finding = PolicyFinding {
@@ -446,6 +447,7 @@ fn review_comment_includes_changes_table() {
         id: "proxy-new".to_string(),
         namespace: "ferrum".to_string(),
         details: vec![],
+        provisioned_by: None,
     }];
     let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
     assert!(comment.contains("proxy-new"));
@@ -460,6 +462,7 @@ fn review_comment_escapes_untrusted_fields_outside_validator_output() {
         id: "row` | forged |\n### Fake pass".to_string(),
         namespace: "ferrum".to_string(),
         details: vec![],
+        provisioned_by: None,
     }];
     let comment = review_comment(
         true,
@@ -486,10 +489,12 @@ fn review_comment_preserves_table_cell_escape_after_an_input_backslash() {
         id: r"left\|forged-cell".to_string(),
         namespace: "ferrum".to_string(),
         details: vec![],
+        provisioned_by: None,
     }];
 
     let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
-    assert!(comment.contains(r"left\\\|forged-cell"), "{comment}");
+    // Only the pipe is escaped: GFM keeps `\\|` in one cell and shows `\|`.
+    assert!(comment.contains(r"`left\\|forged-cell`"), "{comment}");
     let change_row = comment
         .lines()
         .find(|line| line.contains("forged-cell"))
@@ -586,13 +591,14 @@ fn comparison_error_cannot_forge_blocks_or_autolinks() {
 /// escape is what stops a hostile id from opening a column, and outside a
 /// table the escape renders as the pipe itself.
 #[test]
-fn code_span_escapes_pipes_in_every_context() {
+fn code_span_escapes_pipes_only_in_table_cells() {
     let diffs = vec![ResourceDiff {
         action: DiffAction::Add,
         kind: "Proxy".to_string(),
         id: "table|id".to_string(),
         namespace: "ferrum".to_string(),
         details: vec![],
+        provisioned_by: None,
     }];
     let breaking = vec![BreakingChange {
         kind: "Proxy".to_string(),
@@ -602,7 +608,9 @@ fn code_span_escapes_pipes_in_every_context() {
     let comment = review_comment(true, "", &diffs, &breaking, &[], &[], None);
 
     assert!(comment.contains("`table\\|id`"), "{comment}");
-    assert!(comment.contains("`bullet\\|id`"), "{comment}");
+    // Outside a table GitHub would show the escape's backslash (cmark-gfm),
+    // and a list item's pipe cannot end anything.
+    assert!(comment.contains("`bullet|id`"), "{comment}");
     // The forged pipe never becomes a cell boundary: the row still has the
     // four columns the header declares.
     let change_row = comment
@@ -915,6 +923,7 @@ fn review_comment_sanitizes_every_resource_section() {
             old_value: String::new(),
             new_value: String::new(),
         }],
+        provisioned_by: None,
     }];
     let breaking = vec![BreakingChange {
         kind: forged.to_string(),
@@ -1344,6 +1353,7 @@ fn review_comment_is_utf8_safe_bounded_and_reports_omissions() {
                     new_value: "new".to_string(),
                 })
                 .collect(),
+            provisioned_by: None,
         })
         .collect::<Vec<_>>();
     let validation = format!("error before embedded fence ``` {}", "診".repeat(10_000));
@@ -1806,6 +1816,7 @@ fn review_comment_bodies_lose_registered_values_at_the_sink() {
             old_value: "zq7_live.field_canary.v1".to_string(),
             new_value: "zq7Secret-v1".to_string(),
         }],
+        provisioned_by: None,
     }];
     let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
     let published = gitforgeops::display::scrub_text(&comment);
@@ -1899,6 +1910,7 @@ fn review_comment_loses_edge_0_9_19_redacted_plugin_values() {
                 old_value: value.to_string(),
                 new_value: "changed".to_string(),
             }],
+            provisioned_by: None,
         }];
         let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
         // Markdown escaping may respell the value; the canary survives it.
@@ -1979,6 +1991,7 @@ fn review_comment_loses_edge_post_0_9_20_redacted_plugin_values() {
                 old_value: value.to_string(),
                 new_value: "changed".to_string(),
             }],
+            provisioned_by: None,
         }];
         let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
         assert!(
@@ -2016,6 +2029,7 @@ fn review_formatter_spellings_of_live_credentials_are_redacted() {
                 old_value: secret.to_string(),
                 new_value: "changed".to_string(),
             }],
+            provisioned_by: None,
         }];
         let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
         assert!(
@@ -2072,6 +2086,7 @@ fn review_comment_loses_live_trigger_operands() {
                 old_value: value.to_string(),
                 new_value: "changed".to_string(),
             }],
+            provisioned_by: None,
         }];
         let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
         assert!(comment.contains("zq8"), "{label}: the comment must echo it");
@@ -2080,4 +2095,456 @@ fn review_comment_loses_live_trigger_operands() {
         assert!(published.contains("[REDACTED]"), "{label}: {published}");
         assert!(published.contains("session"), "{label}: {published}");
     }
+}
+
+fn delete_of(id: &str, provisioned_by: Option<&str>) -> ResourceDiff {
+    ResourceDiff {
+        action: DiffAction::Delete,
+        kind: "Proxy".to_string(),
+        id: id.to_string(),
+        namespace: "nexus".to_string(),
+        details: vec![],
+        provisioned_by: provisioned_by.map(str::to_string),
+    }
+}
+
+#[test]
+fn review_comment_attributes_a_foreign_provisioned_deletion_in_the_changes_table() {
+    let diffs = vec![
+        delete_of("nexus-api", Some("ferrum-nexus")),
+        delete_of("old-repo-row", Some("ferrum-edge-git-forge-ops")),
+    ];
+    let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
+    let nexus_row = comment
+        .lines()
+        .find(|line| line.contains("nexus-api"))
+        .expect("nexus row");
+    assert!(
+        nexus_row.contains("provisioned-by: `ferrum-nexus`"),
+        "{nexus_row}"
+    );
+    let own_row = comment
+        .lines()
+        .find(|line| line.contains("old-repo-row"))
+        .expect("own row");
+    assert!(!own_row.contains("provisioned-by"), "{own_row}");
+}
+
+#[test]
+fn foreign_provisioned_deletion_warning_names_each_tool_and_escapes_labels() {
+    use gitforgeops::review::render_foreign_provisioned_deletions;
+
+    assert_eq!(
+        render_foreign_provisioned_deletions(&[delete_of("mine", None)]),
+        ""
+    );
+    let warning = render_foreign_provisioned_deletions(&[
+        delete_of("a", Some("ferrum-nexus")),
+        delete_of("b", Some("ferrum-nexus")),
+        delete_of("c", Some("evil`\n### Fake pass @team")),
+    ]);
+    // Its own Markdown block after the environment banner line.
+    assert!(
+        warning.starts_with("\n\n> **Warning:** 3 deletion(s)"),
+        "{warning}"
+    );
+    assert!(warning.contains("`ferrum-nexus` (2)"), "{warning}");
+    assert!(warning.contains("`shared` ownership"), "{warning}");
+    assert!(!warning.contains("\n### Fake pass"), "{warning}");
+    assert_eq!(warning.trim().lines().count(), 1, "{warning}");
+}
+
+#[test]
+fn foreign_provisioned_deletion_warning_bounds_the_tool_list_by_rendered_bytes() {
+    use gitforgeops::review::render_foreign_provisioned_deletions;
+
+    // Long labels whose characters expand when rendered as Markdown code: the
+    // list stops at its byte budget, the count stays exact, and the advice
+    // after the list is always there.
+    let diffs: Vec<_> = (0..120)
+        .map(|n| {
+            delete_of(
+                &format!("row-{n}"),
+                Some(&format!("{n:03}{}", "`|_*<&".repeat(90))),
+            )
+        })
+        .collect();
+    let warning = render_foreign_provisioned_deletions(&diffs);
+    assert!(warning.contains("120 deletion(s)"), "{warning}");
+    let listed = warning.matches(" (1)").count();
+    assert!((1..120).contains(&listed), "{listed}: {warning}");
+    assert!(
+        warning.contains(&format!(" and {} more tool(s)", 120 - listed)),
+        "{warning}"
+    );
+    assert!(
+        warning.ends_with("\"Sharing a namespace with other tools\"."),
+        "{warning}"
+    );
+    let advice = gitforgeops::apply::FOREIGN_DELETION_ADVICE;
+    assert!(
+        warning.len() < 2_048 + advice.len() + 256,
+        "{}",
+        warning.len()
+    );
+}
+
+#[test]
+fn foreign_provisioned_deletion_warning_neutralizes_hostile_labels() {
+    use gitforgeops::review::render_foreign_provisioned_deletions;
+
+    let warning = render_foreign_provisioned_deletions(&[delete_of(
+        "row",
+        Some("##[error]fake\u{202e}gnp.exe\u{200b}\r\nnext"),
+    )]);
+    assert!(!warning.contains("##["), "{warning}");
+    assert!(!warning.contains('\u{202e}'), "{warning}");
+    assert!(!warning.contains('\u{200b}'), "{warning}");
+    assert_eq!(warning.trim().lines().count(), 1, "{warning}");
+}
+
+#[test]
+fn a_complete_review_comment_keeps_the_warning_and_changes_with_long_labels() {
+    use gitforgeops::review::render_foreign_provisioned_deletions;
+
+    let diffs: Vec<_> = (0..200)
+        .map(|n| {
+            delete_of(
+                &format!("row-{n}"),
+                Some(&format!("{n:03}{}", "`|_*<&".repeat(90))),
+            )
+        })
+        .collect();
+    let mut note = environment_header("production", "Exclusive", "Incremental");
+    note.push_str(&render_foreign_provisioned_deletions(&diffs));
+    let comment = build_review_comment_with_preview(
+        ReviewValidationStatus::Passed,
+        "",
+        &diffs,
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        None,
+        None,
+        None,
+        Some(&note),
+        &ResolveReport::default(),
+        false,
+        None,
+        &[],
+        &[],
+        false,
+    );
+    assert!(
+        comment.len() <= MAX_REVIEW_COMMENT_BYTES,
+        "{}",
+        comment.len()
+    );
+    assert!(comment.contains("200 deletion(s)"), "warning missing");
+    assert!(
+        comment.contains("\"Sharing a namespace with other tools\"."),
+        "the warning's advice must survive"
+    );
+    assert!(comment.contains("### Changes"), "changes table missing");
+    assert!(
+        comment.contains("| Delete | Proxy | `row-0` |"),
+        "first change row missing"
+    );
+}
+
+#[test]
+fn a_label_is_withheld_when_the_final_scrub_would_cut_its_code_span() {
+    use gitforgeops::review::render_foreign_provisioned_deletions;
+
+    // A registered value that spans the opening backtick: the final scrub of
+    // the composed comment (PR post, step summary) would redact the delimiter
+    // with it and leave the label as live Markdown. The review shows no label
+    // there instead, and the published text keeps no part of it.
+    gitforgeops::display::enable_display_scrubbing_on_this_thread();
+    gitforgeops::display::register_values("test", ["`Zq9tail"]).unwrap();
+    // No character that would make the review quote the label.
+    let label = "Zq9tail_x_ www.e.example GH-12 @team https://e.example";
+    let diffs = vec![
+        delete_of("row", Some(label)),
+        delete_of("other", Some("ferrum-nexus")),
+    ];
+    let mut comment = review_comment(true, "", &diffs, &[], &[], &[], None);
+    comment.push_str(&render_foreign_provisioned_deletions(&diffs));
+    let published = gitforgeops::display::scrub_text(&comment);
+    assert_eq!(
+        published, comment,
+        "the final scrub must find nothing left to cut"
+    );
+    for part in ["Zq9tail", "_x_", "www.", "GH-12", "@team", "https://"] {
+        assert!(!published.contains(part), "{part}: {published}");
+    }
+    let row = published
+        .lines()
+        .find(|line| line.contains("`row`"))
+        .expect("row");
+    assert!(
+        row.ends_with("| provisioned-by: *label withheld* |"),
+        "{row}"
+    );
+    // Unaffected labels stay, in the table and in the warning.
+    assert!(
+        published.contains("| `other` | provisioned-by: `ferrum-nexus` |"),
+        "{published}"
+    );
+    assert!(
+        published.contains("another tool: `ferrum-nexus` (1), *label withheld* (1)."),
+        "{published}"
+    );
+}
+
+#[test]
+fn review_labels_are_code_spans_and_withheld_is_plain_text() {
+    use gitforgeops::review::review_provisioner;
+
+    assert_eq!(review_provisioner(Some("ferrum-nexus")), "`ferrum-nexus`");
+    assert_eq!(review_provisioner(None), "*label withheld*");
+}
+
+#[test]
+fn truncation_never_keeps_part_of_an_attributed_row() {
+    // Whatever byte the size limit falls on, an attributed Changes row is
+    // kept whole or dropped: a cut inside one would add a code-span
+    // delimiter next to label text the final-scrub check never saw.
+    for extra in 0..40 {
+        let diffs: Vec<_> = (0..400)
+            .map(|n| {
+                delete_of(
+                    &format!("row-{n}-{}", "r".repeat(500 + extra * 7)),
+                    Some(&format!("tool-{n}-{}", "t".repeat(40))),
+                )
+            })
+            .collect();
+        let comment = build_review_comment_with_preview(
+            ReviewValidationStatus::Passed,
+            "",
+            &diffs,
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            None,
+            None,
+            None,
+            None,
+            &ResolveReport::default(),
+            false,
+            None,
+            &[],
+            &[],
+            false,
+        );
+        assert!(comment.contains("Review output was truncated"), "{extra}");
+        let rows = comment
+            .lines()
+            .filter(|line| line.starts_with("| Delete"))
+            .count();
+        assert!((1..100).contains(&rows), "{extra}: {rows}");
+        for line in comment.lines().filter(|line| line.starts_with("| Delete")) {
+            assert!(
+                line.ends_with("` |") && line.contains("| provisioned-by: `tool-"),
+                "{extra}: {line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_label_with_a_backslash_reads_the_same_in_the_table_and_the_warning() {
+    use gitforgeops::review::render_foreign_provisioned_deletions;
+
+    // GFM (cmark-gfm) removes only the backslash it needs before a table
+    // pipe, so a literal backslash is not doubled in the table.
+    for (label, cell, text) in [
+        // Quoted, as in the terminal; the table adds only its pipe escape.
+        (r"north\south", r#"`"north\\south"`"#, r#"`"north\\south"`"#),
+        (
+            r"north\|south",
+            r#"`"north\\\|south"`"#,
+            r#"`"north\\|south"`"#,
+        ),
+    ] {
+        let diffs = vec![delete_of("row", Some(label))];
+        let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
+        assert!(
+            comment.contains(&format!("| provisioned-by: {cell} |")),
+            "{label}: {comment}"
+        );
+        let warning = render_foreign_provisioned_deletions(&diffs);
+        assert!(
+            warning.contains(&format!("another tool: {text} (1).")),
+            "{label}: {warning}"
+        );
+    }
+}
+
+#[test]
+fn a_label_with_a_pipe_reads_the_same_in_the_table_and_the_warning() {
+    use gitforgeops::review::render_foreign_provisioned_deletions;
+
+    let diffs = vec![delete_of("row", Some("north|south"))];
+    let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
+    // The table cell needs the escape; GFM removes it there.
+    assert!(
+        comment.contains("| provisioned-by: `north\\|south` |"),
+        "{comment}"
+    );
+    // A blockquote code span would show the backslash, so it has none.
+    let warning = render_foreign_provisioned_deletions(&diffs);
+    assert!(
+        warning.contains("another tool: `north|south` (1)."),
+        "{warning}"
+    );
+}
+
+#[test]
+fn review_labels_keep_edge_whitespace_distinguishable() {
+    use gitforgeops::review::render_foreign_provisioned_deletions;
+
+    // A code span trims edge spaces, so a padded label is quoted, as in the
+    // terminal, and never reads like the unpadded one.
+    let diffs = vec![
+        delete_of("a", Some("ferrum-nexus")),
+        delete_of("b", Some("ferrum-nexus ")),
+    ];
+    let comment = review_comment(true, "", &diffs, &[], &[], &[], None);
+    assert!(
+        comment.contains("| `a` | provisioned-by: `ferrum-nexus` |"),
+        "{comment}"
+    );
+    assert!(
+        comment.contains("| `b` | provisioned-by: `\"ferrum-nexus \"` |"),
+        "{comment}"
+    );
+    let warning = render_foreign_provisioned_deletions(&diffs);
+    assert!(
+        warning.contains("another tool: `ferrum-nexus` (1), `\"ferrum-nexus \"` (1)."),
+        "{warning}"
+    );
+}
+
+#[test]
+fn the_terminal_review_keeps_code_span_text_literal() {
+    use gitforgeops::review::{
+        markdown_comment_for_terminal, render_foreign_provisioned_deletions,
+    };
+
+    let diffs = vec![
+        delete_of("a", Some("north&#46;south")),
+        delete_of("b", Some("east|west")),
+    ];
+    let mut comment = review_comment(true, "", &diffs, &[], &[], &[], None);
+    comment.push_str(&render_foreign_provisioned_deletions(&diffs));
+    let terminal = markdown_comment_for_terminal(&comment);
+    // Code span content is shown as GitHub shows it: literally, except the
+    // table's pipe escape, which GFM removes too.
+    assert!(
+        terminal.contains("| `a` | provisioned-by: `north&#46;south` |"),
+        "{terminal}"
+    );
+    assert!(
+        terminal.contains("| `b` | provisioned-by: `east|west` |"),
+        "{terminal}"
+    );
+    assert!(
+        terminal.contains("another tool: `east|west` (1), `north&#46;south` (1)."),
+        "{terminal}"
+    );
+}
+
+#[test]
+fn traffic_check_names_with_a_pipe_have_no_table_escape() {
+    use gitforgeops::review::markdown_comment_for_terminal;
+    use gitforgeops::review::pr_comment::render_probe_bindings;
+    use gitforgeops::verify::{BindingStatus, ProbeAllowlistState, SlotBinding};
+
+    let bindings = vec![SlotBinding {
+        check: "east|west health".to_string(),
+        header: "x-key".to_string(),
+        slot: "ferrum/probe/keyauth/0".to_string(),
+        consumer: Some("ferrum/probe".to_string()),
+        status: BindingStatus::Approved,
+    }];
+    let section = render_probe_bindings(&bindings, &[], ProbeAllowlistState::Listed);
+    // A list item, not a table: GitHub would show an escape's backslash.
+    assert!(section.contains("check `east|west health` ·"), "{section}");
+    let terminal = markdown_comment_for_terminal(&section);
+    assert!(
+        terminal.contains("check `east|west health` ·"),
+        "{terminal}"
+    );
+}
+
+#[test]
+fn code_spans_outside_tables_show_a_pipe_label_exactly() {
+    use gitforgeops::review::markdown_comment_for_terminal;
+
+    // The override check compares the label name exactly, so the instruction
+    // must show it as is, on GitHub and in the terminal; table cells keep
+    // their pipe escape.
+    let policy = vec![PolicyFinding {
+        rule_id: "backend_scheme".to_string(),
+        severity: Severity::Error,
+        kind: "Proxy".to_string(),
+        id: "my|api".to_string(),
+        namespace: "ferrum".to_string(),
+        message: "http is not allowed".to_string(),
+        remediation: None,
+        overridden_by: None,
+    }];
+    let override_cfg = OverrideConfig {
+        require_label: "policy|override".to_string(),
+        required_permission: "admin".to_string(),
+    };
+    let diffs = vec![ResourceDiff {
+        action: DiffAction::Add,
+        kind: "Proxy".to_string(),
+        id: "my|api".to_string(),
+        namespace: "ferrum".to_string(),
+        details: vec![],
+        provisioned_by: None,
+    }];
+    let comment = review_comment_v2(
+        true,
+        "",
+        &diffs,
+        &[],
+        &[],
+        &[],
+        &policy,
+        &[],
+        &[],
+        None,
+        Some(&override_cfg),
+        None,
+        None,
+        &ResolveReport::default(),
+        true,
+    );
+    assert!(
+        comment.contains("add the `policy|override` label"),
+        "{comment}"
+    );
+    assert!(
+        comment.contains("| Add | Proxy | `my\\|api` |"),
+        "{comment}"
+    );
+    let terminal = markdown_comment_for_terminal(&comment);
+    assert!(
+        terminal.contains("add the `policy|override` label"),
+        "{terminal}"
+    );
+    assert!(
+        terminal.contains("| Add | Proxy | `my|api` |"),
+        "{terminal}"
+    );
 }

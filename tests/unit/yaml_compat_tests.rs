@@ -37,6 +37,33 @@ fn json_shaped(value: &serde_yaml::Value) -> bool {
     }
 }
 
+/// The JSON value the gateway's typed reader gives `value`: a tagged node
+/// (`!fixed {delay_ms: 1}`) is how its YAML loader spells an externally
+/// tagged enum, which every JSON reader spells `{"fixed": {"delay_ms": 1}}`.
+pub(crate) fn gateway_json(value: serde_yaml::Value) -> Value {
+    match value {
+        serde_yaml::Value::Tagged(tagged) => {
+            let serde_yaml::value::TaggedValue { tag, value } = *tagged;
+            let variant = tag.to_string();
+            let variant = variant.strip_prefix('!').unwrap_or(&variant).to_string();
+            json!({ variant: gateway_json(value) })
+        }
+        serde_yaml::Value::Sequence(items) => {
+            Value::Array(items.into_iter().map(gateway_json).collect())
+        }
+        serde_yaml::Value::Mapping(mapping) => Value::Object(
+            mapping
+                .into_iter()
+                .map(|(key, value)| {
+                    let key = key.as_str().expect("JSON-shaped key").to_string();
+                    (key, gateway_json(value))
+                })
+                .collect(),
+        ),
+        other => serde_json::to_value(other).unwrap(),
+    }
+}
+
 /// Documents the gateway reads that gitforgeops refuses on purpose.
 const REFUSED_ON_PURPOSE: [&str; 5] = [
     // YAML 1.2 forbids a plain `-` before a flow indicator; libyaml allows it.
@@ -602,4 +629,261 @@ fn typed_settings_read_like_the_gateway() {
         };
         assert_eq!(ours, expected, "document {document:?}");
     }
+}
+
+/// Edge's YAML loader reads a proxy's retry backoff only as a YAML tag
+/// (issue #800). `parse_value_with` reads that tag at the position its mode
+/// names, as the one-key map the gateway's typed reader means by it, and
+/// refuses it, like every application tag, anywhere else and in
+/// `parse_value`.
+#[test]
+fn retry_backoff_tags_read_as_the_gateway_reads_them() {
+    use yaml::BackoffTags::{GatewayDocument, ProxyResource};
+
+    for (mode, document, expected) in [
+        (
+            ProxyResource,
+            "kind: Proxy\nspec:\n  retry:\n    backoff: !fixed {delay_ms: 250}\n",
+            json!({"kind": "Proxy", "spec": {"retry": {"backoff": {"fixed": {"delay_ms": 250}}}}}),
+        ),
+        (
+            ProxyResource,
+            "spec:\n  retry:\n    backoff: !exponential\n      base_ms: 10\n      max_ms: 900\nkind: Proxy\n",
+            json!({"kind": "Proxy", "spec": {"retry": {"backoff": {"exponential": {"base_ms": 10, "max_ms": 900}}}}}),
+        ),
+        (
+            GatewayDocument,
+            "proxies:\n- id: a\n  retry: {backoff: !fixed {delay_ms: 5}}\n- id: b\n  retry:\n    backoff: !exponential {base_ms: 1, max_ms: 2}\n",
+            json!({"proxies": [
+                {"id": "a", "retry": {"backoff": {"fixed": {"delay_ms": 5}}}},
+                {"id": "b", "retry": {"backoff": {"exponential": {"base_ms": 1, "max_ms": 2}}}},
+            ]}),
+        ),
+        // An alias of the tagged backoff itself may fill another backoff.
+        (
+            GatewayDocument,
+            "proxies:\n- retry: {backoff: &b !fixed {delay_ms: 5}}\n- retry: {backoff: *b}\n",
+            json!({"proxies": [
+                {"retry": {"backoff": {"fixed": {"delay_ms": 5}}}},
+                {"retry": {"backoff": {"fixed": {"delay_ms": 5}}}},
+            ]}),
+        ),
+        // So may an alias of a node holding one (a shared retry policy, a
+        // repeated proxy), when the copied tag lands at a backoff again.
+        (
+            GatewayDocument,
+            "proxies:\n- id: a\n  retry: &policy\n    max_retries: 2\n    backoff: !fixed {delay_ms: 250}\n- id: b\n  retry: *policy\n",
+            json!({"proxies": [
+                {"id": "a", "retry": {"max_retries": 2, "backoff": {"fixed": {"delay_ms": 250}}}},
+                {"id": "b", "retry": {"max_retries": 2, "backoff": {"fixed": {"delay_ms": 250}}}},
+            ]}),
+        ),
+        (
+            GatewayDocument,
+            "proxies:\n- &p {retry: {backoff: !exponential {base_ms: 1, max_ms: 2}}}\n- *p\n",
+            json!({"proxies": [
+                {"retry": {"backoff": {"exponential": {"base_ms": 1, "max_ms": 2}}}},
+                {"retry": {"backoff": {"exponential": {"base_ms": 1, "max_ms": 2}}}},
+            ]}),
+        ),
+        // Anchors inside the tagged mapping are ordinary values.
+        (
+            GatewayDocument,
+            "proxies:\n- retry: {backoff: !fixed {delay_ms: &d 5}, max_retries: *d}\n",
+            json!({"proxies": [{"retry": {"backoff": {"fixed": {"delay_ms": 5}}, "max_retries": 5}}]}),
+        ),
+    ] {
+        let ours = yaml::parse_value_with(document, RESOURCE_LIMITS, mode).unwrap();
+        assert_eq!(ours, expected, "{document}");
+        let gateway: serde_yaml::Value = serde_yaml::from_str(document).unwrap();
+        assert_eq!(gateway_json(gateway), expected, "{document}");
+        // Without a mode the tag is an ordinary refused application tag.
+        let error = yaml::parse_value(document, RESOURCE_LIMITS)
+            .expect_err(document)
+            .to_string();
+        assert!(error.contains("unsupported YAML tag"), "{document}: {error}");
+    }
+
+    for (mode, refused) in [
+        // Not a backoff position, or not the mode's position.
+        (ProxyResource, "kind: Proxy\nk: !fixed {delay_ms: 1}\n"),
+        (ProxyResource, "kind: Proxy\nretry:\n  backoff: !fixed {delay_ms: 1}\n"),
+        (ProxyResource, "kind: Proxy\nspec:\n  config:\n    retry:\n      backoff: !fixed {delay_ms: 1}\n"),
+        (ProxyResource, "kind: Proxy\nspec:\n  retry:\n    other: !fixed {delay_ms: 1}\n"),
+        (ProxyResource, "proxies:\n- retry:\n    backoff: !fixed {delay_ms: 1}\n"),
+        (GatewayDocument, "kind: Proxy\nspec:\n  retry:\n    backoff: !fixed {delay_ms: 1}\n"),
+        (GatewayDocument, "proxies:\n- spec:\n    retry:\n      backoff: !fixed {delay_ms: 1}\n"),
+        (GatewayDocument, "plugin_configs:\n- retry:\n    backoff: !fixed {delay_ms: 1}\n"),
+        // The resource position belongs to a Proxy only.
+        (ProxyResource, "kind: PluginConfig\nspec:\n  retry:\n    backoff: !fixed {delay_ms: 1}\n"),
+        (ProxyResource, "spec:\n  retry:\n    backoff: !fixed {delay_ms: 1}\n"),
+        // Not a backoff variant, or not a mapping.
+        (ProxyResource, "kind: Proxy\nspec:\n  retry:\n    backoff: !linear {delay_ms: 1}\n"),
+        (ProxyResource, "kind: Proxy\nspec:\n  retry:\n    backoff: !fixed 100\n"),
+        (ProxyResource, "kind: Proxy\nspec:\n  retry:\n    backoff: !fixed [100]\n"),
+        // Not the plain local handle.
+        (ProxyResource, "kind: Proxy\nspec:\n  retry:\n    backoff: !<!fixed> {delay_ms: 1}\n"),
+        (ProxyResource, "kind: Proxy\nspec:\n  retry:\n    backoff: !!fixed {delay_ms: 1}\n"),
+        (ProxyResource, "%TAG ! tag:example.com,2000:\n---\nkind: Proxy\nspec:\n  retry:\n    backoff: !fixed {delay_ms: 1}\n"),
+        // An alias may not carry a tagged backoff anywhere but a backoff,
+        // whether it copies the backoff itself or a node holding one: into an
+        // opaque plugin config, under another key, or one level off.
+        (GatewayDocument, "proxies:\n- retry: {backoff: &b !fixed {delay_ms: 5}}\nplugin_configs:\n- config: {retry: {backoff: *b}}\n"),
+        (GatewayDocument, "proxies:\n- retry: {backoff: &b !fixed {delay_ms: 5}}\n- retry: {other: *b}\n"),
+        (GatewayDocument, "proxies:\n- retry: &r {backoff: !fixed {delay_ms: 5}}\n- retry: {other: *r}\n"),
+        (GatewayDocument, "proxies:\n- retry: &r {backoff: !fixed {delay_ms: 5}}\nplugin_configs:\n- config: {retry: *r}\n"),
+        (GatewayDocument, "proxies:\n- retry: &r {backoff: !fixed {delay_ms: 5}}\n- *r\n"),
+        (GatewayDocument, "proxies:\n- &p {retry: {backoff: !fixed {delay_ms: 5}}}\nplugin_configs:\n- config: *p\n"),
+        (GatewayDocument, "proxies: &ps\n- retry: {backoff: !fixed {delay_ms: 5}}\nother: *ps\n"),
+        (ProxyResource, "kind: Proxy\nspec:\n  retry: {backoff: &b !fixed {delay_ms: 5}}\n  extra: *b\n"),
+    ] {
+        let error = yaml::parse_value_with(refused, RESOURCE_LIMITS, mode)
+            .expect_err(refused)
+            .to_string();
+        assert!(error.contains("tag"), "{refused}: {error}");
+    }
+}
+
+/// The tag spelling composes exactly the node count, scalar bytes and depth
+/// of the equivalent map spelling, so it meets the same limits.
+#[test]
+fn retry_backoff_tags_are_charged_like_the_map() {
+    let tagged =
+        "kind: Proxy\nspec:\n  retry:\n    backoff: !exponential {base_ms: 1, max_ms: 2}\n";
+    let map = "kind: Proxy\nspec:\n  retry:\n    backoff: {exponential: {base_ms: 1, max_ms: 2}}\n";
+    let anchored_tag =
+        "proxies:\n- retry: {backoff: &b !fixed {delay_ms: 5}}\n- retry: {backoff: *b}\n";
+    let anchored_map =
+        "proxies:\n- retry: {backoff: &b {fixed: {delay_ms: 5}}}\n- retry: {backoff: *b}\n";
+    for max_nodes in 1..40 {
+        for max_depth in 1..9 {
+            for max_scalar_bytes in [1, 40, 60, 80, 1000] {
+                let limits = yaml::Limits {
+                    max_depth,
+                    max_nodes,
+                    max_scalar_bytes,
+                };
+                for (mode, tagged, map) in [
+                    (yaml::BackoffTags::ProxyResource, tagged, map),
+                    (
+                        yaml::BackoffTags::GatewayDocument,
+                        anchored_tag,
+                        anchored_map,
+                    ),
+                ] {
+                    let tagged = yaml::parse_value_with(tagged, limits, mode);
+                    let map = yaml::parse_value_with(map, limits, mode);
+                    assert_eq!(
+                        tagged.is_ok(),
+                        map.is_ok(),
+                        "{limits:?}: tag {tagged:?} map {map:?}"
+                    );
+                    if let (Ok(tagged), Ok(map)) = (tagged, map) {
+                        assert_eq!(tagged, map);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `to_string` renders a typed backoff as the gateway's YAML tag, and only
+/// YAML: the same value stays a one-key map in JSON (Admin API bodies, diffs).
+#[test]
+fn typed_backoff_renders_as_a_tag_in_yaml_only() {
+    use gitforgeops::config::schema::BackoffStrategy;
+
+    let fixed = BackoffStrategy::Fixed { delay_ms: 100 };
+    let exponential = BackoffStrategy::Exponential {
+        base_ms: 50,
+        max_ms: 5000,
+    };
+    assert_eq!(
+        serde_json::to_value(&fixed).unwrap(),
+        json!({"fixed": {"delay_ms": 100}})
+    );
+    assert_eq!(
+        serde_json::to_value(&exponential).unwrap(),
+        json!({"exponential": {"base_ms": 50, "max_ms": 5000}})
+    );
+    for (value, tag, expected) in [
+        (
+            &fixed,
+            "!fixed",
+            json!({"backoff": {"fixed": {"delay_ms": 100}}}),
+        ),
+        (
+            &exponential,
+            "!exponential",
+            json!({"backoff": {"exponential": {"base_ms": 50, "max_ms": 5000}}}),
+        ),
+    ] {
+        let rendered = yaml::to_string(&json_wrapper(value)).unwrap();
+        assert!(
+            rendered.starts_with(&format!("backoff: {tag}")),
+            "{rendered}"
+        );
+        let gateway: serde_yaml::Value = serde_yaml::from_str(&rendered).unwrap();
+        assert_eq!(gateway_json(gateway), expected, "{rendered}");
+    }
+
+    fn json_wrapper(
+        backoff: &BackoffStrategy,
+    ) -> std::collections::BTreeMap<&'static str, &BackoffStrategy> {
+        std::collections::BTreeMap::from([("backoff", backoff)])
+    }
+}
+
+/// The tag form is for the YAML render's own serializer only: JSON a
+/// `Serialize` impl produces while the render runs keeps the one-key map, even
+/// through a writer whose type names the render's serializer, and so does an
+/// independent `serde_saphyr` render.
+#[test]
+fn json_serialized_during_a_yaml_render_keeps_the_backoff_map() {
+    use gitforgeops::config::schema::BackoffStrategy;
+
+    struct EmbedsJson(BackoffStrategy);
+    impl serde::Serialize for EmbedsJson {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let json = serde_json::to_string(&self.0).map_err(serde::ser::Error::custom)?;
+            let value = serde_json::to_value(&self.0).map_err(serde::ser::Error::custom)?;
+            let mut writer = Sink::<S>(Vec::new(), std::marker::PhantomData);
+            serde_json::to_writer(&mut writer, &self.0).map_err(serde::ser::Error::custom)?;
+            let written = String::from_utf8(writer.0).map_err(serde::ser::Error::custom)?;
+            let saphyr = serde_saphyr::to_string(&self.0).map_err(serde::ser::Error::custom)?;
+            let mut map = serde::Serializer::serialize_map(serializer, Some(5))?;
+            serde::ser::SerializeMap::serialize_entry(&mut map, "json", &json)?;
+            serde::ser::SerializeMap::serialize_entry(&mut map, "value", &value)?;
+            serde::ser::SerializeMap::serialize_entry(&mut map, "writer", &written)?;
+            serde::ser::SerializeMap::serialize_entry(&mut map, "saphyr", &saphyr)?;
+            serde::ser::SerializeMap::serialize_entry(&mut map, "typed", &self.0)?;
+            serde::ser::SerializeMap::end(map)
+        }
+    }
+    /// A writer whose type carries the enclosing serializer's type.
+    struct Sink<T>(Vec<u8>, std::marker::PhantomData<T>);
+    impl<T> std::io::Write for Sink<T> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let rendered = yaml::to_string(&EmbedsJson(BackoffStrategy::Fixed { delay_ms: 7 })).unwrap();
+    let read: serde_yaml::Value = serde_yaml::from_str(&rendered).unwrap();
+    assert_eq!(
+        gateway_json(read),
+        json!({
+            "json": "{\"fixed\":{\"delay_ms\":7}}",
+            "value": {"fixed": {"delay_ms": 7}},
+            "writer": "{\"fixed\":{\"delay_ms\":7}}",
+            "saphyr": "fixed:\n  delay_ms: 7\n",
+            "typed": {"fixed": {"delay_ms": 7}},
+        }),
+        "{rendered}"
+    );
+    assert!(rendered.contains("typed: !fixed"), "{rendered}");
 }

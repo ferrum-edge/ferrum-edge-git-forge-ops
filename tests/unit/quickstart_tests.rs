@@ -303,3 +303,44 @@ fn the_bootstrap_explicitly_protects_production_before_secrets_are_set() {
         "operators must verify the protected environment was reconciled before installing secrets"
     );
 }
+
+#[test]
+fn the_guides_sample_apply_output_shows_the_convergence_line_the_pinned_gateway_produces() {
+    // The apply mints a namespace-scoped admin token, and Ferrum Edge v0.9.16
+    // and later (the pinned release included) answer the fleet-global
+    // `GET /cluster` with 403 for it. The quickstart once showed a node-count
+    // summary that this pairing can never print, so a first-time operator saw
+    // a different line and suspected a failed convergence (issue #804).
+    //
+    // The whole sample block is compared byte for byte, from the sentence that
+    // introduces it through its closing fence, as the copyable fixtures are:
+    // a partial match could be satisfied by prose or a neighbouring block.
+    let raw = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/quickstart.md"),
+    )
+    .expect("read docs/quickstart.md");
+    let expected = format!(
+        "Once approved, a successful run prints, among other lines:\n\n\
+         ```\n\
+         Triggering commit: 4f2c…\n\
+         Protected main HEAD: 4f2c…\n\
+         ...\n\
+         Allocated 1 credential slot(s):\n\
+         \x20 ferrum/orders-client/keyauth/key -> @you (ssh SHA256:…)\n\
+         Applied: 4 created, 0 updated, 0 deleted, 0 deletes deferred, 0 unmanaged skipped, 0 spec-owned skipped\n\
+         {}\n\
+         ...\n\
+         Pushed state on attempt 1.\n\
+         ```\n",
+        gitforgeops::http_client::CONVERGENCE_NAMESPACE_BOUNDED
+    );
+    assert_eq!(
+        raw.matches(&expected).count(),
+        1,
+        "step 8's sample apply output must be exactly this block:\n{expected}"
+    );
+    assert!(
+        !raw.contains("convergence: mode="),
+        "the guide must not promise a cluster summary the scoped token cannot read"
+    );
+}
