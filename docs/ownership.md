@@ -78,16 +78,20 @@ for it, in the namespace its `FERRUM_NAMESPACE` names, which must be the
 gateway's proxy namespace. Those rows are not in your repository, so
 GitForgeOps classifies them as unmanaged unless its ledger records them.
 
-- **`shared` mode** leaves alone every undeclared row its ledger does not
-  record and lists it under unmanaged resources. Use `shared` for any
+- **`shared` mode** never itself deletes an undeclared row its ledger does
+  not record; it lists it under unmanaged resources. Use `shared` for any
   namespace another tool provisions into. A row this repository applied or
   adopted earlier (in exclusive mode, for example) stays in the ledger after
   its declaration is removed, and shared mode then deletes it: for an
-  existing deployment, follow step 4 below. One Edge side effect remains in
-  either mode: whenever an apply updates or deletes a proxy, Edge itself
-  removes every `proxy_group` config in that namespace that no proxy
-  references, an operator's deliberately unattached one included. No plan
-  shows this.
+  existing deployment, follow step 4 below. In either mode, Edge also
+  cleans up rows on its own when an apply updates or deletes a proxy, and no
+  plan shows it. For example, it removes every `proxy_group` config in the
+  namespace that no proxy references, and can remove an upstream (other than
+  a spec-owned one) that the change leaves without a reference, an
+  operator's deliberately unattached config or upstream included. Before
+  applying, look for unattached `proxy_group` configs in the namespace and
+  check each proxy `MODIFY` or `DELETE` for an `upstream_id` it stops
+  referencing.
 - **`exclusive` mode** prunes them on the next apply, like any other
   undeclared row that is eligible for pruning (rows an API spec import owns are
   kept unless the apply passes `--confirm-api-spec-deletion`; see
@@ -205,8 +209,8 @@ To run GitForgeOps next to Nexus on one gateway:
    Before the switch merges, also take a full Edge backup of the namespace
    (its database, or `GET /backup` with `X-Ferrum-Namespace` set to it, no
    `resources` filter, and no `X-Data-Source: cached` on the response), so
-   an unattached `proxy_group` config that the first shared apply's proxy
-   writes sweep away can be recreated.
+   rows Edge cleans up as a side effect of the first shared apply's proxy
+   writes (above) can be recreated.
 5. Before switching a namespace from `shared` to `exclusive`, run the plan
    with the new setting as in step 3. Then check every `DELETE` against the
    live rows, not only the attributed ones: a `[provisioned-by: <tool>]`

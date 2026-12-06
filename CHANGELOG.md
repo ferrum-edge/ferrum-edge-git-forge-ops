@@ -37,22 +37,23 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `.gitforgeops/config.example.yaml` state that a namespace Ferrum Nexus (or
   another tool) provisions into must use `shared` ownership with `incremental`
   apply, explain why the prune guard does not catch it, that Edge itself
-  sweeps unreferenced `proxy_group` configs whenever an apply writes a proxy
-  (so take a full namespace backup before switching to shared), that a Nexus
-  API with `routes` enforcement keeps its spec-owned proxy but loses its
-  authentication and access-control configs (so it serves without them until
-  taken down), that a `full_replace` apply leaves a refused namespace
-  untouched but keeps the namespaces it restored before it, when deleted Nexus
-  client consumers lose their credentials (repair) and what a point-in-time
-  Edge backup restore rolls back (the namespace its `X-Ferrum-Namespace`
-  header selects, or every namespace for a database restore) and that the
-  restore scope's writers stay paused until reconciled, how to check a switch
-  to exclusive against a live plan with the apply's namespace scope, the
-  ledger, declaration and plan checks (after draining older applies) before
-  any switch to shared merges, how to recover (blocking every route of the
-  namespace first) without letting the post-merge apply delete what is being
-  restored, and that a restore brings back rows retired since the snapshot
-  (#808; Nexus side: ferrum-edge/ferrum-nexus#790).
+  cleans up rows such as unreferenced `proxy_group` configs and orphaned
+  upstreams when an apply updates or deletes a proxy (so take a full namespace
+  backup before switching to shared), that a Nexus API with `routes`
+  enforcement keeps its spec-owned proxy but loses its authentication and
+  access-control configs (so it serves without them until taken down), that a
+  `full_replace` apply leaves a refused namespace untouched but keeps the
+  namespaces it restored before it, when deleted Nexus client consumers lose
+  their credentials (repair) and what a point-in-time Edge backup restore
+  rolls back (the namespace its `X-Ferrum-Namespace` header selects, or every
+  namespace for a database restore) and that the restore scope's writers stay
+  paused until reconciled, how to check a switch to exclusive against a live
+  plan with the apply's namespace scope, the ledger, declaration and plan
+  checks (after draining older applies) before any switch to shared merges,
+  how to recover (blocking every route of the namespace first) without letting
+  the post-merge apply delete what is being restored, and that a restore
+  brings back rows retired since the snapshot (#808; Nexus side:
+  ferrum-edge/ferrum-nexus#790).
 - The foreign-deletion warning (terminal, JSON and review) and each attributed
   preview line withhold a label whose text next to its count or delimiters
   would match a registered secret, instead of the display sink withholding the
