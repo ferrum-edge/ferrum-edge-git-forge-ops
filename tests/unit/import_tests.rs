@@ -4131,3 +4131,93 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
     );
     assert!(!output.exists());
 }
+
+/// A gateway file that shares one retry policy between proxies through an
+/// anchor imports like the gateway loads it, with the `!fixed` backoff tag
+/// inside the anchored policy; the same alias into an opaque plugin config,
+/// where the gateway does not read the tag as a backoff, is refused.
+#[test]
+fn file_import_reads_a_shared_retry_policy_with_a_tagged_backoff() {
+    let proxy = |id: &str, retry: &str| {
+        format!(
+            "- id: {id}\n  listen_path: /{id}\n  backend_scheme: http\n  \
+             backend_host: 127.0.0.1\n  backend_port: 9101\n  retry: {retry}\n"
+        )
+    };
+    let shared = format!(
+        "proxies:\n{}{}",
+        proxy(
+            "first",
+            "&policy\n    max_retries: 2\n    backoff: !fixed {delay_ms: 250}"
+        ),
+        proxy("second", "*policy"),
+    );
+    let source_dir = tempfile::tempdir().unwrap();
+    let source = source_dir.path().join("gateway.yaml");
+    std::fs::write(&source, &shared).unwrap();
+    let output = source_dir.path().join("resources");
+    let result = gitforgeops::import::from_file::import_from_file(
+        &source,
+        &output,
+        None,
+        &strict_passthrough(),
+        &[],
+    )
+    .unwrap_or_else(|error| panic!("{error}\n{shared}"));
+    assert_eq!(result.proxies, 2);
+    let resources = gitforgeops::config::load_resources(&output).unwrap();
+    let mut backoffs = resources
+        .iter()
+        .filter_map(|(_, resource)| match resource {
+            Resource::Proxy { spec } => Some((
+                spec.id.clone(),
+                serde_json::to_value(spec.retry.as_ref().unwrap()).unwrap(),
+            )),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    backoffs.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(backoffs.len(), 2);
+    for (id, retry) in backoffs {
+        assert_eq!(retry["max_retries"], 2, "{id}");
+        assert_eq!(
+            retry["backoff"],
+            serde_json::json!({"fixed": {"delay_ms": 250}}),
+            "{id}"
+        );
+    }
+
+    for (destination, refused) in [
+        (
+            "plugin config",
+            format!(
+                "proxies:\n{}plugin_configs:\n- id: copied\n  plugin_name: cors\n  \
+                 scope: global\n  config:\n    retry: *policy\n",
+                proxy("first", "&policy\n    backoff: !fixed {delay_ms: 250}"),
+            ),
+        ),
+        (
+            "proxy field",
+            format!(
+                "proxies:\n{}{}",
+                proxy("first", "&policy\n    backoff: !fixed {delay_ms: 250}"),
+                proxy("second", "{other: *policy}"),
+            ),
+        ),
+    ] {
+        let source = source_dir.path().join("refused.yaml");
+        std::fs::write(&source, &refused).unwrap();
+        let output = source_dir
+            .path()
+            .join(format!("refused-{}", destination.len()));
+        gitforgeops::import::from_file::import_from_file(
+            &source,
+            &output,
+            None,
+            &strict_passthrough(),
+            &[],
+        )
+        .expect_err(destination);
+        assert!(!output.exists(), "{destination}");
+    }
+}

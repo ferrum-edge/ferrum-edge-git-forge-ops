@@ -74,6 +74,25 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   can). Viewer drift checks still treat each `key` as the fingerprinted site
   Edge's `/config/export` makes it.
 
+- A Proxy with a `retry` block now validates, plans, applies and exports
+  against the pinned Ferrum Edge v1.0.1 (#800). The gateway's YAML loader
+  reads `retry.backoff` only in YAML tag form (`!fixed {delay_ms: …}`,
+  `!exponential {base_ms: …, max_ms: …}`) and refused the one-key map
+  gitforgeops wrote, so `validate`, `plan` and file-mode `apply` failed and
+  `export` wrote a document `ferrum-edge validate` rejected, even for a
+  `retry` block that omitted `backoff`. The YAML gitforgeops hands the
+  gateway (the validator's spec, `export` and the file-mode document) now
+  writes the tag form; JSON (Admin API bodies, diffs) keeps the map. A
+  `kind: Proxy` resource or overlay file (at `spec.retry.backoff`) and
+  `import --from-file` (at `proxies[N].retry.backoff`) also accept the tag
+  form, so Edge-documented YAML and gitforgeops' own export import cleanly;
+  the imported tree keeps the map form. Everywhere else the tags are still
+  refused, and an alias (of a tagged backoff, or of a `retry` policy or proxy
+  holding one) is accepted only where each copied tag lands at another
+  proxy's `retry.backoff`. A new real-validator test (`GITFORGEOPS_TEST_EDGE_BINARY`) covers
+  `validate`, `plan`, file-mode `apply`, `ferrum-edge validate` on the
+  published document and the import round trip.
+
 ## [1.0.1] - 2026-12-05
 
 ### Changed

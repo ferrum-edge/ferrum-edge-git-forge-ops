@@ -203,16 +203,23 @@ pub(crate) fn resource_kind(resource: &Resource) -> &'static str {
 /// non-string keys, application tags, non-finite floats — instead of
 /// rewriting it: the opaque islands gitforgeops carries verbatim (a
 /// `PluginConfig.config`, a `Consumer.credentials` entry, a mesh workload)
-/// are JSON values on the far side of this call.
+/// are JSON values on the far side of this call. The one exception is a
+/// Proxy's retry backoff: the gateway's `!fixed` / `!exponential` tag at
+/// `spec.retry.backoff` of a `kind: Proxy` resource or overlay is composed as
+/// the one-key map the typed field reads ([`crate::yaml::BackoffTags`]); the
+/// tags are still refused everywhere else, opaque islands included.
 pub(crate) fn yaml_file_value(
     contents: &str,
     path: &Path,
 ) -> crate::error::Result<serde_json::Value> {
-    crate::yaml::parse_value(contents, crate::yaml::RESOURCE_LIMITS).map_err(|source| {
-        crate::error::Error::YamlParse {
-            path: path.to_path_buf(),
-            source,
-        }
+    crate::yaml::parse_value_with(
+        contents,
+        crate::yaml::RESOURCE_LIMITS,
+        crate::yaml::BackoffTags::ProxyResource,
+    )
+    .map_err(|source| crate::error::Error::YamlParse {
+        path: path.to_path_buf(),
+        source,
     })
 }
 
