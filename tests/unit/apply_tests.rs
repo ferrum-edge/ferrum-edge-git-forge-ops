@@ -6602,3 +6602,182 @@ async fn incremental_apply_rewrites_a_row_with_external_identity_trigger_predica
     assert_eq!(body["trigger"], trigger);
     assert_eq!(body["enabled"], false);
 }
+
+/// #803: a `full_replace` run reports the change set the diff found (what
+/// `plan` previews), not every row the restore payload carries. A pruned
+/// unmanaged row counts as deleted, and an in-sync re-run reports nothing.
+#[tokio::test]
+async fn full_replace_reports_the_planned_changes_not_the_payload_size() {
+    let live_proxy = |id: &str| proxy(id, "team-alpha", None);
+    let mut changed = live_proxy("changed");
+    changed.backend_port = 9090;
+    let desired = GatewayConfig {
+        proxies: vec![live_proxy("kept"), changed.clone()],
+        upstreams: vec![upstream("repo-upstream", "team-alpha")],
+        ..Default::default()
+    };
+    let live = GatewayConfig {
+        proxies: vec![
+            live_proxy("kept"),
+            live_proxy("changed"),
+            live_proxy("manual"),
+        ],
+        ..Default::default()
+    };
+    let in_sync = GatewayConfig {
+        proxies: vec![live_proxy("kept"), changed],
+        upstreams: vec![upstream("repo-upstream", "team-alpha")],
+        ..Default::default()
+    };
+
+    for (actual, expected) in [(live, (1, 1, 1)), (in_sync, (0, 0, 0))] {
+        let (url, requests) = spawn_recording_gateway(vec![
+            ("GET /health".into(), 200, HEALTHY.into(), vec![]),
+            (
+                "POST /restore?confirm=true".into(),
+                200,
+                "{}".into(),
+                vec![],
+            ),
+        ]);
+        let client = stub_client(url);
+        let actuals = BTreeMap::from([("team-alpha".to_string(), actual)]);
+        let result = apply_api(
+            &desired,
+            &client,
+            &["team-alpha".to_string()],
+            OwnershipScope::Exclusive,
+            Some(&actuals),
+            Some(&BTreeMap::from([(
+                "team-alpha".to_string(),
+                gitforgeops::http_client::BackupExtras::default(),
+            )])),
+            &ApplyOptions {
+                strategy: gitforgeops::config::ApplyStrategy::FullReplace,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("the namespace restores");
+
+        assert_eq!(
+            (result.created, result.updated, result.deleted),
+            expected,
+            "{result:?}"
+        );
+        assert_eq!(result.fully_replaced_namespaces, vec!["team-alpha"]);
+        assert!(
+            requests
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|request| request.contains("POST /restore")),
+            "the namespace is still restored"
+        );
+    }
+}
+
+/// #803: with `--confirm-api-spec-deletion` the restore prunes the live
+/// spec-owned graph, and the run reports those rows as deleted; without it
+/// the restore carries them over and they are not changes.
+#[tokio::test]
+async fn full_replace_counts_confirmed_spec_owned_prunes_as_deleted() {
+    let desired = GatewayConfig {
+        upstreams: vec![upstream("repo-upstream", "team-alpha")],
+        ..Default::default()
+    };
+    let live = GatewayConfig {
+        proxies: vec![proxy("spec-proxy", "team-alpha", Some("spec-a"))],
+        upstreams: vec![upstream("repo-upstream", "team-alpha")],
+        ..Default::default()
+    };
+    for (confirm, route, expected) in [
+        (
+            true,
+            "POST /restore?confirm=true&confirm_api_spec_deletion=true",
+            (0, 0, 1),
+        ),
+        (false, "POST /restore?confirm=true", (0, 0, 0)),
+    ] {
+        let (url, _requests) = spawn_recording_gateway(vec![
+            ("GET /health".into(), 200, HEALTHY.into(), vec![]),
+            (route.into(), 200, "{}".into(), vec![]),
+        ]);
+        let client = stub_client(url);
+        let result = apply_api(
+            &desired,
+            &client,
+            &["team-alpha".to_string()],
+            OwnershipScope::Exclusive,
+            Some(&BTreeMap::from([("team-alpha".to_string(), live.clone())])),
+            Some(&BTreeMap::from([(
+                "team-alpha".to_string(),
+                spec_extras(&["spec-a"]),
+            )])),
+            &ApplyOptions {
+                strategy: gitforgeops::config::ApplyStrategy::FullReplace,
+                confirm_api_spec_deletion: confirm,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("the namespace restores");
+        assert_eq!(
+            (result.created, result.updated, result.deleted),
+            expected,
+            "confirm={confirm}: {result:?}"
+        );
+        assert!(result.errors.is_empty(), "{result:?}");
+        assert_eq!(result.fully_replaced_namespaces, vec!["team-alpha"]);
+    }
+}
+
+/// #803: the counts are the diff's, measured before the restore. A
+/// difference the gateway normalizes on write (here a host name's case) is
+/// an update every run, exactly as `plan` lists it.
+#[tokio::test]
+async fn full_replace_counts_a_gateway_normalized_difference_as_plan_shows_it() {
+    let mut desired_proxy = proxy("upper", "team-alpha", None);
+    desired_proxy.backend_host = "LOCALHOST".to_string();
+    let mut live_proxy = desired_proxy.clone();
+    live_proxy.backend_host = "localhost".to_string();
+    let desired = GatewayConfig {
+        proxies: vec![desired_proxy],
+        ..Default::default()
+    };
+    let live = GatewayConfig {
+        proxies: vec![live_proxy],
+        ..Default::default()
+    };
+    let planned = gitforgeops::diff::compute_diff(&desired, &live).expect("the diff computes");
+    let (url, _requests) = spawn_recording_gateway(vec![
+        ("GET /health".into(), 200, HEALTHY.into(), vec![]),
+        (
+            "POST /restore?confirm=true".into(),
+            200,
+            "{}".into(),
+            vec![],
+        ),
+    ]);
+    let client = stub_client(url);
+    let result = apply_api(
+        &desired,
+        &client,
+        &["team-alpha".to_string()],
+        OwnershipScope::Exclusive,
+        Some(&BTreeMap::from([("team-alpha".to_string(), live)])),
+        Some(&BTreeMap::from([(
+            "team-alpha".to_string(),
+            gitforgeops::http_client::BackupExtras::default(),
+        )])),
+        &ApplyOptions {
+            strategy: gitforgeops::config::ApplyStrategy::FullReplace,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("the namespace restores");
+    assert_eq!(planned.len(), 1, "{planned:?}");
+    assert_eq!((result.created, result.updated, result.deleted), (0, 1, 0));
+    assert_eq!(result.fully_replaced_namespaces, vec!["team-alpha"]);
+}

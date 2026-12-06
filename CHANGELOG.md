@@ -202,6 +202,20 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `validate`, `plan`, file-mode `apply`, `ferrum-edge validate` on the
   published document and the import round trip.
 
+- A `full_replace` apply now reports the changes its restore made (#803). It
+  printed every desired row as created and nothing as updated or deleted, so
+  a run that pruned an unmanaged row said `0 deleted`, and an in-sync re-run
+  said `4 created` again. The created, updated and deleted counts now come
+  from the exclusive-scope diff between the run's desired configuration
+  (after credential allocation) and the snapshot the restore is fenced to,
+  the comparison `plan` previews, so an in-sync re-run reports
+  `0 created, 0 updated, 0 deleted`. `plan` can show less where it cannot
+  resolve a brokered credential. With `apply --confirm-api-spec-deletion`,
+  the spec-owned rows the restore prunes also count as deleted (`plan` lists
+  them as spec-owned). A difference the gateway normalizes away on write
+  still counts as updated, as `plan` still shows it. The restore itself is
+  unchanged.
+
 ## [1.0.1] - 2026-12-05
 
 ### Changed

@@ -700,6 +700,36 @@ struct PreparedApply<'a> {
 struct PreparedFullReplace {
     config: GatewayConfig,
     extras: BackupExtras,
+    /// What the restore changes, from the exclusive-scope diff against the
+    /// same snapshot the restore is fenced to: the run's reported counts.
+    changes: RestoreChanges,
+}
+
+/// Rows a namespace restore creates, updates and deletes, counted from the
+/// diff that justified it: this run's desired configuration (credentials
+/// resolved) against the snapshot the restore is fenced to, the comparison
+/// `plan` previews (`plan` leaves unresolved credentials out of it). `/restore`
+/// rewrites every row it carries, but a row the diff found identical is not
+/// a change, and a live row the payload omits is a delete.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct RestoreChanges {
+    created: usize,
+    updated: usize,
+    deleted: usize,
+}
+
+impl RestoreChanges {
+    fn from_diff(diff: &crate::diff::DiffResult) -> Self {
+        let mut changes = Self::default();
+        for resource in &diff.diffs {
+            match resource.action {
+                DiffAction::Add => changes.created += 1,
+                DiffAction::Modify => changes.updated += 1,
+                DiffAction::Delete => changes.deleted += 1,
+            }
+        }
+        changes
+    }
 }
 
 /// Namespaces an apply will refuse to write, keyed to the refusal it will
@@ -1031,15 +1061,7 @@ async fn apply_prepared(
                     ));
                     break;
                 };
-                match apply_full_replace(
-                    full_replace,
-                    client,
-                    namespace,
-                    &desired_namespace,
-                    options,
-                )
-                .await
-                {
+                match apply_full_replace(full_replace, client, namespace, options).await {
                     Ok(r) => r,
                     Err(e) if is_fatal(&e) => {
                         aggregate.fatal_error = Some(format!("[{namespace}] {e}"));
@@ -1238,6 +1260,20 @@ async fn prepare_apply<'a>(
                 ))
             })?;
             ensure_restore_sections_supported(namespace, live_extras)?;
+            // The preview's options: with `--confirm-api-spec-deletion` the
+            // restore also prunes the spec-owned rows, and they are deletes.
+            let changes = if options.confirm_api_spec_deletion {
+                RestoreChanges::from_diff(&compute_diff_with_options(
+                    &desired_namespace,
+                    actual,
+                    OwnershipScope::Exclusive,
+                    DiffOptions {
+                        prune_spec_owned: true,
+                    },
+                )?)
+            } else {
+                RestoreChanges::from_diff(&diff)
+            };
             let full_replace = prepare_full_replace(
                 &desired_namespace,
                 actual,
@@ -1245,6 +1281,7 @@ async fn prepare_apply<'a>(
                 namespace,
                 options,
                 require_evidence,
+                changes,
             )?;
             // The restore body re-creates every row it carries, including the
             // live spec-owned rows `preserve_spec_owned_graph` copied in. Those
@@ -1620,6 +1657,7 @@ fn prepare_full_replace(
     namespace: &str,
     options: &ApplyOptions,
     require_evidence: bool,
+    changes: RestoreChanges,
 ) -> crate::error::Result<PreparedFullReplace> {
     let conditional = live_extras.conditional.clone();
     if require_evidence
@@ -1648,6 +1686,7 @@ fn prepare_full_replace(
                 conditional,
                 ..BackupExtras::default()
             },
+            changes,
         });
     }
 
@@ -1665,6 +1704,7 @@ fn prepare_full_replace(
             conditional,
             ..BackupExtras::default()
         },
+        changes,
     })
 }
 
@@ -1672,7 +1712,6 @@ async fn apply_full_replace(
     prepared: &PreparedFullReplace,
     client: &AdminClient,
     namespace: &str,
-    desired: &GatewayConfig,
     options: &ApplyOptions,
 ) -> crate::error::Result<ApplyResult> {
     client
@@ -1684,11 +1723,18 @@ async fn apply_full_replace(
         )
         .await?;
 
+    // Report the change set the diff found, not every row the payload
+    // carries: an in-sync namespace restores with nothing created, and a live
+    // row the payload omits counts as deleted.
+    let RestoreChanges {
+        created,
+        updated,
+        deleted,
+    } = prepared.changes;
     Ok(ApplyResult {
-        created: desired.proxies.len()
-            + desired.consumers.len()
-            + desired.upstreams.len()
-            + desired.plugin_configs.len(),
+        created,
+        updated,
+        deleted,
         // /restore is atomic for the namespace — on success, the entire
         // namespace's desired state is live. cmd_apply rebuilds
         // state.resources for this namespace from `desired` without per-op
