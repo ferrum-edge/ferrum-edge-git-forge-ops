@@ -290,8 +290,7 @@ rotation delivery; the refusal names the resource and field path (for example
 `Consumer ferrum/app credentials.keyauth[0].key`), never the value; a location
 that repeats any credential in the same snapshot is withheld. An empty
 live leaf has nothing to protect and is skipped. A short live value that only
-the key-name heuristics flag (a `*key` field such as a `request_transformer`
-header name, a header-map value, a Kafka producer property not named like a
+the key-name heuristics flag (a header-map value, a Kafka producer property not named like a
 credential, a custom plugin's secret-looking field) may be an ordinary setting: it is not registered and
 does not refuse the run. Operator-chosen values Ferrum Edge redacts without
 requiring them to be secret (a `request_transformer` rule value, a
