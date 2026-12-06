@@ -83,7 +83,11 @@ GitForgeOps classifies them as unmanaged unless its ledger records them.
   namespace another tool provisions into. A row this repository applied or
   adopted earlier (in exclusive mode, for example) stays in the ledger after
   its declaration is removed, and shared mode then deletes it: for an
-  existing deployment, follow step 4 below.
+  existing deployment, follow step 4 below. One Edge side effect remains in
+  either mode: whenever an apply updates or deletes a proxy, Edge itself
+  removes every `proxy_group` config in that namespace that no proxy
+  references, an operator's deliberately unattached one included. No plan
+  shows this.
 - **`exclusive` mode** prunes them on the next apply, like any other
   undeclared row that is eligible for pruning (rows an API spec import owns are
   kept unless the apply passes `--confirm-api-spec-deletion`; see
@@ -197,6 +201,12 @@ To run GitForgeOps next to Nexus on one gateway:
    - **Plan:** run `gitforgeops plan --env <env>` on the branch as in step 3
      and check that it shows no `DELETE`, `MODIFY` or adoption of a Nexus
      row.
+
+   Before the switch merges, also take a full Edge backup of the namespace
+   (its database, or `GET /backup` with `X-Ferrum-Namespace` set to it, no
+   `resources` filter, and no `X-Data-Source: cached` on the response), so
+   an unattached `proxy_group` config that the first shared apply's proxy
+   writes sweep away can be recreated.
 5. Before switching a namespace from `shared` to `exclusive`, run the plan
    with the new setting as in step 3. Then check every `DELETE` against the
    live rows, not only the attributed ones: a `[provisioned-by: <tool>]`
