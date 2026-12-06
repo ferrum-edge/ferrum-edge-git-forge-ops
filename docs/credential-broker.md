@@ -483,7 +483,15 @@ value is allocated:
    access yet.
 2. If a recipient is configured, find their first age-compatible SSH key
    (Ed25519 or RSA) from `GET /users/{login}/keys`, 100 keys per page, at most
-   20 pages. This lookup runs once per apply. Encrypt each new value locally
+   20 pages. This lookup runs once per apply. It authenticates with the
+   workflow's `GITHUB_TOKEN` when one is set (the bundled workflows bind it;
+   in `apply-on-merge.yml` it is the job token that also posts the delivery
+   comment, so it carries `pull-requests: write`, and it is sent only to
+   GitHub's own key endpoint), never with the provisioner token; without one it is anonymous, and
+   GitHub's anonymous limit of 60 requests per hour is shared by every process
+   behind the same egress IP. A token GitHub refuses (401, or a 403 that is not
+   a rate limit) falls back to the anonymous lookup, and an exhausted rate
+   limit is reported with when to retry. Encrypt each new value locally
    with age to that key and hold the ciphertext; nothing is posted yet. An
    incomplete search, a recipient with no compatible key or an encryption
    error aborts here, before any secret is written. With no recipient, this
@@ -623,7 +631,9 @@ age -d -i ~/.ssh/id_ed25519 < assembled-production.age > assembled.yaml
 
 Access is controlled by the environment's protection rules. If the actor has
 no compatible SSH key on GitHub, materialization fails and points to
-<https://github.com/settings/keys>.
+<https://github.com/settings/keys>. The key lookup uses the workflow's
+read-only `GITHUB_TOKEN`, as allocation uses the apply job's; run by hand, set `GITHUB_TOKEN`
+to avoid the anonymous rate limit.
 
 ### Supported hosts
 

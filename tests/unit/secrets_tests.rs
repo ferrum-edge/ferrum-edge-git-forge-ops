@@ -5699,6 +5699,7 @@ async fn allocator_refusals_leave_network_and_shards_untouched() {
             "staging",
             "synthetic-token",
             Some("recipient"),
+            None,
             &slot,
             32,
             &mut shards,
@@ -5734,6 +5735,7 @@ async fn allocator_refusals_leave_network_and_shards_untouched() {
         "staging",
         "synthetic-token",
         Some("recipient"),
+        None,
         &report,
         &mut shards,
         &mut count,
@@ -6292,7 +6294,7 @@ async fn ssh_key_discovery_follows_pages_until_the_first_compatible_recipient() 
             .timeout(std::time::Duration::from_secs(5))
             .build()
             .unwrap();
-        let (_, fingerprint) = fetch_ssh_recipient(&client, &endpoint)
+        let (_, fingerprint) = fetch_ssh_recipient(&client, &endpoint, None)
             .await
             .unwrap()
             .unwrap();
@@ -6324,7 +6326,7 @@ async fn ssh_key_discovery_distinguishes_exhaustion_from_the_page_cap() {
             .timeout(std::time::Duration::from_secs(5))
             .build()
             .unwrap();
-        let result = fetch_ssh_recipient(&client, &endpoint).await;
+        let result = fetch_ssh_recipient(&client, &endpoint, None).await;
         if expected_error {
             let error = result.expect_err("incomplete discovery must fail");
             assert!(error.to_string().contains("pagination safety cap"));
