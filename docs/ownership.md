@@ -169,9 +169,14 @@ To run GitForgeOps next to Nexus on one gateway:
    An `exclusive` environment must not list that namespace in
    `ownership.namespaces` (and then cannot declare resources in it); owning
    other namespaces exclusively is safe.
-2. Do not declare a resource Nexus created (its live row carries
-   `provisioned-by: ferrum-nexus`). A declared row is reconciled to the
-   repository's version, which overwrites what Nexus deployed.
+2. Do not declare a resource Nexus created. A declared row is reconciled to
+   the repository's version, which overwrites what Nexus deployed. Identify
+   Nexus rows by the gateway ids Nexus stores (the portal inventory in
+   Nexus's
+   [runbook](https://github.com/ferrum-edge/ferrum-nexus/blob/main/docs/operations.md#sharing-the-namespace-with-gitforgeops)),
+   not only by the `provisioned-by: ferrum-nexus` label: the label is an
+   attribution hint that an Admin API update can remove. Every "Nexus row"
+   check in steps 4 and 5 uses those ids.
 3. Run every plan you rely on below against the gateway with the scope the
    apply will have: the same environment, gateway and credentials, and the
    same namespace selection. The bundled workflow sets no namespace filter,
