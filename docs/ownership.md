@@ -173,8 +173,8 @@ To run GitForgeOps next to Nexus on one gateway:
    the repository's version, which overwrites what Nexus deployed. Identify
    Nexus rows with the portal inventory and matching rules in Nexus's
    [runbook](https://github.com/ferrum-edge/ferrum-nexus/blob/main/docs/operations.md#sharing-the-namespace-with-gitforgeops)
-   (the gateway ids Nexus stores, and for a consumer whose id it did not
-   record, the consumer's live username), not only by the
+   (the gateway ids Nexus stores, and any consumer whose live username
+   matches a `ferrum_username` Nexus stores), not only by the
    `provisioned-by: ferrum-nexus` label: the label is an attribution hint
    that an Admin API update can remove. Every "Nexus row" check in steps 4
    and 5 uses those rules.
@@ -250,8 +250,12 @@ If an exclusive apply already deleted Nexus rows:
    to `shared` with `incremental` apply as in step 4 above (drain the old
    applies, run the three checks, merge), and confirm the first apply after
    the merge ran with the shared configuration.
-3. If you have an Edge backup taken before the prune and the Nexus backup
-   taken with it, restoring the pair is a
+3. If consumers were deleted and you have an Edge backup taken before the
+   prune, with the Nexus backup taken with it, that holds the credentials
+   clients use now, restoring the pair is the only way to keep those
+   credentials working. A backup brings back only the consumers and
+   credentials it contains: a consumer created, or a key rotated, after it
+   was taken stays lost. Restoring the pair is a
    point-in-time rollback, and its scope depends on the method: Edge's
    `POST /restore?confirm=true` replaces the whole namespace the request
    selects, so send it, and the `GET /backup` it restores, with
@@ -275,7 +279,8 @@ If an exclusive apply already deleted Nexus rows:
    shared mode lists them as unmanaged and leaves them live. Compare the
    restored inventory, unmanaged rows included, with what should exist, and
    delete retired rows again.
-4. Otherwise follow the repair in Nexus's runbook (linked in step 1): the
+4. Otherwise (no consumer deleted, or no backup holding the current
+   credentials), follow the repair in Nexus's runbook (linked in step 1): the
    gateway repair, then "Restore gateway deployment" per API, reconciliation
    scans that report `complete`, and a test of each API through Edge before
    reopening it. The repair revokes the credentials of every consumer it

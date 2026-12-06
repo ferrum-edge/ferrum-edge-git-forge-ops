@@ -50,7 +50,7 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   paused until reconciled, how to check a switch to exclusive against a live
   plan with the apply's namespace scope, the ledger, declaration and plan
   checks (identifying Nexus rows with Nexus's inventory rules, ids and the
-  consumer username fallback, not the label alone, and settling operator group
+  consumer username match, not the label alone, and settling operator group
   memberships and upstreams on repository proxies in Git; after draining older
   applies) before any switch to shared merges, how to recover (blocking every
   route of the namespace first) without letting the post-merge apply delete
