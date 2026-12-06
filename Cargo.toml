@@ -5,7 +5,24 @@ edition = "2021"
 description = "GitOps workflow for managing Ferrum Edge gateway configuration via pull requests"
 license = "PolyForm-Noncommercial-1.0.0"
 repository = "https://github.com/ferrum-edge/ferrum-edge-git-forge-ops"
+readme = "README.md"
+keywords = ["gitops", "api-gateway", "ferrum-edge", "configuration", "cli"]
+categories = ["command-line-utilities", "development-tools"]
 build = "build.rs"
+# What `cargo publish` uploads: the sources, the build script, and the one
+# non-Rust file the binary embeds (`include_str!` of audit_settings.py). Tests,
+# fixtures, workflows and agent configuration stay in the repository.
+include = [
+    "/src/**",
+    "/build.rs",
+    "/.github/scripts/audit_settings.py",
+    "/Cargo.toml",
+    "/Cargo.lock",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE",
+    "/LICENSE-COMMERCIAL.md",
+]
 
 [[bin]]
 name = "gitforgeops"

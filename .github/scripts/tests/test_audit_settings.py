@@ -692,8 +692,8 @@ class ReleaseEnvironmentTests(unittest.TestCase):
         self.assertEqual(audit.violations, [])
         rendered = "\n".join(audit.evidence)
         self.assertIn("registry publication credentials", rendered)
-        self.assertIn("no DOCKERHUB_* repository secret", rendered)
-        self.assertIn("no DOCKERHUB_* organization secret", rendered)
+        self.assertIn("no DOCKERHUB_* or CARGO_REGISTRY_TOKEN repository secret", rendered)
+        self.assertIn("no DOCKERHUB_* or CARGO_REGISTRY_TOKEN organization secret", rendered)
 
     def test_repository_scoped_registry_credentials_fail(self):
         # A repository secret is released to the workflow file any pushed
@@ -718,6 +718,37 @@ class ReleaseEnvironmentTests(unittest.TestCase):
         audit = self.run_audit(responses)
         self.assert_violation(audit, "DOCKERHUB_TOKEN", "are organization secrets")
 
+    def test_crates_io_token_is_fenced_like_registry_credentials(self):
+        # The crates.io publish token can push an irreversible crate version,
+        # so it gets the same fence as the Docker Hub push credentials.
+        for scope, path in (
+            ("repository", "repos/acme/repo/actions/secrets?per_page=100"),
+            ("organization", "repos/acme/repo/actions/organization-secrets?per_page=100"),
+        ):
+            with self.subTest(scope=scope):
+                responses = release_responses()
+                responses[path] = [
+                    {"total_count": 1, "secrets": [{"name": "CARGO_REGISTRY_TOKEN"}]}
+                ]
+                audit = self.run_audit(responses)
+                self.assert_violation(audit, "CARGO_REGISTRY_TOKEN", f"are {scope} secrets")
+
+    def test_the_release_environment_may_hold_the_crates_io_token(self):
+        responses = release_responses()
+        responses[
+            f"repos/acme/repo/environments/{audit_settings.RELEASE_ENVIRONMENT}"
+            "/secrets?per_page=100"
+        ] = [
+            {
+                "total_count": 2,
+                "secrets": [{"name": "DOCKERHUB_TOKEN"}, {"name": "CARGO_REGISTRY_TOKEN"}],
+            }
+        ]
+        audit = self.run_audit(responses)
+        self.assertEqual(audit.violations, [])
+        self.assertTrue(audit_settings.is_registry_secret("cargo_registry_token"))
+        self.assertFalse(audit_settings.is_registry_secret("CARGO_REGISTRY_TOKEN_OLD"))
+
     def test_a_user_owned_repository_lists_no_organization_secrets(self):
         responses = release_responses()
         responses["repos/acme/repo"]["owner"] = {"type": "User"}
@@ -728,7 +759,10 @@ class ReleaseEnvironmentTests(unittest.TestCase):
             any("organization secrets" in item for item in audit.violations),
             audit.violations,
         )
-        self.assertIn("no DOCKERHUB_* repository secret", "\n".join(audit.evidence))
+        self.assertIn(
+            "no DOCKERHUB_* or CARGO_REGISTRY_TOKEN repository secret",
+            "\n".join(audit.evidence),
+        )
 
     def test_an_unreadable_secret_listing_fails_closed(self):
         responses = release_responses()
@@ -844,14 +878,17 @@ class ReleaseEnvironmentTests(unittest.TestCase):
                     }
                 ]
                 audit = self.run_audit(responses)
-                self.assert_violation(audit, "must hold only DOCKERHUB_* secrets", secret)
+                self.assert_violation(
+                    audit, "must hold only DOCKERHUB_* or CARGO_REGISTRY_TOKEN secrets", secret
+                )
 
     def test_environment_names_match_case_insensitively(self):
         # GitHub treats `Release` and `release` as one environment.
         audit = self.run_audit(renamed_release_responses("Release"))
         self.assertEqual(audit.violations, [])
         self.assertIn(
-            "environment Release: holds only DOCKERHUB_* secrets", audit.evidence
+            "environment Release: holds only DOCKERHUB_* or CARGO_REGISTRY_TOKEN secrets",
+            audit.evidence,
         )
         self.assertTrue(audit_settings.is_release_environment_name(" RELEASE "))
         self.assertFalse(audit_settings.is_release_environment_name("pre-release"))

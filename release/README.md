@@ -183,7 +183,11 @@ automatically publishes the GitHub Release. Its `docker` job binds the
 `release` GitHub Environment, which holds `DOCKERHUB_USERNAME` and
 `DOCKERHUB_TOKEN` as environment secrets and admits only the default branch
 and `v*` tags, so a workflow on any other branch cannot read the push token.
-They must never be repository or organization secrets; see
+Last, the `crates-io` job publishes the `gitforgeops` crate to crates.io with
+`CARGO_REGISTRY_TOKEN`, a secret of the same environment (upstream only). A
+crates.io version is permanent, so it runs only after the GitHub Release
+succeeded and skips a version already on crates.io: re-running it after a
+failure is safe. These must never be repository or organization secrets; see
 [GitHub launch controls](../docs/github-launch-controls.md) for the setting
 and the migration of an existing install. No post-release record-only commit
 is required.
