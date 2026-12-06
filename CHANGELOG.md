@@ -10,7 +10,7 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `import` no longer refuses every `request_transformer` and
   `response_transformer` plugin config, and `plan` and `apply` no longer block
   them as literal secrets (#801). A rule's `key` (and a rename's `new_key`),
-  and a `mesh_route_dispatch` request transform's `key`, name the header,
+  and a `mesh_route_dispatch` request or response transform's `key`, name the header,
   query parameter or body field the rule acts on, but the builtin key-name
   heuristic flagged them because the field is called `key`. Those name fields
   are now exempt from that heuristic only where the rule passes local shape
@@ -19,7 +19,7 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   none it forbids (an `add` or `update` has a `value`, a `rename` a `new_key`
   and no `value`), and a valid header name, a query name without CR or LF, or
   a body field path with no empty segment; a rename needs both of its names
-  valid. A mesh request transform may omit `target`, which defaults to
+  valid. A mesh route transform may omit `target`, which defaults to
   `header`. A query name or body path that may hold URL userinfo (an `@`
   anywhere after a `:` or a `//`, tabs and newlines ignored, which every URL
   with userinfo has however it is quoted, padded or split; coarse by design,

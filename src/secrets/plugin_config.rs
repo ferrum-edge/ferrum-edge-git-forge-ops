@@ -1034,7 +1034,8 @@ const ENUMERATED_SELECTORS: &[(&str, &[&str], &[&str])] = &[
 /// Built-in fields that hold the *name* of the header, query parameter or body
 /// field a rule acts on, never its value: a `request_transformer` or
 /// `response_transformer` rule's `key` (and the `new_key` a `rename` rule
-/// gives it), and a `mesh_route_dispatch` request transform's `key`. The
+/// gives it), and a `mesh_route_dispatch` request or response transform's
+/// `key`. The
 /// builtin key-name heuristic flags them because the field is called `key`,
 /// which made every transformer rule a "secret-looking" path that import
 /// refused and the security scan blocked (#801). The value a rule sets sits in
@@ -1043,7 +1044,7 @@ const ENUMERATED_SELECTORS: &[(&str, &[&str], &[&str])] = &[
 ///
 /// Matched only where the rule passes the gateway's shape checks and the
 /// field reads as a name: the exact field spellings, `rules` (and a dispatch rule's
-/// `request_transform`) an array of rule objects, a rule whose fields, `target`
+/// `request_transform` / `response_transform`) an array of rule objects, a rule whose fields, `target`
 /// and `operation` that plugin accepts together ([`transformer_rule_shape`],
 /// [`route_transform_is_well_formed`]), and a string in that target's name
 /// syntax ([`is_rule_name`]). Anything else (a lookalike spelling such as
@@ -1095,18 +1096,20 @@ fn name_field_paths(plugin_name: &str, config: &Value) -> BTreeSet<Vec<ConfigPat
         }
         "mesh_route_dispatch" => {
             for (index, rule) in rule_objects(config.get("rules")) {
-                for (step, transform) in rule_objects(rule.get("request_transform")) {
-                    if route_transform_is_well_formed(transform)
-                        && rule_text(transform, "key")
-                            .is_some_and(|key| is_rule_name(key, NameSyntax::Header))
-                    {
-                        found.insert(vec![
-                            ConfigPathComponent::Key("rules".to_string()),
-                            ConfigPathComponent::Index(index),
-                            ConfigPathComponent::Key("request_transform".to_string()),
-                            ConfigPathComponent::Index(step),
-                            ConfigPathComponent::Key("key".to_string()),
-                        ]);
+                for field in ["request_transform", "response_transform"] {
+                    for (step, transform) in rule_objects(rule.get(field)) {
+                        if route_transform_is_well_formed(transform)
+                            && rule_text(transform, "key")
+                                .is_some_and(|key| is_rule_name(key, NameSyntax::Header))
+                        {
+                            found.insert(vec![
+                                ConfigPathComponent::Key("rules".to_string()),
+                                ConfigPathComponent::Index(index),
+                                ConfigPathComponent::Key(field.to_string()),
+                                ConfigPathComponent::Index(step),
+                                ConfigPathComponent::Key("key".to_string()),
+                            ]);
+                        }
                     }
                 }
             }
@@ -1174,8 +1177,8 @@ fn transformer_rule_shape(
     Some((syntax, rename))
 }
 
-/// Whether a `mesh_route_dispatch` request transform has the shape the
-/// gateway loads: only `operation`, `target`, `key` and `value`; a `target`
+/// Whether a `mesh_route_dispatch` request or response transform has the shape
+/// the gateway loads: only `operation`, `target`, `key` and `value`; a `target`
 /// that is omitted (it defaults to `header`) or `header`; and an `add` or
 /// `update` with a string `value`, or a `remove` whose `value` is omitted or
 /// null. A route transform has no `rename`.
@@ -1245,7 +1248,9 @@ fn is_rule_name(text: &str, syntax: NameSyntax) -> bool {
 /// Rule-name fields of a `request_transformer`, `response_transformer` or
 /// `mesh_route_dispatch` config that hold a complete `hmac-sha256:`
 /// fingerprint ([`crate::config_export::is_fingerprint`]), rendered as
-/// `rules.[0].key` or `rules.[0].new_key`, whatever the rule's shape. A
+/// `rules.[0].key`, `rules.[0].new_key`,
+/// `rules.[0].request_transform.[0].key`, or
+/// `rules.[0].response_transform.[0].key`, whatever the rule's shape. A
 /// redacted `GET /config/export` fingerprints every rule `key` (its name
 /// heuristic matches the field name), except one whose stored value is the
 /// literal `[REDACTED]`, which it keeps; its content sweeps also fingerprint
@@ -1271,12 +1276,14 @@ pub(crate) fn redacted_rule_name_paths(plugin_name: &str, config: &Value) -> Vec
         }
         "mesh_route_dispatch" => {
             for (index, rule) in rule_objects(config.get("rules")) {
-                for (step, transform) in rule_objects(rule.get("request_transform")) {
-                    check(
-                        transform,
-                        "key",
-                        format!("rules.[{index}].request_transform.[{step}]"),
-                    );
+                for field in ["request_transform", "response_transform"] {
+                    for (step, transform) in rule_objects(rule.get(field)) {
+                        check(
+                            transform,
+                            "key",
+                            format!("rules.[{index}].{field}.[{step}]"),
+                        );
+                    }
                 }
             }
         }
@@ -1937,7 +1944,7 @@ mod tests {
         assert!(may_hold_url_userinfo(&format!("{}@", "/".repeat(1 << 20))));
     }
 
-    /// #801: transformer and mesh request-transform rule names are names,
+    /// #801: transformer and mesh route-transform rule names are names,
     /// not secrets, whatever they are called; the sibling `value` is still
     /// judged, and a name carrying URL userinfo is still flagged.
     #[test]
@@ -1983,15 +1990,32 @@ mod tests {
             "{sensitive:?}"
         );
 
-        let mesh_rules = serde_json::json!({"rules": [{"request_transform": [
-            {"operation": "add", "target": "header", "key": "x-api-key", "value": "short"}
-        ]}]});
+        let mesh_rules = serde_json::json!({"rules": [{
+            "request_transform": [
+                {"operation": "add", "target": "header", "key": "x-api-key", "value": "short"}
+            ],
+            "response_transform": [
+                {"operation": "update", "target": "header", "key": "x-frame-options", "value": "DENY"},
+                {"operation": "remove", "target": "header", "key": "server"}
+            ]
+        }]});
         let unbrokered =
             dotted(classify_plugin_config("mesh_route_dispatch", &mesh_rules).unbrokered);
-        assert!(
-            !unbrokered.contains(&"rules.[0].request_transform.[0].key".to_string()),
-            "{unbrokered:?}"
-        );
+        for path in [
+            "rules.[0].request_transform.[0].key",
+            "rules.[0].response_transform.[0].key",
+            "rules.[0].response_transform.[1].key",
+        ] {
+            assert!(!unbrokered.contains(&path.to_string()), "{unbrokered:?}");
+        }
+        let sensitive = dotted(sensitive_string_paths("mesh_route_dispatch", &mesh_rules));
+        for path in [
+            "rules.[0].request_transform.[0].key",
+            "rules.[0].response_transform.[0].key",
+            "rules.[0].response_transform.[1].key",
+        ] {
+            assert!(!sensitive.contains(&path.to_string()), "{sensitive:?}");
+        }
         // Only the listed plugins: an unrelated built-in's `key` stays flagged.
         let other = serde_json::json!({"rules": [{"key": "opaque-material-0801"}]});
         let unbrokered = dotted(classify_plugin_config("otel_tracing", &other).unbrokered);
@@ -2040,12 +2064,16 @@ mod tests {
                 );
             }
         }
-        let mesh = serde_json::json!({"rules": [{"request_transform": {"a": {"key": "opaque-material-0801"}}}]});
-        let unbrokered = dotted(classify_plugin_config("mesh_route_dispatch", &mesh).unbrokered);
-        assert!(
-            unbrokered.contains(&"rules.[0].request_transform.a.key".to_string()),
-            "{unbrokered:?}"
-        );
+        for field in ["request_transform", "response_transform"] {
+            let mesh =
+                serde_json::json!({"rules": [{field: {"a": {"key": "opaque-material-0801"}}}]});
+            let unbrokered =
+                dotted(classify_plugin_config("mesh_route_dispatch", &mesh).unbrokered);
+            assert!(
+                unbrokered.contains(&format!("rules.[0].{field}.a.key")),
+                "{field}: {unbrokered:?}"
+            );
+        }
 
         // Only where the gateway reads a name: a target and operation the
         // plugin accepts, and a string in that target's name syntax. A
@@ -2735,14 +2763,16 @@ mod tests {
                 false,
             ),
         ] {
-            let config = serde_json::json!({"rules": [{"request_transform": [transform.clone()]}]});
-            let unbrokered =
-                dotted(classify_plugin_config("mesh_route_dispatch", &config).unbrokered);
-            assert_eq!(
-                !unbrokered.contains(&"rules.[0].request_transform.[0].key".to_string()),
-                is_name,
-                "{transform}: {unbrokered:?}"
-            );
+            for field in ["request_transform", "response_transform"] {
+                let config = serde_json::json!({"rules": [{field: [transform.clone()]}]});
+                let unbrokered =
+                    dotted(classify_plugin_config("mesh_route_dispatch", &config).unbrokered);
+                assert_eq!(
+                    !unbrokered.contains(&format!("rules.[0].{field}.[0].key")),
+                    is_name,
+                    "{field} {transform}: {unbrokered:?}"
+                );
+            }
         }
 
         // `/config/export` still fingerprints the `key` names (the gateway's
@@ -2755,9 +2785,31 @@ mod tests {
         }
         assert!(!exported.contains("rules.[2].new_key"), "{exported:?}");
         let exported = export_redacted_path_strings("mesh_route_dispatch", &mesh_rules);
+        for path in [
+            "rules.[0].request_transform.[0].key",
+            "rules.[0].response_transform.[0].key",
+            "rules.[0].response_transform.[1].key",
+        ] {
+            assert!(exported.contains(path), "{exported:?}");
+        }
         assert!(
-            exported.contains("rules.[0].request_transform.[0].key"),
+            !exported.contains("rules.[0].response_transform.[0].value"),
             "{exported:?}"
+        );
+
+        // `redacted_rule_name_paths` catches fingerprinted keys in both
+        // `request_transform` and `response_transform`.
+        let fp = "hmac-sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let redacted_mesh = serde_json::json!({"rules": [{
+            "request_transform": [{"operation": "remove", "key": fp}],
+            "response_transform": [{"operation": "remove", "key": fp}]
+        }]});
+        assert_eq!(
+            redacted_rule_name_paths("mesh_route_dispatch", &redacted_mesh),
+            vec![
+                "rules.[0].request_transform.[0].key",
+                "rules.[0].response_transform.[0].key",
+            ]
         );
     }
 

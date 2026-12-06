@@ -3605,6 +3605,20 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             {"operation": "remove", "target": "query", "key": "https://schema.example/profile"}
         ]),
     ));
+    config.plugin_configs.push(plugin(
+        "mesh-headers",
+        "mesh_route_dispatch",
+        serde_json::json!([{
+            "request_transform": [
+                {"operation": "add", "target": "header", "key": "x-route-id", "value": "v1"},
+                {"operation": "remove", "key": "x-internal-key"}
+            ],
+            "response_transform": [
+                {"operation": "update", "target": "header", "key": "x-frame-options", "value": "DENY"},
+                {"operation": "remove", "key": "server"}
+            ]
+        }]),
+    ));
     std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
 
     let destination = tempfile::tempdir().unwrap();
@@ -3654,6 +3668,16 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
         !request.contains("synthetic-transformer-credential"),
         "{request}"
     );
+    let mesh = std::fs::read_to_string(output.join("ferrum/plugins/mesh-headers.yaml")).unwrap();
+    for name in [
+        "x-route-id",
+        "x-internal-key",
+        "x-frame-options",
+        "DENY",
+        "server",
+    ] {
+        assert!(mesh.contains(name), "{mesh}");
+    }
 
     // The imported names do not trip the security scan plan and apply run.
     let mut audited = make_test_config();
@@ -3862,6 +3886,54 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
             "{rule}: {blockers:#?}"
         );
     }
+    // Same refusal and security blocker for `mesh_route_dispatch`
+    // `request_transform` and `response_transform` keys that carry a
+    // credential shape or fail the route-transform shape checks.
+    for field in ["request_transform", "response_transform"] {
+        for transform in [
+            serde_json::json!({"operation": "remove", "target": "header",
+                               "key": "Bearer synthetic-transformer-credential-0801"}),
+            serde_json::json!({"operation": "add", "target": "header",
+                               "key": "synthetic-transformer-credential-0801"}),
+            serde_json::json!({"operation": "remove", "target": "header",
+                               "key": "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0cmFuc2Zvcm1lciJ9.c3ludGhldGlj"}),
+        ] {
+            let path = format!("rules.[0].{field}.[0].key");
+            let mut config = make_test_config();
+            config.plugin_configs.push(plugin(
+                "pasted-mesh",
+                "mesh_route_dispatch",
+                serde_json::json!([{field: [transform.clone()]}]),
+            ));
+            std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
+            let output = destination.path().join("refused-mesh");
+            let error = gitforgeops::import::from_file::import_from_file(
+                &backup_path,
+                &output,
+                None,
+                &strict_passthrough(),
+                &[],
+            )
+            .expect_err("a non-name mesh route transform key needs the allowance")
+            .to_string();
+            assert!(
+                error.contains("refusing to import plaintext plugin config")
+                    && error.contains(&path),
+                "{field} {transform}: {error}"
+            );
+            assert!(!output.exists());
+
+            let findings = gitforgeops::diff::security::audit_security(&config);
+            let blockers = gitforgeops::diff::security::security_blockers(&findings);
+            let expected = format!("Literal plugin-config secret in 'config.{path}'");
+            assert!(
+                blockers
+                    .iter()
+                    .any(|finding| finding.message.contains(&expected)),
+                "{field} {transform}: {blockers:#?}"
+            );
+        }
+    }
     // An authoritative source (no export `redaction` section) keeps literal
     // names spelled like the gateway's redaction: a query parameter named
     // `[REDACTED]` or a fingerprint-shaped name imports without an allowance
@@ -3963,6 +4035,40 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
                     && error.contains(path)
                     && error.contains("unredacted backup"),
                 "{error}"
+            );
+            assert!(!output.exists() && !bundle.exists());
+        }
+    }
+    // Same unconditional refusal for fingerprinted `mesh_route_dispatch`
+    // `request_transform` and `response_transform` keys in a redacted export.
+    for field in ["request_transform", "response_transform"] {
+        let path = format!("config.rules.[0].{field}.[0].key");
+        let mut config = make_test_config();
+        config.plugin_configs.push(plugin(
+            "pasted-mesh",
+            "mesh_route_dispatch",
+            serde_json::json!([{
+                field: [{"operation": "remove", "target": "header", "key": fingerprint}]
+            }]),
+        ));
+        std::fs::write(&backup_path, redacted_export(&config)).unwrap();
+        for allowance in [vec![], vec!["mesh_route_dispatch".to_string()]] {
+            let output = destination.path().join("redacted-mesh");
+            let bundle = destination.path().join("redacted-mesh-bundle.json");
+            let error = gitforgeops::import::from_file::import_from_file(
+                &backup_path,
+                &output,
+                Some(&bundle),
+                &strict_passthrough(),
+                &allowance,
+            )
+            .expect_err("a redacted export's mesh route transform key is never imported")
+            .to_string();
+            assert!(
+                error.contains("key fingerprints")
+                    && error.contains(&path)
+                    && error.contains("unredacted backup"),
+                "{field}: {error}"
             );
             assert!(!output.exists() && !bundle.exists());
         }

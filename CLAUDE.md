@@ -1341,7 +1341,8 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
   builtin strings stay literal without a notice. `name_field_paths` exempts
   fields that hold a header/parameter/body-field *name* (`request_transformer`
   and `response_transformer` `rules[].key` and a `rename` rule's `new_key`,
-  `mesh_route_dispatch` `rules[].request_transform[].key`; exact spellings in
+  `mesh_route_dispatch` `rules[].request_transform[].key` and
+  `rules[].response_transform[].key`; exact spellings in
   arrays of rule objects only) from the key-name heuristic, but only for a
   rule passing the gateway's shape checks (`transformer_rule_shape`,
   `route_transform_is_well_formed`: known fields only, an accepted

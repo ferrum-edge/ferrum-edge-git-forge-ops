@@ -576,11 +576,18 @@ fn transformer_rule_names_edge_fingerprints_are_not_false_drift() {
                 "request_transform": [
                     {"operation": "update", "target": "header", "key": "x-route",
                      "value": "literal-dispatch-value"}
+                ],
+                "response_transform": [
+                    {"operation": "update", "target": "header", "key": "x-frame-options",
+                     "value": "DENY"},
+                    {"operation": "remove", "target": "header", "key": "server"}
                 ]
             }]}),
             vec![
                 "/config/rules/0/request_transform/0/key",
                 "/config/rules/0/request_transform/0/value",
+                "/config/rules/0/response_transform/0/key",
+                "/config/rules/0/response_transform/1/key",
             ],
         ),
     ];
@@ -1622,49 +1629,79 @@ fn visible_trigger_predicates_are_excluded_from_the_generic_secret_scan() {
 }
 
 /// #801: a viewer export fingerprints every transformer rule `key`, so an
-/// imported export must not turn the fingerprint into a rule name. The
-/// fingerprint stays secret-looking and import refuses it without the
-/// allowance, writing nothing.
+/// imported export must not turn the fingerprint into a rule name. Import
+/// refuses it before staging both with and without
+/// `--allow-plaintext-plugin-config`, writing nothing.
 #[test]
 fn importing_a_viewer_export_never_treats_a_key_fingerprint_as_a_name() {
-    let plugins = json!([{
-        "id": "query-cleanup",
-        "plugin_name": "request_transformer",
-        "namespace": "ferrum",
-        "scope": "global",
-        "enabled": true,
-        "config": {"rules": [
-            {"operation": "remove", "target": "query", "key": fp('a')}
-        ]},
-    }]);
-    let source = tempfile::tempdir().unwrap();
-    let export_path = source.path().join("export.json");
-    std::fs::write(
-        &export_path,
-        serde_json::to_string(&document("ferrum", KEY_ID, json!([]), plugins)).unwrap(),
-    )
-    .unwrap();
-    // Refused before anything is staged, with or without the plugin's
-    // plaintext allowance: the fingerprint is not the name, and the name
-    // cannot be recovered from it.
-    for allowance in [vec![], vec!["request_transformer".to_string()]] {
-        let output = source.path().join("resources");
-        let bundle = source.path().join("migration.json");
-        let error = gitforgeops::import::from_file::import_from_file(
+    let cases = [
+        (
+            "query-cleanup",
+            "request_transformer",
+            json!({"rules": [
+                {"operation": "remove", "target": "query", "key": fp('a')}
+            ]}),
+            "config.rules.[0].key",
+        ),
+        (
+            "mesh-req-headers",
+            "mesh_route_dispatch",
+            json!({"rules": [{
+                "request_transform": [
+                    {"operation": "remove", "target": "header", "key": fp('b')}
+                ]
+            }]}),
+            "config.rules.[0].request_transform.[0].key",
+        ),
+        (
+            "mesh-resp-headers",
+            "mesh_route_dispatch",
+            json!({"rules": [{
+                "response_transform": [
+                    {"operation": "remove", "target": "header", "key": fp('c')}
+                ]
+            }]}),
+            "config.rules.[0].response_transform.[0].key",
+        ),
+    ];
+    for (id, plugin_name, config, expected_path) in cases {
+        let plugins = json!([{
+            "id": id,
+            "plugin_name": plugin_name,
+            "namespace": "ferrum",
+            "scope": "global",
+            "enabled": true,
+            "config": config,
+        }]);
+        let source = tempfile::tempdir().unwrap();
+        let export_path = source.path().join("export.json");
+        std::fs::write(
             &export_path,
-            &output,
-            Some(&bundle),
-            &gitforgeops::import::ImportPassthroughPolicy::strict(),
-            &allowance,
+            serde_json::to_string(&document("ferrum", KEY_ID, json!([]), plugins)).unwrap(),
         )
-        .expect_err("a fingerprint at a rule name is never imported")
-        .to_string();
-        assert!(
-            error.contains("key fingerprints")
-                && error.contains("config.rules.[0].key")
-                && error.contains("unredacted backup"),
-            "{error}"
-        );
-        assert!(!output.exists() && !bundle.exists());
+        .unwrap();
+        // Refused before anything is staged, with or without the plugin's
+        // plaintext allowance: the fingerprint is not the name, and the name
+        // cannot be recovered from it.
+        for allowance in [vec![], vec![plugin_name.to_string()]] {
+            let output = source.path().join("resources");
+            let bundle = source.path().join("migration.json");
+            let error = gitforgeops::import::from_file::import_from_file(
+                &export_path,
+                &output,
+                Some(&bundle),
+                &gitforgeops::import::ImportPassthroughPolicy::strict(),
+                &allowance,
+            )
+            .expect_err("a fingerprint at a rule name is never imported")
+            .to_string();
+            assert!(
+                error.contains("key fingerprints")
+                    && error.contains(expected_path)
+                    && error.contains("unredacted backup"),
+                "{id}: {error}"
+            );
+            assert!(!output.exists() && !bundle.exists());
+        }
     }
 }

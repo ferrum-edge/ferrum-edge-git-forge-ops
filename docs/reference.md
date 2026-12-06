@@ -766,12 +766,13 @@ unchanged. File-mode drift jobs still skip before receiving gateway credentials.
   heuristics do not flag, **fails the import** before anything is written.
   The key-name heuristic skips a transformer rule's name: the `key` of a
   `request_transformer` or `response_transformer` rule (and a `rename` rule's
-  `new_key`), and a `mesh_route_dispatch` request transform's `key`, written
+  `new_key`), and a `mesh_route_dispatch` request or response transform's
+  `key`, written
   in the rule shape checked locally: `rules` a list of rule objects, each with
   only the fields that plugin accepts, a `target` and `operation` it accepts,
   and the fields that operation requires and none it forbids (`add` and
   `update` need a `value`, `rename` a `new_key` and no `value`, `remove`
-  neither). A mesh request transform may omit `target`, which defaults to
+  neither). A mesh route transform may omit `target`, which defaults to
   `header`, and its `remove` may carry `value: null`. These fields name the header, query parameter or body field the
   rule acts on. Only a string that passes the local name checks is skipped: a
   valid header name, a query name without CR or LF (the empty name
