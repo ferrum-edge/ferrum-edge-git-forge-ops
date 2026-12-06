@@ -155,6 +155,7 @@ fn diff(action: DiffAction, kind: &str, id: &str) -> ResourceDiff {
         id: id.to_string(),
         namespace: "ferrum".to_string(),
         details: Vec::new(),
+        provisioned_by: None,
     }
 }
 

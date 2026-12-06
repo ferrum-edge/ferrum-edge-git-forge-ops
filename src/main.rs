@@ -1919,6 +1919,7 @@ async fn cmd_diff(
         apply::incremental_plugin_attach_notice(&resolved.apply_strategy, &diffs, &desired);
     let consumer_rename_notice =
         apply::incremental_consumer_rename_notice(&resolved.apply_strategy, &diffs);
+    let foreign_deletion_notice = apply::foreign_provisioned_deletion_notice(&diffs);
 
     let fingerprint_report = export_comparison.as_ref().map(|comparison| {
         config_export::SecretFingerprintSummary::evaluate(
@@ -2011,6 +2012,8 @@ async fn cmd_diff(
             "live_filter_warning": live_warning,
             "plugin_attach_notice": plugin_attach_notice,
             "consumer_rename_notice": consumer_rename_notice,
+            "foreign_provisioned_deletion_notice": foreign_deletion_notice,
+            "foreign_provisioned_deletions": apply::foreign_provisioned_deletions_json(&diffs),
             "live_source": live_source_key,
             "secret_fingerprints": fingerprint_json,
         }),
@@ -2109,11 +2112,17 @@ async fn cmd_diff(
                 diff::DiffAction::Delete => "DELETE",
             };
             outln!(
-                "  {} {} {} ({})",
-                action,
-                safe(&d.kind),
-                safe(&d.id),
-                safe(&d.namespace)
+                "{}",
+                apply::attributed_line(
+                    &format!(
+                        "  {} {} {} ({})",
+                        action,
+                        safe(&d.kind),
+                        safe(&d.id),
+                        safe(&d.namespace)
+                    ),
+                    d
+                )
             );
             for change in &d.details {
                 if diff::is_sensitive_diff_field(&d.kind, &change.field) {
@@ -2151,6 +2160,9 @@ async fn cmd_diff(
         outln!();
     }
 
+    if let Some(note) = &foreign_deletion_notice {
+        outln!("{}\n", safe_block(note));
+    }
     if let Some(note) = apply::incremental_prune_notice(&resolved.apply_strategy, &diffs) {
         outln!("{}\n", safe_block(note));
     }
@@ -2425,6 +2437,7 @@ async fn cmd_plan(
         apply::incremental_plugin_attach_notice(&resolved.apply_strategy, &diffs, &desired);
     let consumer_rename_notice =
         apply::incremental_consumer_rename_notice(&resolved.apply_strategy, &diffs);
+    let foreign_deletion_notice = apply::foreign_provisioned_deletion_notice(&diffs);
 
     if let Some(note) = &provenance_note {
         reportln!(json_mode, "=== Live Data Provenance ===");
@@ -2466,7 +2479,14 @@ async fn cmd_plan(
                 diff::DiffAction::Modify => "MODIFY",
                 diff::DiffAction::Delete => "DELETE",
             };
-            reportln!(json_mode, "  {} {} {}", action, safe(&d.kind), safe(&d.id));
+            reportln!(
+                json_mode,
+                "{}",
+                apply::attributed_line(
+                    &format!("  {} {} {}", action, safe(&d.kind), safe(&d.id)),
+                    d
+                )
+            );
         }
         reportln!(json_mode);
     }
@@ -2490,6 +2510,9 @@ async fn cmd_plan(
         "{}",
         gitforgeops::verdict::CONDITIONAL_APPLY_NOTICE
     );
+    if let Some(note) = &foreign_deletion_notice {
+        reportln!(json_mode, "{}\n", safe_block(note));
+    }
     if let Some(note) = apply::incremental_prune_notice(&resolved.apply_strategy, &diffs) {
         reportln!(json_mode, "{}\n", safe_block(note));
     }
@@ -2716,6 +2739,8 @@ async fn cmd_plan(
                 "live_filter_warning": live_warning,
                 "plugin_attach_notice": plugin_attach_notice,
                 "consumer_rename_notice": consumer_rename_notice,
+                "foreign_provisioned_deletion_notice": foreign_deletion_notice,
+                "foreign_provisioned_deletions": apply::foreign_provisioned_deletions_json(&diffs),
                 "conditional_apply_notice": verdict::CONDITIONAL_APPLY_NOTICE,
                 "apply_blocked": offline_summary.is_some()
                     || !conflict_namespaces.is_empty()
@@ -3251,7 +3276,16 @@ async fn cmd_apply(
                         diff::DiffAction::Modify => "MODIFY",
                         diff::DiffAction::Delete => "DELETE",
                     };
-                    outln!("  {} {} {}", action, safe(&d.kind), safe(&d.id));
+                    outln!(
+                        "{}",
+                        apply::attributed_line(
+                            &format!("  {} {} {}", action, safe(&d.kind), safe(&d.id)),
+                            d
+                        )
+                    );
+                }
+                if let Some(note) = apply::foreign_provisioned_deletion_notice(&diffs) {
+                    outln!("{}", safe_block(note));
                 }
                 if let Some(note) =
                     apply::incremental_prune_notice(&resolved.apply_strategy, &diffs)
@@ -4321,6 +4355,7 @@ async fn cmd_review(
         ownership_note.push_str(note);
         ownership_note.push_str("\n\n");
     }
+    ownership_note.push_str(&review::render_foreign_provisioned_deletions(&diffs));
     // A pending mesh retraction is a change to a live control document that
     // never shows up under "Changes" — mesh has no live gateway API to diff
     // against. It rides on the environment banner rather than as a late

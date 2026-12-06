@@ -5,7 +5,70 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `diff`, `plan`, the interactive `apply` preview and PR review now attribute
+  each `DELETE` they list of a live row whose `provisioned-by` label names
+  another tool (`[provisioned-by: ferrum-nexus]` on the line;
+  `provisioned-by: <tool>` in the rows the review's Changes table shows) and
+  print a warning counting all those rows (per tool for the first 20 tools in
+  the terminal or within a byte budget in the review; the JSON array has every
+  tool).
+  `diff --format json` and `plan --format json` report it as
+  `foreign_provisioned_deletion_notice` and `foreign_provisioned_deletions`
+  (an array of `{"tool", "withheld", "count"}` objects, one per distinct
+  label). Labels are untrusted live text: every display quotes them as peer
+  text (registered secrets redacted), shows at most 64 characters of each
+  (then `…`) and replaces control, bidi and zero-width characters, terminal
+  output and the review double-quote a label holding delimiters or edge
+  whitespace, the review shows a label only in
+  a code span the final output scrub leaves intact (otherwise *label
+  withheld*), the review warning's tool list has a byte budget, labels the
+  scrubber withholds are counted together in one entry (`"tool": null,
+  "withheld": true` in JSON), and a blank label names no tool. Pruning is
+  unchanged: exclusive mode still deletes every undeclared row eligible for
+  pruning in an owned namespace (API-spec-owned rows only with
+  `--confirm-api-spec-deletion`), and the warning does not block (#808).
+
+
 ### Changed
+
+- `docs/ownership.md` "Sharing a namespace with other tools", the README
+  ownership table note and the `exclusive` comment in
+  `.gitforgeops/config.example.yaml` state that a namespace Ferrum Nexus (or
+  another tool) provisions into must use `shared` ownership with `incremental`
+  apply, explain why the prune guard does not catch it, that Edge itself
+  cleans up rows such as unreferenced `proxy_group` configs and orphaned
+  upstreams when an apply updates or deletes a proxy (so take a full namespace
+  backup before switching to shared), that a Nexus API with `routes`
+  enforcement keeps its spec-owned proxy but loses its authentication and
+  access-control configs (so it serves without them until taken down), that a
+  `full_replace` apply leaves a refused namespace untouched but keeps the
+  namespaces it restored before it, when deleted Nexus client consumers lose
+  their credentials (repair) and what a point-in-time Edge backup restore
+  rolls back (the namespace its `X-Ferrum-Namespace` header selects, or every
+  namespace for a database restore) and that the restore scope's writers stay
+  paused until reconciled, how to check a switch to exclusive against a live
+  plan with the apply's namespace scope, the ledger, declaration and plan
+  checks (identifying Nexus rows with Nexus's inventory rules, ids and the
+  consumer username match, not the label alone, and settling operator group
+  memberships and upstreams on repository proxies in Git; after draining older
+  applies) before any switch to shared merges, how to recover (blocking every
+  route of the namespace first) without letting the post-merge apply delete
+  what is being restored, and that a restore brings back rows retired since
+  the snapshot (#808; Nexus side: ferrum-edge/ferrum-nexus#790).
+- The foreign-deletion warning (terminal, JSON and review) and each attributed
+  preview line withhold a label whose text next to its count or delimiters
+  would match a registered secret, instead of the display sink withholding the
+  whole warning or line (#808).
+- The terminal copy of the PR review (`review` stdout and the job log) now
+  leaves code span text as GitHub shows it instead of decoding Markdown
+  escapes inside it, and code spans outside table cells (list items, the
+  policy override instruction, traffic-check names) no longer carry the table
+  pipe escape, which GitHub showed as a backslash (#808).
+- PR review code spans in table cells no longer double a literal backslash:
+  GFM removes only the backslash before an escaped `|`, so `north\south`
+  showed as `north\\south` (#808).
 
 - `docs/alloy-consumer.md` explains that when an Alloy manifest sets
   `gateway.otel_endpoint`, the tree's `otel_tracing` `endpoint` must be a

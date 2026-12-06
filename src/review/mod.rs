@@ -4,7 +4,8 @@ pub mod pr_comment;
 pub use github::{comment_status_is_retryable, post_composed_pr_comment, post_pr_comment};
 pub use pr_comment::{
     environment_header, markdown_comment_for_terminal, render_empty_namespace_selection,
-    render_mesh_retraction, render_spec_owned, ReviewValidationStatus,
+    render_foreign_provisioned_deletions, render_mesh_retraction, render_spec_owned,
+    review_provisioner, review_provisioner_in_text, ReviewValidationStatus,
 };
 
 /// Prefix shared by every published "the live comparison did not happen" note.
