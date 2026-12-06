@@ -4363,7 +4363,9 @@ pub fn dedupe_pending_assertions(
 ///
 /// - the repo declares the same id (an ownership conflict — the repo and the
 ///   `/api-specs` importer are both trying to own one row),
-/// - the run is leaving it alone (the default), or
+/// - the run is leaving it alone (the default; the
+///   `--confirm-api-spec-deletion` remedy is offered only in exclusive mode,
+///   the one mode in which that flag prunes), or
 /// - the run is deleting it because `--confirm-api-spec-deletion` was passed.
 ///
 /// Pure so the wording is testable without a gateway.
@@ -4383,10 +4385,17 @@ pub fn spec_owned_skip_messages(spec_owned: &[SpecOwnedResource]) -> Vec<String>
                     "deleting {} `{}` owned by API spec `{}` (--confirm-api-spec-deletion)",
                     s.kind, s.id, s.api_spec_id
                 )
-            } else {
+            } else if s.prune_eligible {
                 format!(
                     "skipping {} `{}`: owned by API spec `{}`. Re-run with \
                      --confirm-api-spec-deletion to prune spec-owned resources.",
+                    s.kind, s.id, s.api_spec_id
+                )
+            } else {
+                format!(
+                    "skipping {} `{}`: owned by API spec `{}`. Shared ownership never prunes \
+                     spec-owned resources, with or without --confirm-api-spec-deletion; manage \
+                     it through /api-specs, or own the namespace in exclusive mode to prune it.",
                     s.kind, s.id, s.api_spec_id
                 )
             }

@@ -607,6 +607,15 @@ fn spec_owned(id: &str, declared_in_repo: bool, pruned: bool) -> SpecOwnedResour
         api_spec_id: "spec-7".to_string(),
         declared_in_repo,
         pruned,
+        // Exclusive mode, the only mode in which the deletion flag prunes.
+        prune_eligible: true,
+    }
+}
+
+fn shared_spec_owned(id: &str) -> SpecOwnedResource {
+    SpecOwnedResource {
+        prune_eligible: false,
+        ..spec_owned(id, false, false)
     }
 }
 
@@ -622,10 +631,11 @@ fn spec_owned_skip_message_names_the_owning_spec() {
     );
     assert!(messages[0].contains("spec-7"), "{}", messages[0]);
     assert!(
-        messages[0].contains("--confirm-api-spec-deletion"),
-        "the skip message must say how to override it: {}",
+        messages[0].contains("Re-run with --confirm-api-spec-deletion"),
+        "the exclusive-mode skip message must say how to override it: {}",
         messages[0]
     );
+    assert!(!messages[0].contains("Shared ownership"), "{}", messages[0]);
 }
 
 #[test]
@@ -659,6 +669,32 @@ fn spec_owned_skip_message_announces_confirmed_deletion() {
         "{}",
         messages[0]
     );
+}
+
+#[test]
+fn shared_mode_skip_message_does_not_offer_the_deletion_flag() {
+    // Issue #807: shared mode never prunes a spec-owned row, so pointing the
+    // operator at `--confirm-api-spec-deletion` sends them round in a loop.
+    let messages = spec_owned_skip_messages(&[shared_spec_owned("from-spec")]);
+
+    assert_eq!(messages.len(), 1);
+    assert!(
+        messages[0].contains("skipping Proxy `from-spec`"),
+        "{}",
+        messages[0]
+    );
+    assert!(messages[0].contains("spec-7"), "{}", messages[0]);
+    assert!(
+        !messages[0].contains("Re-run with --confirm-api-spec-deletion"),
+        "shared mode must not suggest a flag that cannot prune: {}",
+        messages[0]
+    );
+    assert!(
+        messages[0].contains("Shared ownership never prunes"),
+        "{}",
+        messages[0]
+    );
+    assert!(messages[0].contains("/api-specs"), "{}", messages[0]);
 }
 
 #[test]

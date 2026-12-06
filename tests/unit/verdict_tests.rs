@@ -375,6 +375,7 @@ fn spec_owned(declared_in_repo: bool) -> SpecOwnedResource {
         api_spec_id: "spec-1".to_string(),
         declared_in_repo,
         pruned: false,
+        prune_eligible: false,
     }
 }
 

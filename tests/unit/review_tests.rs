@@ -956,6 +956,7 @@ fn review_comment_sanitizes_every_resource_section() {
         api_spec_id: forged.to_string(),
         declared_in_repo: false,
         pruned: false,
+        prune_eligible: false,
     }];
     let environment_note = environment_header(forged, forged, forged);
 
@@ -1243,6 +1244,7 @@ fn spec_owned_entry(id: &str, declared_in_repo: bool, pruned: bool) -> SpecOwned
         api_spec_id: "spec-7".to_string(),
         declared_in_repo,
         pruned,
+        prune_eligible: pruned,
     }
 }
 

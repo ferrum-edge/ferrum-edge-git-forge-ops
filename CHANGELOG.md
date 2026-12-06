@@ -84,6 +84,13 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A `shared`-mode `apply` no longer tells the operator to re-run with
+  `--confirm-api-spec-deletion` for a spec-owned row the repository does not
+  declare: that flag never prunes in `shared` mode, so the re-run printed the
+  same hint again. The skip line now says shared ownership leaves the row alone
+  and points to `/api-specs` or exclusive ownership; exclusive-mode runs keep
+  the hint (#807).
+
 - `docs/quickstart.md` step 8 now shows the convergence line a successful
   apply actually prints against the pinned Ferrum Edge release
   (`convergence status unavailable: GET /cluster is fleet-global, …`) and

@@ -384,7 +384,9 @@ whatever the ledger says:
   of the run and listed in the apply errors, so the run exits non-zero. Other
   namespaces reconcile normally.
 - **Never deleted**, except in `exclusive` mode with
-  `apply --confirm-api-spec-deletion`. Otherwise apply lists each skipped row.
+  `apply --confirm-api-spec-deletion`. Otherwise apply lists each skipped row;
+  only an exclusive-mode run suggests the flag, since in `shared` mode it
+  prunes nothing.
 - **Never claimed after the plan.** Every overwrite is sent with `If-Match` on
   a read that must still show the planned owner, so a row an `/api-specs`
   import tags between apply's plan and its write is refused, not modified or
