@@ -239,4 +239,54 @@ mod client_policy_tests {
             "{request}"
         );
     }
+
+    /// #806: authenticated key discovery through the production policy. A
+    /// same-origin redirect to another path is not followed, so the bearer
+    /// token never reaches the redirect target, and discovery fails.
+    #[tokio::test]
+    async fn authenticated_key_discovery_never_follows_a_redirect() {
+        let stub = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", stub.local_addr().unwrap());
+        let location = format!("{origin}/stolen");
+        let listener = stub.try_clone().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 8192];
+            let read = socket.read(&mut request).unwrap();
+            let head = format!(
+                "HTTP/1.1 302 Found\r\nlocation: {location}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            );
+            socket.write_all(head.as_bytes()).unwrap();
+            String::from_utf8_lossy(&request[..read]).to_ascii_lowercase()
+        });
+
+        let client = github_api_client_builder(&env_config()).build().unwrap();
+        let error = crate::secrets::delivery::discover_recipient_at(
+            &client,
+            &origin,
+            "alice",
+            Some("synthetic-workflow-token"),
+        )
+        .await
+        .expect_err("a redirect is not a key page");
+        let request = server.join().unwrap();
+
+        assert!(
+            matches!(error, crate::error::Error::ApiError { status: 302, .. }),
+            "{error}"
+        );
+        assert!(
+            request.starts_with("get /users/alice/keys?per_page=100 "),
+            "{request}"
+        );
+        assert!(
+            request.contains("authorization: bearer synthetic-workflow-token\r\n"),
+            "{request}"
+        );
+        stub.set_nonblocking(true).unwrap();
+        assert!(
+            matches!(stub.accept(), Err(ref e) if e.kind() == ErrorKind::WouldBlock),
+            "the redirect target must never be requested"
+        );
+    }
 }

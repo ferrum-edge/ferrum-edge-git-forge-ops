@@ -1914,7 +1914,12 @@ without `--recipient` prints no ciphertext and no such notice.
   the environment public key → discover and encrypt → PUT. `cmd_rotate`
   prints the ciphertext after the PUT and before the gateway push.
 
-Discovery is unauthenticated and rate-limited; never call it per slot. The
+Discovery is rate-limited; never call it per slot. It authenticates with the
+workflow `GITHUB_TOKEN` (`discovery_token`) when set and is anonymous
+otherwise; the provisioner token never reaches it. A 401, or a 403 that is not
+a rate limit, to the token falls back to anonymous discovery; a rate limit
+(429, or 403 with `x-ratelimit-remaining: 0`, `retry-after` or a rate-limit
+message) says when to retry. The
 recipient decrypts with `age -d -i ~/.ssh/id_ed25519`.
 
 ### Downstream template updates
