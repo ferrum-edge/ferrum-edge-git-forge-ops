@@ -132,8 +132,10 @@ spec import owns, which an apply without `--confirm-api-spec-deletion` keeps,
 but the authentication, access-control and other configs Nexus attached to
 it are ordinary rows and are deleted, so the API keeps serving without them
 until an operator takes it down (step 1 of the recovery below). A
-`full_replace` apply is refused by Edge, deleting nothing, while such a proxy
-still references configs it drops. Restoring an Edge backup taken before the prune brings the rows back
+`full_replace` apply sends one restore per namespace: Edge refuses the
+restore of a namespace where such a proxy still references configs it drops,
+and leaves that namespace untouched, but namespaces the same apply restored
+before it stay replaced. Restoring an Edge backup taken before the prune brings the rows back
 with the credentials they held at that point, and rolls back everything else
 the restore covers. Without one, Nexus's repair
 (`POST /api/admin/gateway/repair`, then "Restore gateway deployment" per API)
@@ -203,9 +205,13 @@ To run GitForgeOps next to Nexus on one gateway:
 
 If an exclusive apply already deleted Nexus rows:
 
-1. Block traffic to the Nexus namespace's APIs first, at the ingress in front
-   of Edge: a surviving `routes` proxy may be serving without its policy, and
-   the next steps take time. Nexus's
+1. Block every route of the Nexus namespace first, at the ingress in front
+   of Edge: the Nexus APIs and every other route there, GitForgeOps's and
+   other tools' included, since the prune may also have deleted a
+   namespace-global config (an IP restriction, for example) that protected
+   all of them, and a surviving `routes` proxy may be serving without its
+   policy. Keep each route blocked until it has been verified; the next
+   steps take time. Nexus's
    [runbook](https://github.com/ferrum-edge/ferrum-nexus/blob/main/docs/operations.md#sharing-the-namespace-with-gitforgeops)
    (ferrum-edge/ferrum-nexus#790) says how to find APIs whose policy is
    incomplete, rebuild them, and test each through Edge before reopening it.
