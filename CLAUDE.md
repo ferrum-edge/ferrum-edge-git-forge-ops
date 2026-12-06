@@ -1353,18 +1353,21 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
   path (any URL starting in it, `embeds_url_userinfo`: a special scheme is
   the whole scheme run; other schemes need `//`; scheme-less `//user@host`
   network paths count where a reference starts, outside an open URL; an
-  authority ends where the reference does, `ends_reference`; body paths are
+  authority ends where the reference does, `ends_reference`, or, right
+  after an opening quote or bracket the text closes, at that closer; body paths are
   scanned as `segmented_body_path`, escapes decoded and each unescaped `.` a
   segment break) or a credential shape anywhere in it,
   `display::embeds_credential_shape`, which finds compact JOSE by decoding
-  each part for an `alg` member name, escapes included, and `Bearer`/`Basic`
+  each base64url run followed by a dot (and another dot later: RFC 7797
+  unencoded payloads hold any non-dot character) for an `alg` member name,
+  escapes included, and `Bearer`/`Basic`
   only where the scheme starts a word, as written or with backslashes
   dropped; plus `url_userinfo::parsed_url_has_userinfo` on a whole query
   name or body segment, and on a whole body path as written and decoded; a custom scheme counts only outside an open URL).
   Redaction-shaped literals are names; import refuses a rule `key` or rename
   `new_key` that is fingerprint-shaped only in a redacted `/config/export`
   document (`redaction` section; Edge fingerprints `key`, and `new_key` when
-  it holds URL userinfo, with no per-field record;
+  it holds URL userinfo or a PEM private key, with no per-field record;
   `redacted_rule_name_paths`), before staging, with no allowance (#801); their sibling `value` is still judged. Shape checks only: Edge's own rule checks still run in `validate`.
   `export_redacted_paths` keeps each `key` there as a site, because Edge's
   `/config/export` name heuristic fingerprints any field spelled `key`.

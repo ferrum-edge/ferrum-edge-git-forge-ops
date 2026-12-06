@@ -3741,6 +3741,19 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
                                "key": "https://synthetic user:transformer-0801@example.invalid"}),
             "rules.[0].key",
         ),
+        // The same URL inside quotes the name closes.
+        (
+            serde_json::json!({"operation": "remove", "target": "query",
+                               "key": "\"https://synthetic user:transformer-0801@example.invalid\""}),
+            "rules.[0].key",
+        ),
+        // A JWS with an unencoded payload (RFC 7797): `$`, `~` and a space
+        // in the payload.
+        (
+            serde_json::json!({"operation": "remove", "target": "query",
+                               "key": "eyJhbGciOiJIUzI1NiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19.$0~2 opaque.c2ln"}),
+            "rules.[0].key",
+        ),
         // A body path whose segment dot divides userinfo with a space in it:
         // Edge's parser reads the whole path.
         (

@@ -779,17 +779,21 @@ unchanged. File-mode drift jobs still skip before receiving gateway credentials.
   in a `rename`; a `rename` needs both names valid. Anything else there,
   including URL userinfo in a query name or body path (as Edge's URL parser
   reads it, a space in the userinfo included; also with no scheme, as in `//user:pass@host`, in a body path segment, or split by a
-  segment dot, Edge's parser reading a body path as one string; an `@` in a URL's path, or in text after the URL ends, is not
+  segment dot, Edge's parser reading a body path as one string; a URL inside
+  quotes or brackets the name closes reads up to the closer, a space in its
+  userinfo included; an `@` in a URL's path, or in text after the URL ends, is not
   userinfo), a JWT or other compact JWS/JWE (recognized by the `alg` its
-  protected header names), a GitHub token, a `Bearer …` value or an HTTP
+  protected header names, with two dots after it; an RFC 7797 unencoded
+  payload may hold any character but a dot), a GitHub token, a `Bearer …` value or an HTTP
   `Basic` credential (the scheme starting a word, so `pallbearer` is a name)
   anywhere in a name (split by body path `\.` escapes included), is judged
   like any other secret-looking value. Literal names spelled like the
   gateway's redaction (`[REDACTED]`, an `hmac-sha256:` fingerprint) are
   ordinary names. A redacted `GET /config/export` document (one with a
   `redaction` section) writes a key fingerprint for every rule `key` (keeping
-  a stored literal `[REDACTED]`) and for a rename's `new_key` that holds URL
-  userinfo (keeping any other `new_key` as stored), and records no per-field
+  a stored literal `[REDACTED]`) and for a rename's `new_key` that its content
+  sweeps match, URL userinfo or a PEM private-key block (keeping any other
+  `new_key` as stored), and records no per-field
   redaction; a fingerprint-shaped `key` or `new_key` there cannot be told from
   one that replaced the name, so it **fails the import** before anything is
   written, and no flag accepts it: import from an unredacted `GET /backup`

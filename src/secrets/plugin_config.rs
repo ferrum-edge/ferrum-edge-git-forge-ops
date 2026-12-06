@@ -957,7 +957,9 @@ pub(crate) fn export_redacted_paths(
     }
     // The gateway's own name heuristic still fingerprints every field spelled
     // `key` in `/config/export`, including the rule names [`name_field_paths`]
-    // keeps out of the secret classification (`new_key` it sends literally).
+    // keeps out of the secret classification. A `new_key` that is a name is
+    // sent as stored: Edge's content sweeps replace only a URL with userinfo
+    // or a PEM private-key block, neither of which reads as a name.
     found.extend(name_field_paths(plugin_name, config).into_iter().filter(
         |path| matches!(path.last(), Some(ConfigPathComponent::Key(field)) if field == "key"),
     ));
@@ -1268,9 +1270,9 @@ fn is_rule_name(text: &str, syntax: NameSyntax) -> bool {
 /// `rules.[0].key` or `rules.[0].new_key`, whatever the rule's shape. A
 /// redacted `GET /config/export` fingerprints every rule `key` (its name
 /// heuristic matches the field name), except one whose stored value is the
-/// literal `[REDACTED]`, which it keeps; its content sweep also fingerprints
-/// a rename's `new_key` when that parses as a URL with userinfo, and keeps
-/// any other `new_key` as stored. The export carries no per-field redaction
+/// literal `[REDACTED]`, which it keeps; its content sweeps also fingerprint
+/// a rename's `new_key` when that parses as a URL with userinfo or holds a
+/// PEM private-key block, and keep any other `new_key` as stored. The export carries no per-field redaction
 /// record, so a fingerprint-shaped name there cannot be told from a
 /// fingerprint that replaced the name; publishing one would replace the
 /// name, so import refuses these in such an export, with or without
@@ -1355,7 +1357,9 @@ const USERINFO_SPECIAL_SCHEMES: [&str; 5] = ["http", "https", "ws", "wss", "ftp"
 /// ends at `/`, `?` or `#`; `file` has no userinfo. A network-path reference (`//user:pass@host`, no scheme) counts
 /// where a reference starts (see below). Every authority also ends where the
 /// reference does ([`ends_reference`]: whitespace, `<`, `"` and the like), so
-/// `https://example <contact@example>` has no userinfo. For a body path,
+/// `https://example <contact@example>` has no userinfo, except that a URL
+/// right after an opening quote or bracket that the text closes reads up to
+/// that closer (`"https://user name@host"`). For a body path,
 /// pass [`segmented_body_path`]: each segment then starts a new reference,
 /// and an authority reads across segment breaks. So an `@` in a path, query
 /// or fragment is not userinfo. Linear: authorities are scanned left to
@@ -1388,6 +1392,32 @@ fn embeds_url_userinfo(text: &str) -> bool {
         };
         plain.get(stop) == Some(&b'@')
     };
+    // A URL right after an opening quote or bracket is read up to the
+    // matching closer, as a parser handed the enclosed text reads it: a
+    // space or other character a URL never holds unencoded stays inside its
+    // userinfo (`"https://user name@host"`). Linear: `@` counts by position,
+    // and the closer and terminator searches only move forward.
+    let mut at_counts = Vec::with_capacity(plain.len() + 1);
+    at_counts.push(0usize);
+    for &c in &plain {
+        at_counts.push(at_counts[at_counts.len() - 1] + usize::from(c == b'@'));
+    }
+    let mut closers: [Option<(usize, Option<usize>)>; 7] = [None; 7];
+    let mut terminators: [Option<(usize, Option<usize>)>; 2] = [None, None];
+    let mut delimited_authority_has_at = |opener: Option<u8>, start: usize, special: bool| {
+        let Some((slot, closer)) = opener.and_then(closing_delimiter) else {
+            return false;
+        };
+        let Some(close) = next_position(&plain, start, &mut closers[slot], |c| c == closer) else {
+            return false;
+        };
+        let end = next_position(&plain, start, &mut terminators[usize::from(special)], |c| {
+            matches!(c, b'/' | b'?' | b'#') || (special && c == b'\\')
+        })
+        .map_or(close, |terminator| terminator.min(close));
+        start < end && at_counts[end] > at_counts[start]
+    };
+    let before = |position: usize| position.checked_sub(1).map(|previous| plain[previous]);
     // One left-to-right pass tracks whether a URL is open: one opens at a
     // `:`, `?` or `#` or at any slash (a scheme's or a relative reference's
     // path, query or fragment: `profile//x@y`, `p?next=//x@y`,
@@ -1423,7 +1453,11 @@ fn embeds_url_userinfo(text: &str) -> bool {
                 .count();
             let end = at + length;
             let reference_start = length >= 2 && !open && (at == 0 || !segment_char(plain[at - 1]));
-            if reference_start && authority_has_at(end, plain[at..end].contains(&b'\\')) {
+            let special = plain[at..end].contains(&b'\\');
+            if reference_start
+                && (authority_has_at(end, special)
+                    || delimited_authority_has_at(before(at), end, special))
+            {
                 return true;
             }
             open = true;
@@ -1442,13 +1476,17 @@ fn embeds_url_userinfo(text: &str) -> bool {
                     .iter()
                     .take_while(|&&c| c == b'/' || c == b'\\')
                     .count();
-                if authority_has_at(at + 1 + slashes, true) {
+                let start = at + 1 + slashes;
+                if authority_has_at(start, true)
+                    || delimited_authority_has_at(before(run_start), start, true)
+                {
                     return true;
                 }
             } else if !run_open
                 && run != b"file"
                 && after.starts_with(b"//")
-                && authority_has_at(at + 3, false)
+                && (authority_has_at(at + 3, false)
+                    || delimited_authority_has_at(before(run_start), at + 3, false))
             {
                 return true;
             }
@@ -1465,6 +1503,46 @@ fn embeds_url_userinfo(text: &str) -> bool {
         at += 1;
     }
     false
+}
+
+/// The closer of an opening quote or bracket around a URL in text, and its
+/// slot in [`embeds_url_userinfo`]'s closer searches.
+fn closing_delimiter(opener: u8) -> Option<(usize, u8)> {
+    let pairs = [
+        (b'"', b'"'),
+        (b'\'', b'\''),
+        (b'`', b'`'),
+        (b'<', b'>'),
+        (b'(', b')'),
+        (b'[', b']'),
+        (b'{', b'}'),
+    ];
+    pairs
+        .iter()
+        .position(|&(open, _)| open == opener)
+        .map(|slot| (slot, pairs[slot].1))
+}
+
+/// The first position at or after `from` where `hit` holds. `cache` keeps
+/// the last search and its answer, which still holds for a later `from` up
+/// to that answer, so searches with non-decreasing `from` read `bytes` once.
+fn next_position(
+    bytes: &[u8],
+    from: usize,
+    cache: &mut Option<(usize, Option<usize>)>,
+    hit: impl Fn(u8) -> bool,
+) -> Option<usize> {
+    if let Some((start, found)) = *cache {
+        if start <= from && found.is_none_or(|found| from <= found) {
+            return found;
+        }
+    }
+    let found = bytes
+        .get(from..)
+        .and_then(|rest| rest.iter().position(|&c| hit(c)))
+        .map(|offset| from + offset);
+    *cache = Some((from, found));
+    found
 }
 
 /// Whether a URL reference written in text ends at `c`: an ASCII control
@@ -2066,6 +2144,14 @@ mod tests {
             "x=//user@host",
             "(//user@host)",
             "https://example/ //user@host",
+            // Inside a quote or bracket the text closes, the URL reads to the
+            // closer, so a space or `<` in its userinfo stays in it.
+            "\"https://user name@host\"",
+            "('https://user name:pass@host')",
+            "[//user name@host]",
+            "<https://user<name@host>",
+            "{x://user name@host}",
+            "`https://user name@host`",
         ] {
             assert!(embeds_url_userinfo(text), "{text}");
             assert!(body(text), "{text}");
@@ -2084,6 +2170,11 @@ mod tests {
             "//schema.example <contact@example.invalid>",
             "https://schema.example <contact@example.invalid>",
             "https://schema.example\t<contact@example.invalid>",
+            // A quote the text never closes, or a closer before the `@`,
+            // bounds nothing.
+            "\"https://schema.example <contact@example.invalid>",
+            "\"https://schema.example\" <contact@example.invalid>",
+            "(https://schema.example/profile) contact@example.invalid",
         ] {
             assert!(!embeds_url_userinfo(text), "{text}");
             assert!(!body(text), "{text}");
@@ -2109,6 +2200,9 @@ mod tests {
             "https://".repeat(1 << 18),
             "x://a/".repeat(1 << 18),
             "a.".repeat(1 << 19),
+            "\"https://a ".repeat(1 << 18),
+            "(https://a (".repeat(1 << 18),
+            format!("\"{}\"", "https:".repeat(1 << 18)),
         ] {
             assert!(!embeds_url_userinfo(&long));
             assert!(!body(&long));
@@ -2932,7 +3026,9 @@ mod tests {
         }
 
         // `/config/export` still fingerprints the `key` names (the gateway's
-        // own name heuristic), never `new_key`.
+        // own name heuristic); a `new_key` that reads as a name is sent as
+        // stored (Edge's content sweeps match only URL userinfo or a PEM
+        // private key).
         let exported = export_redacted_path_strings("response_transformer", &rules);
         for path in ["rules.[0].key", "rules.[1].key", "rules.[2].key"] {
             assert!(exported.contains(path), "{exported:?}");

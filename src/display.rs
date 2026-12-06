@@ -1158,29 +1158,39 @@ fn embeds_basic_credential(text: &str, lower: &str) -> bool {
 }
 
 /// Whether `text` holds a compact JOSE value (a JWS or JWE, such as a JWT):
-/// within a run of base64url characters and dots, a dot-separated part whose
-/// decoding names an `alg` member ([`decodes_to_alg_member`]) followed by at
-/// least two more parts, empty or not (a JWS has two, an unsecured JWT an
-/// empty signature, a JWE four with the encrypted key empty under direct
-/// encryption). Every JWS and JWE protected header must name its `alg`. The
-/// header may start anywhere in the part (`x-<jwt>`), so each part is decoded
-/// at all four character alignments. One pass over the parts, holding the
-/// previous two and one reused decode buffer.
+/// a run of base64url characters whose decoding names an `alg` member
+/// ([`decodes_to_alg_member`]), directly followed by a `.`, with another `.`
+/// somewhere after that one. Every JWS and JWE protected header must name its
+/// `alg`, and the parts after it may be empty (an unsecured JWT's signature, a
+/// JWE's encrypted key under direct encryption) or, in a JWS with an
+/// unencoded payload (RFC 7797 §5.2), hold characters outside the base64url
+/// alphabet (`~`, `$`, spaces), so only the dots that delimit them are
+/// required. The header may start anywhere in its run (`x-<jwt>`), so the run
+/// is decoded at all four character alignments. One pass over the runs, which
+/// do not overlap, with one reused decode buffer.
 fn embeds_compact_jose(text: &str) -> bool {
-    let base64url = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    let base64url = |c: u8| c.is_ascii_alphanumeric() || c == b'-' || c == b'_';
+    let bytes = text.as_bytes();
+    let Some(last_dot) = bytes.iter().rposition(|&c| c == b'.') else {
+        return false;
+    };
     let mut decoded = Vec::new();
-    text.split(|c: char| !base64url(c) && c != '.').any(|run| {
-        let (mut before_previous, mut previous): (Option<&str>, Option<&str>) = (None, None);
-        for part in run.split('.') {
-            // `before_previous` now has two parts after it.
-            if before_previous.is_some_and(|header| decodes_to_alg_member(header, &mut decoded)) {
-                return true;
-            }
-            before_previous = previous;
-            previous = Some(part);
+    let mut start = 0;
+    while start < last_dot {
+        if !base64url(bytes[start]) {
+            start += 1;
+            continue;
         }
-        false
-    })
+        let end = start + bytes[start..].iter().take_while(|&&c| base64url(c)).count();
+        if end < last_dot
+            && bytes[end] == b'.'
+            && decodes_to_alg_member(&text[start..end], &mut decoded)
+        {
+            return true;
+        }
+        start = end;
+    }
+    false
 }
 
 /// Whether some suffix of the base64url `part`, decoded, holds a JSON member
@@ -1651,6 +1661,11 @@ mod tests {
         // carries no literal `"alg"`.
         let escaped = URL_SAFE_NO_PAD.encode("{\"\\u0061l\\u0067\":\"none\"}");
         let escaped_jwt = format!("{escaped}.eyJzdWIiOiJ4In0.");
+        // A JWS with an unencoded payload (RFC 7797 §5.2): the payload holds
+        // characters outside base64url, such as `$`, `~` and a space.
+        let unencoded_header =
+            URL_SAFE_NO_PAD.encode("{\"alg\":\"HS256\",\"b64\":false,\"crit\":[\"b64\"]}");
+        let unencoded = format!("{unencoded_header}.$0~2 opaque.c2ln");
         for text in [
             JWT.to_string(),
             format!("user.{JWT}"),
@@ -1664,6 +1679,9 @@ mod tests {
             format!("auth.{jwe}"),
             escaped_jwt.clone(),
             format!("x-{escaped_jwt}"),
+            unencoded.clone(),
+            format!("user.{unencoded}"),
+            format!("{unencoded_header}.~.c2ln"),
             GITHUB.to_string(),
             format!("user.{GITHUB}"),
             "Bearer opaque".to_string(),
@@ -1714,6 +1732,9 @@ mod tests {
         // A header deep inside a long part is still decoded and found.
         let header = URL_SAFE_NO_PAD.encode("{\"alg\":\"none\"}");
         assert!(embeds_credential_shape(&format!("{long}{header}.a.b")));
+        assert!(embeds_credential_shape(&format!("{long}{header}.~ $.b")));
+        assert!(!embeds_credential_shape(&format!("{header}.only-one-more")));
+        assert!(!embeds_credential_shape(&"eyJ~.".repeat(1 << 19)));
         assert!(!embeds_credential_shape(&"basic ".repeat(1 << 20)));
         assert!(!embeds_credential_shape(&format!(
             "basic {}",
