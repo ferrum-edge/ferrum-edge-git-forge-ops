@@ -1028,6 +1028,25 @@ filter is rejected even when it selects nothing. This keeps the offline
 ownership gate for `validate` and `export`, including materialization. Shared
 mode is unrestricted.
 
+`provisioned-by` is attribution, never a fence: exclusive mode prunes another
+tool's rows (Ferrum Nexus APIs and consumers) like any undeclared row. Each
+`Delete` `ResourceDiff` carries the live row's label (`provisioned_by`;
+`None` on adds and modifies), and `ResourceDiff::foreign_provisioner` names a
+tool other than `GITFORGEOPS_PROVISIONER`. `diff`, `plan`, the apply preview
+and review print it per line and `apply::foreign_provisioned_deletion_notice`
+(review: `render_foreign_provisioned_deletions` in the environment banner) as a
+non-blocking warning. Labels are untrusted gateway text: render them only
+through `apply::display_provisioner` (peer text, bounded, one inert line;
+`None` when withheld, never a marker string; terminal and review quote it
+with `quote_provisioner` where delimiters surround it; review uses
+`pr_comment::review_provisioner` (tables) or `review_provisioner_in_text`
+and withholds the label when the final scrub of the composed line would cut
+its code span), and emit JSON counts as values
+(`foreign_provisioned_deletions_json`), never as property names, which the
+output scrubber copies verbatim when schema-shaped.
+Coexistence guidance lives in `docs/ownership.md` "Sharing a namespace with
+other tools".
+
 #### Delete fence and large-prune guard
 
 `diff::compute_diff_with_ownership` takes `previously_managed:
@@ -1338,7 +1357,37 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
 
 - The rule table is deliberately incomplete. Builtin fallback also flags
   compound `*_key` names and extra/outbound/additional header maps. Other
-  builtin strings stay literal without a notice.
+  builtin strings stay literal without a notice. `name_field_paths` exempts
+  fields that hold a header/parameter/body-field *name* (`request_transformer`
+  and `response_transformer` `rules[].key` and a `rename` rule's `new_key`,
+  `mesh_route_dispatch` `rules[].request_transform[].key` and
+  `rules[].response_transform[].key`; exact spellings in
+  arrays of rule objects only) from the key-name heuristic, but only for a
+  rule passing the gateway's shape checks (`transformer_rule_shape`,
+  `route_transform_is_well_formed`: known fields only, an accepted
+  `target`/`operation`, the operation's required fields present and forbidden
+  ones absent) and a string in that target's name syntax (`is_rule_name`:
+  `HeaderName::from_bytes` for headers; query names without CR/LF, empty
+  included; body paths with no empty segment or, in a rename, an index; a
+  rename needs both names valid; never a query name or body path that may
+  hold URL userinfo (`may_hold_url_userinfo`: an `@` after a `:` or two
+  consecutive `/`/`\`, tabs and newlines dropped; deliberately coarse, no
+  URL parsing, so quoting, padding, escapes and segment dots cannot hide
+  one) or a credential shape anywhere in it,
+  `display::embeds_credential_shape`, which finds compact JOSE by decoding
+  each base64url run followed by a dot (and another dot later, anything but a
+  dot between them, a superset of RFC 7797 unencoded payloads) for an `alg`
+  member name,
+  escapes included, and `Bearer`/`Basic`
+  only where the scheme starts a word, as written or with backslashes
+  dropped).
+  Redaction-shaped literals are names; import refuses a rule `key` or rename
+  `new_key` that is fingerprint-shaped only in a redacted `/config/export`
+  document (`redaction` section; Edge fingerprints `key`, and `new_key` when
+  it holds URL userinfo or a PEM private key, with no per-field record;
+  `redacted_rule_name_paths`), before staging, with no allowance (#801); their sibling `value` is still judged. Shape checks only: Edge's own rule checks still run in `validate`.
+  `export_redacted_paths` keeps each `key` there as a site, because Edge's
+  `/config/export` name heuristic fingerprints any field spelled `key`.
 - Custom plugins: heuristic matches are brokered; unflagged strings need review.
 - Both kinds of unbrokered string **fail the import**
   (`import::enforce_plaintext_plugin_config_allowance`) unless
@@ -1347,8 +1396,9 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
   refusal names the plugin id, `plugin_name` and every path, echoes no value,
   and writes nothing (no tree, no bundle).
 - `sensitive_string_paths` still includes builtin heuristic matches for
-  redaction and security checks. This gate is import-only; `apply`/`plan` are
-  unaffected.
+  redaction and security checks. The allowance flag is import-only; `plan`
+  and `apply` independently refuse those matches as literal secrets in the
+  security audit (`check_literal_plugin_config_secrets`).
 - Schema rules cover OAuth/OIDC client secrets and private keys, OIDC session
   encryption secrets, LDAP service-account passwords, SOAP WS-Security Redis
   and UsernameToken credentials, the `waf` and `openapi_validator`
@@ -1914,7 +1964,12 @@ without `--recipient` prints no ciphertext and no such notice.
   the environment public key → discover and encrypt → PUT. `cmd_rotate`
   prints the ciphertext after the PUT and before the gateway push.
 
-Discovery is unauthenticated and rate-limited; never call it per slot. The
+Discovery is rate-limited; never call it per slot. It authenticates with the
+workflow `GITHUB_TOKEN` (`discovery_token`) when set and is anonymous
+otherwise; the provisioner token never reaches it. A 401, or a 403 that is not
+a rate limit, to the token falls back to anonymous discovery; a rate limit
+(429, or 403 with `x-ratelimit-remaining: 0`, `retry-after` or a rate-limit
+message) says when to retry. The
 recipient decrypts with `age -d -i ~/.ssh/id_ed25519`.
 
 ### Downstream template updates
@@ -2004,7 +2059,15 @@ Only what the sections above do not already say.
   `from_str` reads typed settings structs through `serde-saphyr` (budgeted,
   `SETTINGS_MAX_DEPTH`; never for `serde_json::Value`, whose inference is
   serde-saphyr's own); `to_string` renders every document (no block scalars,
-  keys at most `MAX_RENDERED_KEY_BYTES`). `parse_value` messages name keys and
+  keys at most `MAX_RENDERED_KEY_BYTES`; a typed `BackoffStrategy` renders as
+  the gateway's `!fixed`/`!exponential` YAML tag only for `to_string`'s own
+  serializer (`yaml_enum_tags_for`), and stays a one-key map in JSON;
+  `parse_value_with` reads those two tags back as the map only at a
+  `kind: Proxy` file's `spec.retry.backoff` (`BackoffTags::ProxyResource`) or
+  an imported gateway document's `proxies[N].retry.backoff`
+  (`BackoffTags::GatewayDocument`), charged like the map, and refuses an alias
+  (of the tagged node or of a node holding one) unless each copied tag lands at
+  a backoff position again; `parse_value` refuses them, #800). `parse_value` messages name keys and
   key paths but never scalar values. `serde_yaml` is a dev-dependency only,
   the gateway oracle in `tests/unit/yaml_compat_tests.rs` and the export
   readback tests; `Dockerfile` fetches dev-dependencies so

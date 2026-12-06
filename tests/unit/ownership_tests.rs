@@ -717,3 +717,554 @@ fn diff_order_is_stable_across_two_runs() {
     second_ids.sort_unstable();
     assert_eq!(first_ids, second_ids);
 }
+
+// ---------------------------------------------------------------------------
+// `provisioned-by` attribution on deletions (issue #808)
+// ---------------------------------------------------------------------------
+
+fn labelled<T>(mut resource: T, labels: impl FnOnce(&mut T)) -> T {
+    labels(&mut resource);
+    resource
+}
+
+fn nexus_labelled_gateway() -> GatewayConfig {
+    let nexus = |labels: &mut std::collections::BTreeMap<String, String>| {
+        labels.insert("provisioned-by".to_string(), "ferrum-nexus".to_string());
+    };
+    add(
+        vec![
+            proxy("from-repo", "nexus"),
+            labelled(proxy("nexus-api", "nexus"), |p| nexus(&mut p.labels)),
+            labelled(proxy("old-repo-row", "nexus"), |p| {
+                p.labels.insert(
+                    "provisioned-by".to_string(),
+                    "ferrum-edge-git-forge-ops".to_string(),
+                );
+            }),
+            proxy("hand-made", "nexus"),
+        ],
+        vec![labelled(consumer("nexus-user-1", "nexus"), |c| {
+            nexus(&mut c.labels)
+        })],
+        vec![labelled(upstream("foundry-up", "nexus"), |u| {
+            u.labels
+                .insert("provisioned-by".to_string(), "ferrum-foundry".to_string());
+        })],
+        vec![labelled(plugin_config("nexus-auth", "nexus"), |p| {
+            nexus(&mut p.labels)
+        })],
+    )
+}
+
+#[test]
+fn exclusive_deletes_carry_the_live_rows_provisioned_by_label() {
+    let desired = gateway_with(vec![proxy("from-repo", "nexus")]);
+    let actual = nexus_labelled_gateway();
+
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+
+    let by_id = |id: &str| {
+        result
+            .diffs
+            .iter()
+            .find(|d| d.id == id)
+            .unwrap_or_else(|| panic!("{id} should be in the diff"))
+    };
+    // Pruning is still exclusive mode's documented behaviour: the label is
+    // attribution, not an ownership fence.
+    for id in [
+        "nexus-api",
+        "old-repo-row",
+        "hand-made",
+        "nexus-user-1",
+        "foundry-up",
+        "nexus-auth",
+    ] {
+        assert!(matches!(by_id(id).action, DiffAction::Delete), "{id}");
+    }
+    assert_eq!(
+        by_id("nexus-api").foreign_provisioner(),
+        Some("ferrum-nexus")
+    );
+    assert_eq!(
+        by_id("nexus-user-1").foreign_provisioner(),
+        Some("ferrum-nexus")
+    );
+    assert_eq!(
+        by_id("nexus-auth").foreign_provisioner(),
+        Some("ferrum-nexus")
+    );
+    assert_eq!(
+        by_id("foundry-up").foreign_provisioner(),
+        Some("ferrum-foundry")
+    );
+    // Our own label and an unlabeled row are not "another tool".
+    assert_eq!(
+        by_id("old-repo-row").provisioned_by.as_deref(),
+        Some("ferrum-edge-git-forge-ops")
+    );
+    assert_eq!(by_id("old-repo-row").foreign_provisioner(), None);
+    assert_eq!(by_id("hand-made").provisioned_by, None);
+    assert_eq!(by_id("hand-made").foreign_provisioner(), None);
+
+    let counts = gitforgeops::apply::foreign_provisioned_deletions(&result.diffs);
+    assert_eq!(counts.get("ferrum-nexus"), Some(&3));
+    assert_eq!(counts.get("ferrum-foundry"), Some(&1));
+    assert_eq!(counts.len(), 2);
+
+    let notice = gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs)
+        .expect("a foreign-provisioned prune must warn");
+    assert!(notice.starts_with("WARNING: 4 deletion(s)"), "{notice}");
+    assert!(
+        notice.contains("ferrum-foundry (1), ferrum-nexus (3)"),
+        "{notice}"
+    );
+    assert!(notice.contains("`shared` ownership"), "{notice}");
+}
+
+#[test]
+fn adds_and_modifies_carry_no_provisioned_by_attribution() {
+    let mut changed = proxy("nexus-api", "nexus");
+    changed.backend_port = 8443;
+    let desired = gateway_with(vec![changed, proxy("new-row", "nexus")]);
+    let actual = nexus_labelled_gateway();
+
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    for d in result
+        .diffs
+        .iter()
+        .filter(|d| !matches!(d.action, DiffAction::Delete))
+    {
+        assert_eq!(d.provisioned_by, None, "{} {}", d.kind, d.id);
+        assert_eq!(d.foreign_provisioner(), None, "{} {}", d.kind, d.id);
+    }
+}
+
+#[test]
+fn shared_mode_keeps_foreign_rows_unmanaged_and_raises_no_warning() {
+    let desired = gateway_with(vec![proxy("from-repo", "nexus")]);
+    let actual = nexus_labelled_gateway();
+    let mut managed = HashSet::new();
+    managed.insert(state_key("nexus", "Proxy", "from-repo"));
+
+    let result = compute_diff_with_ownership(&desired, &actual, Some(&managed)).unwrap();
+
+    assert!(result
+        .diffs
+        .iter()
+        .all(|d| !matches!(d.action, DiffAction::Delete)));
+    assert_eq!(result.unmanaged.len(), 6);
+    assert_eq!(
+        gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs),
+        None
+    );
+}
+
+#[test]
+fn a_prune_of_only_gitforgeops_rows_raises_no_warning() {
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![
+        labelled(proxy("old-repo-row", "ferrum"), |p| {
+            p.labels.insert(
+                "provisioned-by".to_string(),
+                "ferrum-edge-git-forge-ops".to_string(),
+            );
+        }),
+        proxy("hand-made", "ferrum"),
+    ]);
+
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    assert_eq!(result.diffs.len(), 2);
+    assert_eq!(
+        gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs),
+        None
+    );
+}
+
+#[test]
+fn shared_mode_attributes_a_ledger_delete_of_a_foreign_labelled_row() {
+    // A Nexus row the repository once adopted, then dropped from the tree, is
+    // deleted by shared mode because the ledger records it. The preview names
+    // its provisioner all the same.
+    let desired = gateway_with(vec![proxy("from-repo", "nexus")]);
+    let actual = nexus_labelled_gateway();
+    let mut managed = HashSet::new();
+    managed.insert(state_key("nexus", "Proxy", "from-repo"));
+    managed.insert(state_key("nexus", "Proxy", "nexus-api"));
+
+    let result = compute_diff_with_ownership(&desired, &actual, Some(&managed)).unwrap();
+
+    let deletes: Vec<_> = result
+        .diffs
+        .iter()
+        .filter(|d| matches!(d.action, DiffAction::Delete))
+        .collect();
+    assert_eq!(deletes.len(), 1);
+    assert_eq!(deletes[0].id, "nexus-api");
+    assert_eq!(deletes[0].foreign_provisioner(), Some("ferrum-nexus"));
+    let notice = gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs)
+        .expect("a ledger delete of a foreign row must warn");
+    assert!(notice.contains("ferrum-nexus (1)"), "{notice}");
+    // Release from the ledger; re-declaring would overwrite the other tool.
+    assert!(
+        notice.contains("release the rows from the ledger with the state override"),
+        "{notice}"
+    );
+    // Also when the switch comes from exclusive: its ledger keeps the rows.
+    assert!(notice.contains("whatever the mode was"), "{notice}");
+    assert!(notice.contains("let older applies finish"), "{notice}");
+    assert!(!notice.contains("restore the declarations"), "{notice}");
+}
+
+#[test]
+fn the_terminal_warning_bounds_its_tool_list() {
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(
+        (0..25)
+            .map(|n| {
+                labelled(proxy(&format!("row-{n}"), "nexus"), |p| {
+                    p.labels
+                        .insert("provisioned-by".to_string(), format!("tool-{n:02}"));
+                })
+            })
+            .collect(),
+    );
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    let notice =
+        gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs).expect("warning");
+    assert!(notice.starts_with("WARNING: 25 deletion(s)"), "{notice}");
+    assert!(
+        notice.contains("tool-19 (1) and 5 more tool(s)"),
+        "{notice}"
+    );
+    assert!(!notice.contains("tool-20"), "{notice}");
+}
+
+#[test]
+fn foreign_tool_labels_render_as_one_bounded_inert_line() {
+    let hostile = format!(
+        "evil\n##[error]fake\u{202e}gnp.exe\u{200b}{}",
+        "x".repeat(300)
+    );
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![labelled(proxy("row", "nexus"), |p| {
+        p.labels
+            .insert("provisioned-by".to_string(), hostile.clone());
+    })]);
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    let shown = gitforgeops::apply::display_provisioner(&hostile).expect("shown");
+    // The bound, the ellipsis, and one character for the neutralized `##[`.
+    assert_eq!(
+        shown.chars().count(),
+        gitforgeops::apply::MAX_PROVISIONER_DISPLAY_CHARS + 2,
+        "{shown}"
+    );
+    assert!(shown.ends_with('…'), "{shown}");
+    let notice =
+        gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs).expect("warning");
+    let json = serde_json::to_string(&serde_json::json!({
+        "foreign_provisioned_deletion_notice": notice,
+        "foreign_provisioned_deletions":
+            gitforgeops::apply::foreign_provisioned_deletions_json(&result.diffs),
+    }))
+    .unwrap();
+    for text in [&shown, &notice, &json] {
+        assert!(!text.contains('\n'), "{text}");
+        assert!(!text.contains("\\n"), "{text}");
+        assert!(!text.contains("##["), "{text}");
+        assert!(!text.contains('\u{202e}'), "{text}");
+        assert!(!text.contains('\u{200b}'), "{text}");
+    }
+}
+
+#[test]
+fn blank_provisioned_by_labels_name_no_tool() {
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![
+        labelled(proxy("empty", "nexus"), |p| {
+            p.labels.insert("provisioned-by".to_string(), String::new());
+        }),
+        labelled(proxy("spaces", "nexus"), |p| {
+            p.labels
+                .insert("provisioned-by".to_string(), "  \t ".to_string());
+        }),
+    ]);
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    assert_eq!(result.diffs.len(), 2);
+    assert!(result
+        .diffs
+        .iter()
+        .all(|d| d.foreign_provisioner().is_none()));
+    assert!(gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs).is_none());
+    assert_eq!(
+        gitforgeops::apply::foreign_provisioned_deletions_json(&result.diffs),
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn json_tool_counts_are_values_the_output_scrubber_redacts() {
+    // A label repeating a registered credential in the crate's own property
+    // name form must not reach stdout: tool names are JSON values, which the
+    // sink scrubs, never property names, which it copies when schema-shaped.
+    gitforgeops::display::enable_display_scrubbing_on_this_thread();
+    let canary = "canary_zq9_registered_secret_value";
+    gitforgeops::display::register_values("test", [canary]).unwrap();
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![labelled(proxy("row", "nexus"), |p| {
+        p.labels
+            .insert("provisioned-by".to_string(), canary.to_string());
+    })]);
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    let document = serde_json::to_string_pretty(&serde_json::json!({
+        "foreign_provisioned_deletions":
+            gitforgeops::apply::foreign_provisioned_deletions_json(&result.diffs),
+    }))
+    .unwrap();
+    // Already redacted where the label is rendered (peer text), and a value
+    // the sink scrubs again rather than a property name it would copy.
+    assert!(!document.contains(canary), "{document}");
+    assert!(document.contains(r#""tool": "#), "{document}");
+    let shown = gitforgeops::display::scrub_json_text(&document);
+    assert!(!shown.contains(canary), "{shown}");
+    let parsed: serde_json::Value = serde_json::from_str(&shown).unwrap();
+    assert_eq!(parsed["foreign_provisioned_deletions"][0]["count"], 1);
+}
+
+#[test]
+fn terminal_labels_with_delimiters_are_quoted_and_ordinary_ones_are_not() {
+    use gitforgeops::apply::terminal_provisioner;
+
+    assert_eq!(terminal_provisioner("ferrum-nexus"), "ferrum-nexus");
+    assert_eq!(terminal_provisioner("Ferrum Foundry"), "Ferrum Foundry");
+    for (label, shown) in [
+        ("x] fake", r#""x] fake""#),
+        ("a (9), b", r#""a (9), b""#),
+        (r#"q"uo\te"#, r#""q\"uo\\te""#),
+        (" padded", r#"" padded""#),
+    ] {
+        assert_eq!(terminal_provisioner(label), shown, "{label}");
+    }
+
+    // The warning keeps each label's own delimiters inside its quotes.
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![
+        labelled(proxy("a", "nexus"), |p| {
+            p.labels
+                .insert("provisioned-by".to_string(), "x (9), y".to_string());
+        }),
+        labelled(proxy("b", "nexus"), |p| {
+            p.labels
+                .insert("provisioned-by".to_string(), "ferrum-nexus".to_string());
+        }),
+    ]);
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    let notice =
+        gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs).expect("warning");
+    assert!(
+        notice.contains(r#"ferrum-nexus (1), "x (9), y" (1)."#),
+        "{notice}"
+    );
+}
+
+#[test]
+fn counts_are_per_raw_label_even_when_displays_collide() {
+    let prefix = "t".repeat(gitforgeops::apply::MAX_PROVISIONER_DISPLAY_CHARS);
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![
+        labelled(proxy("a", "nexus"), |p| {
+            p.labels
+                .insert("provisioned-by".to_string(), format!("{prefix}-one"));
+        }),
+        labelled(proxy("b", "nexus"), |p| {
+            p.labels
+                .insert("provisioned-by".to_string(), format!("{prefix}-two"));
+        }),
+    ]);
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    let json = gitforgeops::apply::foreign_provisioned_deletions_json(&result.diffs);
+    let entries = json.as_array().unwrap();
+    assert_eq!(entries.len(), 2, "{json}");
+    assert!(entries.iter().all(|e| e["count"] == 1), "{json}");
+}
+
+#[test]
+fn a_label_holding_a_registered_secret_is_redacted_before_it_is_shortened() {
+    // Truncation must not cut a registered value into a fragment the sink no
+    // longer recognizes: the label is quoted as peer text first.
+    gitforgeops::display::enable_display_scrubbing_on_this_thread();
+    let secret = "zq9-live-consumer-key-0123456789abcdef";
+    gitforgeops::display::register_values("test", [secret]).unwrap();
+    let label = format!("{}{secret}", "p".repeat(40));
+    let shown = gitforgeops::apply::display_provisioner(&label).expect("shown");
+    assert!(!shown.contains("zq9-live"), "{shown}");
+    assert!(!shown.contains("0123456789"), "{shown}");
+}
+
+#[test]
+fn a_label_holding_a_hazardous_registered_secret_is_withheld_in_every_report() {
+    // A registered value the sink cannot redact safely (here: it holds `#`)
+    // withholds the whole label. The deletion is still counted and warned.
+    gitforgeops::display::enable_display_scrubbing_on_this_thread();
+    let secret = "Zq9-label-canary#key-0123456789";
+    gitforgeops::display::register_values("test", [secret]).unwrap();
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![
+        labelled(proxy("row", "nexus"), |p| {
+            p.labels
+                .insert("provisioned-by".to_string(), secret.to_string());
+        }),
+        // Once a hazardous value is registered every peer label is withheld;
+        // the two withheld labels are counted as one entry, not two.
+        labelled(proxy("row2", "nexus"), |p| {
+            p.labels
+                .insert("provisioned-by".to_string(), "ferrum-nexus".to_string());
+        }),
+    ]);
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    let withheld = gitforgeops::apply::PROVISIONER_WITHHELD;
+    let counts = gitforgeops::apply::foreign_provisioned_deletion_counts(&result.diffs);
+    assert_eq!(counts.len(), 1, "{counts:?}");
+    assert_eq!(counts[0].tool, None);
+    assert_eq!(counts[0].count, 2);
+    let notice =
+        gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs).expect("warning");
+    let json = serde_json::to_string(&gitforgeops::apply::foreign_provisioned_deletions_json(
+        &result.diffs,
+    ))
+    .unwrap();
+    let review = gitforgeops::review::render_foreign_provisioned_deletions(&result.diffs);
+    // Withheld prints bare; a real label reading the same is always quoted.
+    assert!(
+        notice.contains(&format!("another tool: {withheld} (2).")),
+        "{notice}"
+    );
+    assert_eq!(notice.matches(withheld).count(), 1, "{notice}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+        serde_json::json!([{ "tool": null, "withheld": true, "count": 2 }]),
+        "{json}"
+    );
+    assert!(review.contains("*label withheld* (2)"), "{review}");
+    assert_eq!(review.matches("label withheld").count(), 1, "{review}");
+    for text in [&notice, &json, &review] {
+        assert!(!text.contains("Zq9-label"), "{text}");
+        assert!(!text.contains("canary#key"), "{text}");
+        assert!(!text.contains("0123456789"), "{text}");
+    }
+    assert!(review.contains("2 deletion(s)"), "{review}");
+}
+
+#[test]
+fn a_label_that_reads_like_the_withheld_marker_is_an_ordinary_label() {
+    gitforgeops::display::enable_display_scrubbing_on_this_thread();
+    let marker = gitforgeops::apply::PROVISIONER_WITHHELD;
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![labelled(proxy("row", "nexus"), |p| {
+        p.labels
+            .insert("provisioned-by".to_string(), marker.to_string());
+    })]);
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    let counts = gitforgeops::apply::foreign_provisioned_deletion_counts(&result.diffs);
+    assert_eq!(counts.len(), 1, "{counts:?}");
+    assert_eq!(counts[0].tool.as_deref(), Some(marker));
+    assert_eq!(
+        gitforgeops::apply::foreign_provisioned_deletions_json(&result.diffs),
+        serde_json::json!([{ "tool": marker, "withheld": false, "count": 1 }])
+    );
+    assert_eq!(
+        gitforgeops::apply::terminal_provisioner(marker),
+        format!("\"{marker}\"")
+    );
+    let notice =
+        gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs).expect("warning");
+    assert!(
+        notice.contains(&format!("another tool: \"{marker}\" (1).")),
+        "{notice}"
+    );
+    let review = gitforgeops::review::render_foreign_provisioned_deletions(&result.diffs);
+    assert!(review.contains(&format!("`\"{marker}\"` (1)")), "{review}");
+    assert!(!review.contains("*label withheld*"), "{review}");
+}
+
+#[test]
+fn a_label_that_reads_like_the_scrubbers_withheld_diagnostic_is_an_ordinary_label() {
+    gitforgeops::display::enable_display_scrubbing_on_this_thread();
+    let marker = gitforgeops::display::DISPLAY_WITHHELD;
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![labelled(proxy("row", "nexus"), |p| {
+        p.labels
+            .insert("provisioned-by".to_string(), marker.to_string());
+    })]);
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    let counts = gitforgeops::apply::foreign_provisioned_deletion_counts(&result.diffs);
+    assert_eq!(counts.len(), 1, "{counts:?}");
+    let shown = counts[0]
+        .tool
+        .as_deref()
+        .expect("an ordinary label, not withheld");
+    assert!(shown.starts_with("[diagnostic withheld"), "{shown}");
+    let json = gitforgeops::apply::foreign_provisioned_deletions_json(&result.diffs);
+    assert_eq!(json[0]["withheld"], serde_json::json!(false), "{json}");
+}
+
+#[test]
+fn the_warning_survives_a_registered_value_that_spans_a_label_and_its_count() {
+    // `Atlas` alone holds no registered value, but next to its count it
+    // spells one. The sink would withhold the whole warning, advice and all;
+    // instead that label is withheld and the warning stays.
+    gitforgeops::display::enable_display_scrubbing_on_this_thread();
+    gitforgeops::display::register_values("test", ["Atlas (1)"]).unwrap();
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![
+        labelled(proxy("a", "nexus"), |p| {
+            p.labels
+                .insert("provisioned-by".to_string(), "Atlas".to_string());
+        }),
+        labelled(proxy("b", "nexus"), |p| {
+            p.labels
+                .insert("provisioned-by".to_string(), "ferrum-nexus".to_string());
+        }),
+    ]);
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    let notice =
+        gitforgeops::apply::foreign_provisioned_deletion_notice(&result.diffs).expect("warning");
+    assert!(
+        notice.contains("another tool: ferrum-nexus (1), [label withheld] (1)."),
+        "{notice}"
+    );
+    assert!(
+        notice.contains("Sharing a namespace with other tools"),
+        "{notice}"
+    );
+    assert_eq!(gitforgeops::display::scrub_output(&notice), notice);
+    let review = gitforgeops::review::render_foreign_provisioned_deletions(&result.diffs);
+    // The review's code-span delimiters break that value, so it keeps both.
+    assert!(
+        review.contains("`Atlas` (1), `ferrum-nexus` (1)."),
+        "{review}"
+    );
+    assert_eq!(gitforgeops::display::scrub_text(&review), review);
+}
+
+#[test]
+fn a_preview_line_survives_a_registered_value_that_spans_the_label_and_its_bracket() {
+    // `Qm-nexus]` holds no window of the label alone, but `m-nexus]` forms
+    // across the label's end and the closing bracket. The sink would
+    // withhold the whole line; the line keeps its action, kind and id.
+    gitforgeops::display::enable_display_scrubbing_on_this_thread();
+    gitforgeops::display::register_values("test", ["Qm-nexus]"]).unwrap();
+    let desired = gateway_with(vec![]);
+    let actual = gateway_with(vec![labelled(proxy("b", "nexus"), |p| {
+        p.labels
+            .insert("provisioned-by".to_string(), "ferrum-nexus".to_string());
+    })]);
+    let result = compute_diff_with_ownership(&desired, &actual, None).unwrap();
+    let delete = result.diffs.iter().find(|d| d.id == "b").expect("delete");
+    let line = gitforgeops::apply::attributed_line("  DELETE Proxy b", delete);
+    assert_eq!(line, "  DELETE Proxy b [provisioned-by: [label withheld]]");
+    assert_eq!(gitforgeops::display::scrub_output(&line), line);
+    // Without the registered value the label is shown.
+    let plain = gitforgeops::apply::terminal_provisioner("ferrum-nexus");
+    assert_eq!(plain, "ferrum-nexus");
+}

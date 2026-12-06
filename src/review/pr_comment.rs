@@ -32,7 +32,7 @@ const TRUNCATION_NOTICE_RESERVE: usize = 1_024;
 /// spoofing risk. Callers that must keep real line breaks (fenced validator
 /// output) exempt `\n` themselves; the inline callers map `\r`/`\n` to a
 /// space before consulting this predicate.
-fn is_unsafe_format_character(character: char) -> bool {
+pub(crate) fn is_unsafe_format_character(character: char) -> bool {
     (character.is_control() && character != '\t')
         || matches!(
             character,
@@ -226,7 +226,12 @@ fn build_review_comment_inner(
                 DiffAction::Modify => "Modify",
                 DiffAction::Delete => "Delete",
             };
-            let details = if diff.details.is_empty() {
+            let details = if let Some(tool) = diff.foreign_provisioner() {
+                format!(
+                    "provisioned-by: {}",
+                    review_provisioner(crate::apply::display_provisioner(tool).as_deref())
+                )
+            } else if diff.details.is_empty() {
                 String::from("-")
             } else {
                 let mut fields = diff
@@ -242,13 +247,20 @@ fn build_review_comment_inner(
                 }
                 fields
             };
-            md.push_str(&format!(
-                "| {} | {} | {} | {} |\n",
-                action,
-                bounded_markdown_text(&diff.kind),
-                bounded_inline_code(&diff.id),
-                details
-            ));
+            let row = |details: &str| {
+                format!(
+                    "| {} | {} | {} | {} |\n",
+                    action,
+                    bounded_markdown_text(&diff.kind),
+                    bounded_table_code(&diff.id),
+                    details
+                )
+            };
+            let mut line = row(&details);
+            if diff.foreign_provisioner().is_some() && !survives_final_scrub(&line) {
+                line = row(&format!("provisioned-by: {}", review_provisioner(None)));
+            }
+            md.push_str(&line);
         }
         append_omitted_table_row(&mut md, diffs.len(), "change");
         md.push('\n');
@@ -438,6 +450,18 @@ fn bounded_markdown_text(value: &str) -> String {
 /// GFM table parsing, and line breaks are flattened so an identifier cannot
 /// terminate its surrounding list or row.
 fn inline_code_text(value: &str) -> String {
+    // GFM's table parser treats only `\|` as an escape: it never splits a
+    // cell there and removes that one backslash before inline parsing. Other
+    // backslashes reach the code span unchanged and display literally, so
+    // they must not be doubled. An input `\|` becomes `\\|`, which still
+    // cannot end the cell and displays as `\|` (checked with cmark-gfm).
+    inline_code_plain_text(value).replace('|', "\\|")
+}
+
+/// [`inline_code_text`] without the table escapes, for a code span outside a
+/// table (a blockquote, a list item), where a backslash before `|` would be
+/// shown literally.
+fn inline_code_plain_text(value: &str) -> String {
     let value: String = value
         .replace("\r\n", " ")
         .trim()
@@ -452,38 +476,45 @@ fn inline_code_text(value: &str) -> String {
         .collect();
     // An empty code span renders as an adjacent pair of backticks, which
     // swallows the text between it and the next one.
-    let value = if value.is_empty() {
+    if value.is_empty() {
         "(unnamed)".to_string()
     } else {
         value
-    };
-    value
-        // GFM's table parser processes backslash escapes before deciding
-        // whether a pipe ends the cell. Escape caller-supplied backslashes
-        // first so an input `\|` cannot consume the escape we add for `|`.
-        .replace('\\', "\\\\")
-        .replace('|', "\\|")
+    }
 }
 
 /// Exactly the payload spellings used by the review's two inline formatters.
 /// Kept beside them so display admission follows any future escaping change.
-pub(crate) fn secret_spellings(value: &str) -> [String; 4] {
+pub(crate) fn secret_spellings(value: &str) -> [String; 6] {
     let (bounded, omitted) = truncate_utf8(value, MAX_INLINE_BYTES);
-    let bounded_code = if omitted > 0 {
-        inline_code_text(&format!("{bounded}…"))
+    let bounded = if omitted > 0 {
+        format!("{bounded}…")
     } else {
-        inline_code_text(bounded)
+        bounded.to_string()
     };
     [
         escape_markdown_text(value),
         bounded_markdown_text(value),
         inline_code_text(value),
-        bounded_code,
+        inline_code_text(&bounded),
+        inline_code_plain_text(value),
+        inline_code_plain_text(&bounded),
     ]
 }
 
+/// A code span in a GFM table cell: [`inline_code_text`], with its pipe
+/// escape, fenced.
+fn table_inline_code(value: &str) -> String {
+    fenced_inline_code(inline_code_text(value))
+}
+
+/// A code span anywhere but a table cell (list items, blockquotes, prose):
+/// no pipe escape, which GitHub would show there as a literal backslash.
 fn inline_code(value: &str) -> String {
-    let value = inline_code_text(value);
+    fenced_inline_code(inline_code_plain_text(value))
+}
+
+fn fenced_inline_code(value: String) -> String {
     let longest_run = value
         .split(|character| character != '`')
         .map(str::len)
@@ -525,6 +556,16 @@ fn bounded_inline_code(value: &str) -> String {
         inline_code(&format!("{bounded}…"))
     } else {
         inline_code(bounded)
+    }
+}
+
+/// [`bounded_inline_code`] for a GFM table cell.
+fn bounded_table_code(value: &str) -> String {
+    let (bounded, omitted) = truncate_utf8(value, MAX_INLINE_BYTES);
+    if omitted > 0 {
+        table_inline_code(&format!("{bounded}…"))
+    } else {
+        table_inline_code(bounded)
     }
 }
 
@@ -573,7 +614,7 @@ pub fn markdown_comment_for_terminal(value: &str) -> String {
                 content.to_string()
             }
             (Some(_), _) => content.to_string(),
-            (None, _) => decode_markdown_escapes(content),
+            (None, _) => decode_markdown_escapes_outside_code_spans(content),
         };
         rendered.push_str(&crate::diagnostics::sanitize_line(&decoded));
         if line.ends_with('\n') {
@@ -591,6 +632,71 @@ fn markdown_fence_run(line: &str) -> Option<usize> {
         .take_while(|character| *character == '`')
         .count();
     (run >= 3).then_some(run)
+}
+
+/// [`decode_markdown_escapes`] for the prose of one line, leaving code spans
+/// as they are: their content was never escaped (GitHub shows it literally),
+/// except for the `\|` a table cell needs, which GFM removes and so is
+/// removed here too.
+fn decode_markdown_escapes_outside_code_spans(line: &str) -> String {
+    let in_table = line.trim_start().starts_with('|');
+    let bytes = line.as_bytes();
+    let mut rendered = String::with_capacity(line.len());
+    let mut prose_start = 0;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            // An escaped character, a backtick included, is prose.
+            b'\\' => index += 2,
+            b'`' => {
+                let open_start = index;
+                while index < bytes.len() && bytes[index] == b'`' {
+                    index += 1;
+                }
+                let run = index - open_start;
+                let Some((content_end, close_end)) = closing_backtick_run(bytes, index, run) else {
+                    // No closing run: the backticks are literal prose.
+                    continue;
+                };
+                rendered.push_str(&decode_markdown_escapes(&line[prose_start..open_start]));
+                let content = &line[index..content_end];
+                rendered.push_str(&line[open_start..index]);
+                if in_table {
+                    rendered.push_str(&content.replace("\\|", "|"));
+                } else {
+                    rendered.push_str(content);
+                }
+                rendered.push_str(&line[content_end..close_end]);
+                index = close_end;
+                prose_start = close_end;
+            }
+            _ => index += 1,
+        }
+    }
+    rendered.push_str(&decode_markdown_escapes(
+        &line[prose_start.min(line.len())..],
+    ));
+    rendered
+}
+
+/// The next backtick run of exactly `run` backticks at or after `from`, as
+/// (start, end) byte offsets.
+fn closing_backtick_run(bytes: &[u8], from: usize, run: usize) -> Option<(usize, usize)> {
+    let mut index = from;
+    while index < bytes.len() {
+        if bytes[index] == b'`' {
+            let start = index;
+            while index < bytes.len() && bytes[index] == b'`' {
+                index += 1;
+            }
+            if index - start == run {
+                return Some((start, index));
+            }
+        } else {
+            index += 1;
+        }
+    }
+    None
 }
 
 fn decode_markdown_escapes(value: &str) -> String {
@@ -690,6 +796,20 @@ fn finalize_comment(md: String) -> String {
     }
     while end > 0 && md.as_bytes()[end - 1] == b'`' {
         end -= 1;
+    }
+    // Never keep part of an attributed Changes row. Its label's code span was
+    // checked against the final scrub with the row whole (see
+    // `survives_final_scrub`); a cut inside it would add a closing delimiter
+    // and a boundary that check never saw. Such rows are bounded, so dropping
+    // the partial one loses little.
+    let line_start = md[..end].rfind('\n').map_or(0, |newline| newline + 1);
+    if md[line_start..end].starts_with("| ")
+        && md[line_start..]
+            .lines()
+            .next()
+            .is_some_and(|row| row.contains("| provisioned-by: "))
+    {
+        end = line_start;
     }
     // Cut at a UTF-8 boundary rather than dropping a potentially enormous
     // table row. The complete verdict is already above all detail. Terminate
@@ -828,6 +948,8 @@ const MAX_PROBE_BINDING_ITEMS: usize = 20;
 /// Longest identifier one probe-section entry prints.
 const MAX_PROBE_IDENTIFIER_BYTES: usize = 128;
 
+/// A traffic-check name in a list item (never a table cell), so without the
+/// table's pipe escape, which a list item would show literally.
 fn probe_identifier(value: &str) -> String {
     let (bounded, omitted) = truncate_utf8(value, MAX_PROBE_IDENTIFIER_BYTES);
     if omitted > 0 {
@@ -933,6 +1055,95 @@ pub fn render_probe_bindings(
     md.push_str(note);
     md
 }
+
+/// Warning for deletions of rows another tool provisioned, per their live
+/// `provisioned-by` label. Empty when there are none.
+///
+/// It rides on the environment banner (like the mesh retraction note, and
+/// like it starting with a blank line so it is its own block) so the
+/// comment's size bounding, which trims from the end, cannot drop it.
+pub fn render_foreign_provisioned_deletions(diffs: &[ResourceDiff]) -> String {
+    let by_tool = crate::apply::foreign_provisioned_deletion_counts(diffs);
+    if by_tool.is_empty() {
+        return String::new();
+    }
+    crate::apply::render_with_surviving_labels(&by_tool, render_foreign_deletion_warning)
+}
+
+fn render_foreign_deletion_warning(by_tool: &[crate::apply::ForeignProvisionerCount]) -> String {
+    let total: usize = by_tool.iter().map(|entry| entry.count).sum();
+    // Bounded by rendered bytes, not by item count: escaping can more than
+    // double a label, and the advice after the list must always fit.
+    let mut tools = String::new();
+    let mut listed = 0;
+    for entry in by_tool {
+        let item = format!(
+            "{} ({})",
+            review_provisioner_in_text(entry.tool.as_deref()),
+            entry.count
+        );
+        let separator = if listed == 0 { "" } else { ", " };
+        if listed > 0 && tools.len() + separator.len() + item.len() > FOREIGN_DELETION_LIST_BYTES {
+            break;
+        }
+        tools.push_str(separator);
+        tools.push_str(&item);
+        listed += 1;
+    }
+    let omitted = by_tool.len() - listed;
+    if omitted > 0 {
+        tools.push_str(&format!(" and {omitted} more tool(s)"));
+    }
+    format!(
+        "\n\n> **Warning:** {total} deletion(s) remove rows whose `provisioned-by` label names \
+         another tool: {tools}. {}",
+        crate::apply::FOREIGN_DELETION_ADVICE
+    )
+}
+
+/// Whether the final scrub of the composed comment (before it is posted or
+/// written to the step summary) leaves `text` unchanged.
+///
+/// A label is only inert inside its code span, and a registered value that
+/// spans a code-span delimiter would be redacted together with it, leaving
+/// the label as live Markdown (links, mentions, autolinks, references).
+/// Scrubbing cannot match across lines: a registered value holding a line
+/// break is a re-encoding hazard, and then every label is withheld anyway.
+/// So a line that scrubs to itself here keeps its code spans in the
+/// published comment.
+fn survives_final_scrub(text: &str) -> bool {
+    crate::display::displays_unchanged(text)
+}
+
+/// A `provisioned-by` label in its [`crate::apply::display_provisioner`] form
+/// as review Markdown: a bounded code span holding the label quoted as the
+/// terminal quotes it ([`crate::apply::quote_provisioner`], so edge
+/// whitespace, which a code span would trim, stays visible), or plain
+/// *label withheld* for
+/// `None`. Callers check the composed line with [`survives_final_scrub`] and
+/// fall back to `None` when the code span would not survive.
+/// This form is for a table cell; [`review_provisioner_in_text`] is for
+/// running text such as the warning.
+pub fn review_provisioner(shown: Option<&str>) -> String {
+    match shown {
+        Some(shown) => bounded_table_code(&crate::apply::quote_provisioner(shown.to_string())),
+        None => String::from("*label withheld*"),
+    }
+}
+
+/// [`review_provisioner`] outside a table: no table escapes, so a label such
+/// as `north|south` renders as itself.
+pub fn review_provisioner_in_text(shown: Option<&str>) -> String {
+    match shown {
+        Some(shown) => bounded_inline_code(&crate::apply::quote_provisioner(shown.to_string())),
+        None => String::from("*label withheld*"),
+    }
+}
+
+/// Rendered-byte budget for the tool list in the foreign-deletion warning.
+/// Each tool is at most [`crate::apply::MAX_PROVISIONER_DISPLAY_CHARS`]
+/// characters, so the first one always fits.
+const FOREIGN_DELETION_LIST_BYTES: usize = 2_048;
 
 /// The "Spec-owned resources" section, or an empty string when there are none.
 ///
@@ -1186,7 +1397,7 @@ pub fn build_review_comment_with_preview(
             };
             md.push_str(&format!(
                 "| {} | {} |\n",
-                bounded_inline_code(&result.slot),
+                bounded_table_code(&result.slot),
                 label
             ));
         }

@@ -352,6 +352,7 @@ fn write_ahead_add_reservation_survives_before_gateway_success_is_recorded() {
         id: "new-upstream".to_string(),
         namespace: "ferrum".to_string(),
         details: Vec::new(),
+        provisioned_by: None,
     }];
     let mut state = StateFile::default();
     let key = state_key("ferrum", "Upstream", "new-upstream");
@@ -397,6 +398,7 @@ fn exact_live_evidence_keeps_create_pending_until_an_idempotent_assertion() {
         id: "new-upstream".to_string(),
         namespace: "ferrum".to_string(),
         details: Vec::new(),
+        provisioned_by: None,
     }];
     let key = state_key("ferrum", "Upstream", "new-upstream");
     let mut state = StateFile::default();
@@ -439,6 +441,7 @@ fn pending_create_stays_unmanaged_until_live_evidence_matches() {
         id: "new-upstream".to_string(),
         namespace: "ferrum".to_string(),
         details: Vec::new(),
+        provisioned_by: None,
     }];
     let key = state_key("ferrum", "Upstream", "new-upstream");
     let mut state = StateFile::default();
@@ -474,6 +477,7 @@ fn pending_create_without_desired_or_live_row_is_cleared() {
         id: "new-upstream".to_string(),
         namespace: "ferrum".to_string(),
         details: Vec::new(),
+        provisioned_by: None,
     }];
     let key = state_key("ferrum", "Upstream", "new-upstream");
     let mut state = StateFile::default();
@@ -511,6 +515,7 @@ fn undeclared_live_pending_row() -> (StateFile, String, BTreeMap<String, Gateway
         id: "new-upstream".to_string(),
         namespace: "ferrum".to_string(),
         details: Vec::new(),
+        provisioned_by: None,
     }];
     let key = state_key("ferrum", "Upstream", "new-upstream");
     let mut state = StateFile::default();
@@ -601,6 +606,7 @@ fn full_replace_forgets_a_still_declared_pending_key_too() {
         id: "new-upstream".to_string(),
         namespace: "ferrum".to_string(),
         details: Vec::new(),
+        provisioned_by: None,
     }];
     let mut state = StateFile::default();
     state.reserve_adds(&diffs, &desired).unwrap();
