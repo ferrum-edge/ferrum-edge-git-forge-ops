@@ -242,8 +242,10 @@ If an exclusive apply already deleted Nexus rows:
    policy. Keep each route blocked until it has been verified; the next
    steps take time. Nexus's
    [runbook](https://github.com/ferrum-edge/ferrum-nexus/blob/main/docs/operations.md#sharing-the-namespace-with-gitforgeops)
-   (ferrum-edge/ferrum-nexus#790) says how to find APIs whose policy is
-   incomplete, rebuild them, and test each through Edge before reopening it.
+   (ferrum-edge/ferrum-nexus#790) gives the same recovery from the portal's
+   side: block first, switch to shared, restore the matching Edge and Nexus
+   backup pair or run the gateway repair, then reconcile, confirm each
+   route's policy is back and test it through Edge before lifting the block.
 2. Stop the deletions before anything is restored: switch the environment
    to `shared` with `incremental` apply as in step 4 above (drain the old
    applies, run the three checks, merge), and confirm the first apply after
