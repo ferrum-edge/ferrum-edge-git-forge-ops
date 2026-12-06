@@ -49,12 +49,13 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   namespace for a database restore) and that the restore scope's writers stay
   paused until reconciled, how to check a switch to exclusive against a live
   plan with the apply's namespace scope, the ledger, declaration and plan
-  checks (identifying Nexus rows by the ids Nexus stores, not the label alone;
-  after draining older applies) before any switch to shared merges, how to
-  recover (blocking every route of the namespace first) without letting the
-  post-merge apply delete what is being restored, and that a restore brings
-  back rows retired since the snapshot (#808; Nexus side:
-  ferrum-edge/ferrum-nexus#790).
+  checks (identifying Nexus rows with Nexus's inventory rules, ids and the
+  consumer username fallback, not the label alone, and settling operator group
+  memberships and upstreams on repository proxies in Git; after draining older
+  applies) before any switch to shared merges, how to recover (blocking every
+  route of the namespace first) without letting the post-merge apply delete
+  what is being restored, and that a restore brings back rows retired since
+  the snapshot (#808; Nexus side: ferrum-edge/ferrum-nexus#790).
 - The foreign-deletion warning (terminal, JSON and review) and each attributed
   preview line withhold a label whose text next to its count or delimiters
   would match a registered secret, instead of the display sink withholding the

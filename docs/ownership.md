@@ -90,8 +90,8 @@ GitForgeOps classifies them as unmanaged unless its ledger records them.
   a spec-owned one) that the change leaves without a reference, an
   operator's deliberately unattached config or upstream included. Before
   applying, look for unattached `proxy_group` configs in the namespace and
-  check each proxy `MODIFY` or `DELETE` for an `upstream_id` it stops
-  referencing.
+  check each proxy `MODIFY` or `DELETE` for an `upstream_id` or group config
+  it stops referencing (step 4 says how to keep one).
 - **`exclusive` mode** prunes them on the next apply, like any other
   undeclared row that is eligible for pruning (rows an API spec import owns are
   kept unless the apply passes `--confirm-api-spec-deletion`; see
@@ -171,12 +171,13 @@ To run GitForgeOps next to Nexus on one gateway:
    other namespaces exclusively is safe.
 2. Do not declare a resource Nexus created. A declared row is reconciled to
    the repository's version, which overwrites what Nexus deployed. Identify
-   Nexus rows by the gateway ids Nexus stores (the portal inventory in
-   Nexus's
-   [runbook](https://github.com/ferrum-edge/ferrum-nexus/blob/main/docs/operations.md#sharing-the-namespace-with-gitforgeops)),
-   not only by the `provisioned-by: ferrum-nexus` label: the label is an
-   attribution hint that an Admin API update can remove. Every "Nexus row"
-   check in steps 4 and 5 uses those ids.
+   Nexus rows with the portal inventory and matching rules in Nexus's
+   [runbook](https://github.com/ferrum-edge/ferrum-nexus/blob/main/docs/operations.md#sharing-the-namespace-with-gitforgeops)
+   (the gateway ids Nexus stores, and for a consumer whose id it did not
+   record, the consumer's live username), not only by the
+   `provisioned-by: ferrum-nexus` label: the label is an attribution hint
+   that an Admin API update can remove. Every "Nexus row" check in steps 4
+   and 5 uses those rules.
 3. Run every plan you rely on below against the gateway with the scope the
    apply will have: the same environment, gateway and credentials, and the
    same namespace selection. The bundled workflow sets no namespace filter,
@@ -215,7 +216,16 @@ To run GitForgeOps next to Nexus on one gateway:
    (its database, or `GET /backup` with `X-Ferrum-Namespace` set to it, no
    `resources` filter, and no `X-Data-Source: cached` on the response), so
    rows Edge cleans up as a side effect of the first shared apply's proxy
-   writes (above) can be recreated.
+   writes (above) can be recreated. If the plan modifies a repository proxy
+   that carries an operator's `proxy_group` membership or upstream the
+   repository does not declare, settle it in the repository before the
+   merge: declare the group config as a `PluginConfig` together with its
+   entry in that `Proxy`'s `plugins`, and the upstream as an `Upstream` with
+   the `Proxy` keeping its `upstream_id`. Otherwise the first shared apply
+   detaches it and Edge deletes it, and an authentication group stops
+   protecting the route as soon as the apply lands. After that apply,
+   compare the namespace's upstreams, plugin configs and proxy memberships
+   with the backup and restore what Edge's cleanup removed.
 5. Before switching a namespace from `shared` to `exclusive`, run the plan
    with the new setting as in step 3. Then check every `DELETE` against the
    live rows, not only the attributed ones: a `[provisioned-by: <tool>]`
