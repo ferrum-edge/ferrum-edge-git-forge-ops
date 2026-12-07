@@ -379,6 +379,9 @@ impl AdminClient {
                         crate::error::Error::HttpClient(format!("client key decode: {e}"))
                     })?;
                 let mut combined = cert_pem;
+                if !combined.ends_with(b"\n") {
+                    combined.push(b'\n');
+                }
                 combined.extend_from_slice(&key_pem);
                 let identity = reqwest::Identity::from_pem(&combined)
                     .map_err(|e| crate::error::Error::HttpClient(format!("identity parse: {e}")))?;

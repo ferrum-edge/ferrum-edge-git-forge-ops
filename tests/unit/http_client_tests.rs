@@ -98,6 +98,118 @@ fn admin_client_builds_without_mtls() {
     AdminClient::new_scoped(&env, TEST_NAMESPACES).expect("client should build without mTLS");
 }
 
+/// Minimal DER/PEM generator for an ephemeral self-signed Ed25519 X.509 v3
+/// certificate and matching PKCS#8 private key, so tests never commit static
+/// private key material.
+fn ephemeral_mtls_pem_pair() -> (String, String) {
+    use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair as _};
+
+    fn der_tlv(tag: u8, content: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(2 + content.len());
+        out.push(tag);
+        let len = content.len();
+        if len < 128 {
+            out.push(len as u8);
+        } else if len < 256 {
+            out.push(0x81);
+            out.push(len as u8);
+        } else {
+            out.push(0x82);
+            out.push((len >> 8) as u8);
+            out.push((len & 0xff) as u8);
+        }
+        out.extend_from_slice(content);
+        out
+    }
+
+    fn der_seq(parts: &[Vec<u8>]) -> Vec<u8> {
+        let body: Vec<u8> = parts.iter().flat_map(|p| p.iter().copied()).collect();
+        der_tlv(0x30, &body)
+    }
+
+    fn der_bit_string(bytes: &[u8]) -> Vec<u8> {
+        let mut body = Vec::with_capacity(1 + bytes.len());
+        body.push(0x00);
+        body.extend_from_slice(bytes);
+        der_tlv(0x03, &body)
+    }
+
+    let pkcs8 = Ed25519KeyPair::generate_pkcs8(&aws_lc_rs::rand::SystemRandom::new())
+        .expect("generate ephemeral Ed25519 key");
+    let key_pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("parse Ed25519 key");
+
+    // AlgorithmIdentifier for id-Ed25519 (OID 1.3.101.112).
+    let ed25519_alg = der_seq(&[der_tlv(0x06, &[0x2b, 0x65, 0x70])]);
+    // CN=test-client
+    let cn_attr = der_seq(&[
+        der_tlv(0x06, &[0x55, 0x04, 0x03]),
+        der_tlv(0x0c, b"test-client"),
+    ]);
+    let name = der_seq(&[der_tlv(0x31, &cn_attr)]);
+    let validity = der_seq(&[
+        der_tlv(0x17, b"250101000000Z"),
+        der_tlv(0x17, b"350101000000Z"),
+    ]);
+    let spki = der_seq(&[
+        ed25519_alg.clone(),
+        der_bit_string(key_pair.public_key().as_ref()),
+    ]);
+    let tbs = der_seq(&[
+        der_tlv(0xa0, &der_tlv(0x02, &[0x02])), // v3
+        der_tlv(0x02, &[0x01]),                 // serialNumber = 1
+        ed25519_alg.clone(),                    // signature algorithm
+        name.clone(),                           // issuer
+        validity,                               // validity
+        name,                                   // subject
+        spki,                                   // subjectPublicKeyInfo
+    ]);
+    let signature = key_pair.sign(&tbs);
+    let cert_der = der_seq(&[tbs, ed25519_alg, der_bit_string(signature.as_ref())]);
+
+    let wrap_pem = |label: &str, der: &[u8]| {
+        let b64 = base64::engine::general_purpose::STANDARD.encode(der);
+        let lines: Vec<&str> = b64
+            .as_bytes()
+            .chunks(64)
+            .map(|chunk| std::str::from_utf8(chunk).unwrap())
+            .collect();
+        format!(
+            "-----BEGIN {label}-----\n{}\n-----END {label}-----\n",
+            lines.join("\n")
+        )
+    };
+    (
+        wrap_pem("CERTIFICATE", &cert_der),
+        wrap_pem("PRIVATE KEY", pkcs8.as_ref()),
+    )
+}
+
+#[test]
+fn admin_client_mtls_handles_cert_without_trailing_newline() {
+    // Issue #824: a decoded client certificate lacking a trailing `\n` must
+    // not fuse `-----END CERTIFICATE-----` and `-----BEGIN PRIVATE KEY-----`
+    // onto one line and break rustls PEM identity parsing.
+    let (cert_with_nl, key_with_nl) = ephemeral_mtls_pem_pair();
+    let cert_no_nl = cert_with_nl.trim_end_matches('\n');
+    let key_no_nl = key_with_nl.trim_end_matches('\n');
+
+    for (label, cert, key) in [
+        ("cert without newline", cert_no_nl, key_with_nl.as_str()),
+        ("both without newline", cert_no_nl, key_no_nl),
+        (
+            "both with newline",
+            cert_with_nl.as_str(),
+            key_with_nl.as_str(),
+        ),
+    ] {
+        let mut env = base_env();
+        env.client_cert = Some(base64::engine::general_purpose::STANDARD.encode(cert));
+        env.client_key = Some(base64::engine::general_purpose::STANDARD.encode(key));
+        AdminClient::new_scoped(&env, TEST_NAMESPACES)
+            .unwrap_or_else(|e| panic!("mTLS client should build ({label}): {e}"));
+    }
+}
+
 #[tokio::test]
 async fn admin_client_honors_the_configured_request_timeout() {
     // A gateway that accepts the request and never answers: only the

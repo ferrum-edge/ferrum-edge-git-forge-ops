@@ -24,7 +24,7 @@ gitforgeops diff     [--exit-on-drift] [--format text|json]
                      [--force-baseline] [--accept-unverified-secrets]
 gitforgeops plan     [--format text|json]
 gitforgeops apply    [--auto-approve] [--allow-large-prune] [--confirm-api-spec-deletion]
-gitforgeops export   [--output PATH] [--materialize] [--encrypt-to GH_LOGIN]
+gitforgeops export   [--output PATH] [--materialize] [--encrypt-to GH_LOGIN] [--no-mesh]
 gitforgeops import   (--from-api | --from-file PATH) --output-dir DIR
                      [--credential-bundle-output PRIVATE_PATH]
                      [--accept-unknown-field NAME]...
@@ -44,7 +44,7 @@ gitforgeops rotate   --consumer ID --credential PATH [--namespace NS] [--recipie
 | `diff` | Compares desired state with the live gateway: `GET /config/export` with `FERRUM_ADMIN_JWT_VIEWER_SECRET` when it is set, otherwise `GET /backup` with the admin credential. See [Viewer-credential drift reads](#viewer-credential-drift-reads). |
 | `plan` | Shows what `apply` would do, and exits non-zero for every offline reason `apply` would refuse. |
 | `apply` | Reconciles the gateway (api mode) or writes the assembled files (file mode). |
-| `export` | Writes the assembled document; `--materialize` resolves placeholders, `--encrypt-to` age-encrypts the result. |
+| `export` | Writes the assembled document; `--materialize` resolves placeholders, `--encrypt-to` age-encrypts the result, `--no-mesh` skips writing or retracting the standalone mesh document. |
 | `import` | Turns a live gateway or backup file into a resource tree. See [Adopting an existing gateway](../README.md#adopting-an-existing-gateway). |
 | `review` | Renders (and with `--pr`, posts) the PR review comment. |
 | `verify` | Runs the environment's declared traffic checks. See [Staged promotion](promotion.md). |

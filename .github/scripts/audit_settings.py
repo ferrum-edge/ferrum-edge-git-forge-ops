@@ -6,10 +6,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import quote
 
 
@@ -528,30 +530,298 @@ def audit_tag_ruleset(audit: Audit, ruleset: dict) -> None:
     )
 
 
-def is_monitoring_environment(name: str, all_names: set[str]) -> bool:
-    """Is this the derived read-only monitoring environment of a real one?
+DEFAULT_CONFIG_PATH = Path(".gitforgeops/config.yaml")
+
+_ASCII_LOWER_TABLE = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"
+)
+
+# Pure-stdlib `.gitforgeops/config.yaml` patterns shared with
+# `bootstrap_repo_settings.py`. Kept as raw pattern strings (used with
+# `re.match`/`re.fullmatch`/`re.sub`) so the bundled auditor passes
+# `tests/unit/git_invocation_tests.rs`.
+ENVIRONMENT_NAME_PATTERN = r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z"
+_COMMENT_PATTERN = r"(?:\A|\s)#.*\Z"
+_MAPPING_KEY_PATTERN = (
+    r"""\A(?P<key>"[^"]*"|'[^']*'|[^\s"'#{}\[\],:&*!|>%@`-][^:#]*?)\s*:"""
+    r"""(?:\s+(?P<value>.*))?\Z"""
+)
+_FLOW_UNATTENDED_PATTERN = r"\A\{\s*unattended\s*:\s+(?P<value>[A-Za-z]+)\s*\}\Z"
+_YAML_ANCHOR_PATTERN = r"&[^\s{}\[\],]+"
+
+RESERVED_ENVIRONMENTS = {
+    RELEASE_ENVIRONMENT: "holds release.yml's registry credentials",
+    SETTINGS_AUDIT_ENVIRONMENT: "fences settings-audit.yml's administration-read token",
+}
+
+
+def _ascii_fold(name: str) -> str:
+    """Fold ASCII letter case after stripping surrounding whitespace."""
+    return name.strip().translate(_ASCII_LOWER_TABLE)
+
+
+def _strip_comment(line: str) -> str:
+    return re.sub(_COMMENT_PATTERN, "", line).rstrip()
+
+
+def _mapping_entry(stripped: str) -> tuple[str, str] | None:
+    """`key: value` -> (key, value); None for anything that is not one."""
+    match = re.match(_MAPPING_KEY_PATTERN, stripped)
+    if match is None:
+        return None
+    key = match["key"].strip()
+    if len(key) >= 2 and key[0] == key[-1] and key[0] in "'\"":
+        if "\\" in key or (key[0] == "'" and "''" in key[1:-1]):
+            return None
+        key = key[1:-1]
+    return key, (match["value"] or "").strip()
+
+
+def _environment_entries(
+    text: str,
+) -> list[tuple[str, str, list[tuple[int, int, str]]]]:
+    """Each key directly under `environments:`, its inline value and body."""
+    entries: list[tuple[str, str, list[tuple[int, int, str]]]] = []
+    inside = False
+    seen_block = False
+    root: int | None = None
+    depth: int | None = None
+    text = text.removeprefix("\ufeff")
+    for number, raw in enumerate(text.splitlines(), start=1):
+        line = _strip_comment(raw.rstrip())
+        if not line.strip() or line.strip() in ("---", "..."):
+            continue
+        stripped = line.lstrip()
+        indent = len(line) - len(stripped)
+        if root is None:
+            root = indent
+        if indent < root:
+            raise ValueError(
+                f"config line {number}: inconsistent indentation of the top-level "
+                "mapping; cannot read this configuration"
+            )
+        if indent == root:
+            entry = _mapping_entry(stripped)
+            if entry is None:
+                raise ValueError(
+                    f"config line {number}: write the configuration as a block "
+                    "mapping (one `key:` per line); cannot read this top-level syntax"
+                )
+            inside = entry[0] == "environments"
+            depth = None
+            if inside:
+                if seen_block:
+                    raise ValueError(
+                        f"config line {number}: `environments:` appears twice"
+                    )
+                seen_block = True
+                if entry[1] not in ("", "{}"):
+                    raise ValueError(
+                        f"config line {number}: write `environments:` as a block "
+                        "mapping, one environment per line; cannot read an inline "
+                        "environment list"
+                    )
+            continue
+        if not inside:
+            continue
+        if depth is None:
+            depth = indent
+        if indent < depth:
+            raise ValueError(
+                f"config line {number}: inconsistent indentation under "
+                "`environments:`; cannot read this configuration"
+            )
+        if indent > depth:
+            if entries:
+                entries[-1][2].append((number, indent, stripped))
+            continue
+        entry = _mapping_entry(stripped)
+        if entry is None:
+            raise ValueError(
+                f"config line {number}: cannot read an environment entry under "
+                "`environments:`; write `name:` or `name: {}`"
+            )
+        name, value = entry
+        if not re.match(ENVIRONMENT_NAME_PATTERN, name):
+            raise ValueError(
+                f"config line {number}: environment name {name!r} must be 1-64 "
+                "ASCII letters, digits, '-' or '_', starting with a letter or digit"
+            )
+        if value.startswith(("*", "!")):
+            raise ValueError(
+                f"config line {number}: environment {name!r} uses a YAML alias or "
+                "tag, which cannot be read; write its settings out"
+            )
+        if value not in ("", "{}", "~", "null") and not re.fullmatch(
+            _YAML_ANCHOR_PATTERN, value
+        ):
+            raise ValueError(
+                f"config line {number}: write environment {name!r}'s settings as a "
+                "block mapping (one `key:` per line); only `name:` or `name: {}` "
+                "can be read inline"
+            )
+        folded = _ascii_fold(name)
+        for existing, _, _ in entries:
+            if existing == name:
+                raise ValueError(
+                    f"config line {number}: environment {name!r} is declared twice"
+                )
+            if _ascii_fold(existing) == folded:
+                raise ValueError(
+                    f"config line {number}: environment {name!r} collides with "
+                    f"{existing!r}; GitHub compares environment names case-insensitively"
+                )
+        entries.append((name, value, []))
+    return entries
+
+
+def environment_names_from_config(text: str) -> list[str]:
+    """Read the environment names out of `.gitforgeops/config.yaml`."""
+    return [name for name, _, _ in _environment_entries(text)]
+
+
+def _unattended_value(name: str, number: int, value: str) -> bool:
+    if value in ("true", "True", "TRUE"):
+        return True
+    if value in ("false", "False", "FALSE"):
+        return False
+    raise ValueError(
+        f"config line {number}: environment {name!r} sets `monitoring.unattended` "
+        f"to {value!r}; write `unattended: true` or `unattended: false` on one line"
+    )
+
+
+def unattended_environments_from_config(text: str) -> list[str]:
+    """Which environments asked for an unattended drift check?"""
+    names: list[str] = []
+
+    def unrepresentable(name: str, number: int) -> ValueError:
+        return ValueError(
+            f"config line {number}: write environment {name!r}'s `monitoring:` "
+            "setting as a block mapping with `unattended: true|false` on one line"
+        )
+
+    for name, _value, body in _environment_entries(text):
+        child_depth: int | None = None
+        monitoring_depth: int | None = None
+        setting_depth: int | None = None
+        for number, indent, stripped in body:
+            if child_depth is None or indent < child_depth:
+                child_depth = indent
+            if indent == child_depth:
+                monitoring_depth = None
+                setting_depth = None
+                entry = _mapping_entry(stripped)
+                if entry is None:
+                    raise unrepresentable(name, number)
+                if entry[0] == "<<":
+                    raise ValueError(
+                        f"config line {number}: environment {name!r} uses a YAML "
+                        "merge key, which cannot be read; write its settings out"
+                    )
+                if entry[0] != "monitoring":
+                    continue
+                if entry[1] == "":
+                    monitoring_depth = indent
+                    continue
+                if entry[1] == "{}":
+                    continue
+                flow = re.match(_FLOW_UNATTENDED_PATTERN, entry[1])
+                if flow is None:
+                    raise unrepresentable(name, number)
+                if _unattended_value(name, number, flow["value"]) and name not in names:
+                    names.append(name)
+                continue
+            if monitoring_depth is None or indent <= monitoring_depth:
+                continue
+            if setting_depth is None:
+                setting_depth = indent
+            entry = _mapping_entry(stripped)
+            if indent != setting_depth or entry is None:
+                raise unrepresentable(name, number)
+            if entry[0] == "unattended":
+                if _unattended_value(name, number, entry[1]) and name not in names:
+                    names.append(name)
+    return names
+
+
+def refuse_reserved_environments(names: list[str]) -> list[str]:
+    """Reject reserved names, `-monitor` suffixes (any case), and folded duplicates.
+
+    GitHub compares environment names case-insensitively, so `Release`,
+    `Settings-Audit`, `staging-MONITOR`, and case-only duplicates such as
+    `staging` + `Staging` all collide with protected or reserved Environments.
+    `src/config/repo_config.rs` refuses the same names.
+    """
+    seen: dict[str, str] = {}
+    for name in names:
+        folded = _ascii_fold(name)
+        if folded in RESERVED_ENVIRONMENTS:
+            raise ValueError(
+                f"environment {name!r} is reserved for the {folded!r} GitHub "
+                f"Environment that {RESERVED_ENVIRONMENTS[folded]}; rename the "
+                "deployment environment"
+            )
+        if folded.endswith(MONITORING_ENVIRONMENT_SUFFIX):
+            raise ValueError(
+                f"environment {name!r} uses the reserved "
+                f"{MONITORING_ENVIRONMENT_SUFFIX!r} suffix (in any case) for "
+                "drift-monitoring environments; rename the deployment environment "
+                "and set `monitoring.unattended: true` on its base environment instead"
+            )
+        previous = seen.get(folded)
+        if previous is not None and previous != name:
+            raise ValueError(
+                f"environments {previous!r} and {name!r} differ only in letter case; "
+                "GitHub compares environment names case-insensitively"
+            )
+        seen[folded] = name
+    return names
+
+
+def is_monitoring_environment(
+    name: str,
+    all_names: set[str],
+    opted_in_bases: set[str] | None = None,
+) -> bool:
+    """Is this the derived read-only monitoring environment of an opted-in one?
 
     The suffix alone is not enough: an environment named `anything-monitor`
-    with no corresponding deployment environment would otherwise mint its own
-    reviewer waiver. `repo_config.rs` refuses to name a deployment environment
-    into the suffix, so the base name can only be a genuine deployment target.
+    with no corresponding opted-in deployment environment would otherwise mint
+    its own reviewer waiver. GitHub compares environment names case-insensitively,
+    so comparisons fold ASCII letter case. Both reserved non-deployment bases
+    (`release` and `settings-audit`) and nested `-monitor` bases are always
+    excluded, and the base environment must be a declared deployment environment
+    opted into `monitoring.unattended: true`.
     """
-    if not name.endswith(MONITORING_ENVIRONMENT_SUFFIX):
+    folded = _ascii_fold(name)
+    if not folded.endswith(MONITORING_ENVIRONMENT_SUFFIX):
         return False
-    base = name[: -len(MONITORING_ENVIRONMENT_SUFFIX)]
-    # `release` is reserved and never a deployment environment, so it has no
-    # monitoring environment either.
-    return bool(base) and base in all_names and not is_release_environment_name(base)
+    base = folded[: -len(MONITORING_ENVIRONMENT_SUFFIX)]
+    if (
+        not base
+        or is_release_environment_name(base)
+        or is_settings_audit_environment_name(base)
+        or base.endswith(MONITORING_ENVIRONMENT_SUFFIX)
+    ):
+        return False
+    folded_all = {_ascii_fold(item) for item in all_names}
+    if base not in folded_all:
+        return False
+    if not opted_in_bases:
+        return False
+    folded_opted_in = {_ascii_fold(item) for item in opted_in_bases}
+    return base in folded_opted_in
 
 
 def is_release_environment_name(name: str) -> bool:
     """GitHub environment names compare case-insensitively."""
-    return name.strip().casefold() == RELEASE_ENVIRONMENT
+    return _ascii_fold(name) == RELEASE_ENVIRONMENT
 
 
 def is_settings_audit_environment_name(name: str) -> bool:
     """GitHub environment names compare case-insensitively."""
-    return name.strip().casefold() == SETTINGS_AUDIT_ENVIRONMENT
+    return _ascii_fold(name) == SETTINGS_AUDIT_ENVIRONMENT
 
 
 # The fine-grained token permission each secret-name listing needs. A refused
@@ -826,6 +1096,7 @@ def audit_environment(
     branch: str,
     all_names: set[str] | None = None,
     release_tag: str | None = None,
+    opted_in_bases: set[str] | None = None,
 ) -> None:
     """Audit one environment's reviewer and deployment-ref policy.
 
@@ -843,6 +1114,7 @@ def audit_environment(
     rules = detail.get("protection_rules", [])
     reviewer_rules = [rule for rule in rules if rule.get("type") == "required_reviewers"]
     has_reviewers = any(rule.get("reviewers") for rule in reviewer_rules)
+    monitoring_environment = is_monitoring_environment(name, all_names, opted_in_bases)
     # The settings-audit environment gates a read-only token, not a deployment.
     # Requiring a reviewer there would hold every scheduled run for approval and
     # produce the silently-stopped audit this whole control exists to prevent.
@@ -866,14 +1138,14 @@ def audit_environment(
         )
         has_reviewers = True
         audit_release_secrets(audit, repo, name)
-    elif is_monitoring_environment(name, all_names):
+    elif monitoring_environment:
         # Same shape of exception, same reason: a required reviewer on an
         # environment whose only job is a scheduled read produces a check that
         # never completes. The waiver is paid for by the secret-name fence.
         audit.evidence.append(
             f"environment {name}: reviewer rules waived (read-only drift "
             "monitoring for "
-            f"{name[: -len(MONITORING_ENVIRONMENT_SUFFIX)]!r}, mutates nothing)"
+            f"{name.strip()[: -len(MONITORING_ENVIRONMENT_SUFFIX)]!r}, mutates nothing)"
         )
         has_reviewers = True
         audit_monitoring_secrets(audit, repo, name)
@@ -891,7 +1163,6 @@ def audit_environment(
         )
 
     policy = detail.get("deployment_branch_policy") or {}
-    monitoring_environment = is_monitoring_environment(name, all_names)
     release_environment = is_release_environment_name(name) and release_tag is not None
     branch_limited = policy.get("protected_branches") is True
     policy_names: list[object] = []
@@ -953,6 +1224,7 @@ def run(
     monitoring_max_age_hours: int = MONITORING_MAX_AGE_HOURS,
     now: datetime | None = None,
     release_publishing: bool = False,
+    unattended_monitoring_bases: set[str] | None = None,
 ) -> Audit:
     audit = Audit()
     if template_repo:
@@ -1055,8 +1327,11 @@ def run(
             f"registry-credential environment {RELEASE_ENVIRONMENT} present",
         )
         audit_registry_secret_scope(audit, repo, metadata)
+    opted_in_bases = set(unattended_monitoring_bases or ())
     monitoring_names = {
-        name for name in names if is_monitoring_environment(name, names)
+        name
+        for name in names
+        if is_monitoring_environment(name, names, opted_in_bases)
     }
     if not template_repo:
         # Neither the audit-token environment, the registry-credential
@@ -1068,7 +1343,9 @@ def run(
             "repository must define at least one protected environment",
         )
     for environment in listed:
-        audit_environment(audit, repo, environment, branch, names, release_tag)
+        audit_environment(
+            audit, repo, environment, branch, names, release_tag, opted_in_bases
+        )
     if not template_repo:
         audit_monitoring_coverage(
             audit,
@@ -1091,9 +1368,37 @@ def default_branch(repo: str) -> str:
     return branch
 
 
+def load_unattended_monitoring_bases(config_path: Path | None) -> set[str]:
+    """Read opted-in monitoring base environment names from config.yaml."""
+    if config_path is not None:
+        if not config_path.is_file():
+            raise ValueError(f"config file not found: {config_path}")
+        target = config_path
+    elif DEFAULT_CONFIG_PATH.is_file():
+        target = DEFAULT_CONFIG_PATH
+    else:
+        return set()
+    text = target.read_text(encoding="utf-8")
+    refuse_reserved_environments(environment_names_from_config(text))
+    return set(unattended_environments_from_config(text))
+
+
+def check_declared_environment(name: str, config_path: Path | None) -> None:
+    """Verify `name` is a declared deployment environment in `.gitforgeops/config.yaml`."""
+    target = config_path if config_path is not None else DEFAULT_CONFIG_PATH
+    if not target.is_file():
+        raise ValueError(f"repository configuration not found: {target}")
+    text = target.read_text(encoding="utf-8")
+    declared = refuse_reserved_environments(environment_names_from_config(text))
+    if name not in declared:
+        raise ValueError(
+            f"environment {name!r} is not declared in {target}"
+        )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--repo", required=True)
+    parser.add_argument("--repo")
     parser.add_argument(
         "--branch",
         help=(
@@ -1133,7 +1438,35 @@ def main() -> int:
             "drift monitoring coverage, audit everything else"
         ),
     )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help=(
+            "path to .gitforgeops/config.yaml used to check declared deployment "
+            "environments and unattended monitoring opt-ins (defaults to "
+            ".gitforgeops/config.yaml when present)"
+        ),
+    )
+    parser.add_argument(
+        "--check-declared-environment",
+        metavar="NAME",
+        help=(
+            "verify that NAME is a valid declared deployment environment in "
+            ".gitforgeops/config.yaml and exit without calling the GitHub API"
+        ),
+    )
     args = parser.parse_args()
+    if args.check_declared_environment is not None:
+        try:
+            check_declared_environment(args.check_declared_environment, args.config)
+        except (OSError, ValueError) as error:
+            print(f"environment preflight failed: {error}", file=sys.stderr)
+            return 1
+        return 0
+    if not args.repo:
+        print("settings audit requires --repo", file=sys.stderr)
+        return 1
     required_checks = set(args.required_check) or set(REQUIRED_STATUS_CHECKS)
     if args.state_writer_app_id is None and not args.template_repo:
         print(
@@ -1148,6 +1481,11 @@ def main() -> int:
         )
         return 1
     try:
+        unattended_bases = (
+            set()
+            if args.template_repo
+            else load_unattended_monitoring_bases(args.config)
+        )
         branch = args.branch if args.branch is not None else default_branch(args.repo)
         audit = run(
             args.repo,
@@ -1160,8 +1498,10 @@ def main() -> int:
             release_publishing=release_publishing_enabled(
                 args.repo, args.release_publishing
             ),
+            unattended_monitoring_bases=unattended_bases,
         )
     except (
+        OSError,
         RuntimeError,
         json.JSONDecodeError,
         AttributeError,

@@ -547,6 +547,16 @@ DISPATCH_ENVIRONMENT_GUARD = (
     'echo "::error::settings-audit holds the settings audit token and is not a deployment environment."\n'
     "exit 1\n"
     "fi",
+    "case \"$(printf '%s' \"$INPUT_ENVIRONMENT\" | tr '[:upper:]' '[:lower:]')\" in\n"
+    "*-monitor)\n"
+    'echo "::error::The -monitor suffix is reserved for read-only drift monitoring and is not a deployment environment."\n'
+    "exit 1\n"
+    ";;\n"
+    "esac",
+    'python3 -I .github/scripts/audit_settings.py --check-declared-environment "$INPUT_ENVIRONMENT" || {\n'
+    'echo "::error::Environment is not declared by the protected main configuration."\n'
+    "exit 1\n"
+    "}",
 )
 REGISTRY_SECRET_REFERENCE = re.compile(
     r"\bsecrets\s*(?:\.\s*|\[\s*['\"]\s*)DOCKERHUB_", re.IGNORECASE
@@ -5287,8 +5297,8 @@ def computed_environment_binding_violations(
     refusal = (
         f"{label}: binds {binding}, so it must need a `preflight` job whose step "
         f"{DISPATCH_ENVIRONMENT_GUARD_STEP!r} runs the pinned guard (`shell: bash`) "
-        f"that refuses an unsafe name, `{RELEASE_ENVIRONMENT}` or `settings-audit` "
-        "before the binding"
+        f"that refuses an unsafe name, `{RELEASE_ENVIRONMENT}`, `settings-audit`, "
+        "`*-monitor` or an undeclared environment before the binding"
     )
     # No job condition on either side: `if: always()` on the bound job would
     # run it after a failed preflight, and a preflight that can be skipped or

@@ -929,11 +929,31 @@ class ReleaseEnvironmentTests(unittest.TestCase):
         self.assertFalse(audit_settings.is_release_environment_name("pre-release"))
 
     def test_release_has_no_monitoring_environment(self):
-        self.assertFalse(
-            audit_settings.is_monitoring_environment(
-                "release-monitor", {"release", "release-monitor"}
-            )
-        )
+        for name in ("release-monitor", "RELEASE-MONITOR", "Release-Monitor"):
+            with self.subTest(name=name):
+                self.assertFalse(
+                    audit_settings.is_monitoring_environment(
+                        name, {"release", name}, {"release"}
+                    )
+                )
+
+    def test_settings_audit_has_no_monitoring_environment(self):
+        # GHSA-6cw8-hjfw-f9gp: `settings-audit` is a reserved non-deployment
+        # environment, so `settings-audit-monitor` (in any case) must never
+        # receive the monitoring reviewer waiver.
+        for name in (
+            "settings-audit-monitor",
+            "SETTINGS-AUDIT-MONITOR",
+            "Settings-Audit-Monitor",
+        ):
+            with self.subTest(name=name):
+                self.assertFalse(
+                    audit_settings.is_monitoring_environment(
+                        name,
+                        {"settings-audit", name},
+                        {"settings-audit"},
+                    )
+                )
 
     def test_without_release_publishing_nothing_new_is_required(self):
         # A copy that does not publish needs no release environment and no
@@ -1149,7 +1169,18 @@ NOW = datetime(2026, 9, 21, 12, 0, tzinfo=timezone.utc)
 class MonitoringEnvironmentTests(unittest.TestCase):
     """The narrow reviewer waiver for read-only drift monitoring."""
 
-    def run_audit(self, responses, now=NOW, max_age_hours=None):
+    def run_audit(
+        self,
+        responses,
+        now=NOW,
+        max_age_hours=None,
+        unattended_monitoring_bases=None,
+    ):
+        bases = (
+            {"production"}
+            if unattended_monitoring_bases is None
+            else unattended_monitoring_bases
+        )
         with patch.object(
             audit_settings,
             "gh_json",
@@ -1164,6 +1195,7 @@ class MonitoringEnvironmentTests(unittest.TestCase):
                 False,
                 max_age_hours or audit_settings.MONITORING_MAX_AGE_HOURS,
                 now,
+                unattended_monitoring_bases=bases,
             )
 
     def test_a_reviewerless_monitoring_environment_passes(self):
@@ -1332,12 +1364,41 @@ class MonitoringEnvironmentTests(unittest.TestCase):
         # the protected deployment environment the baseline requires.
         self.assertFalse(
             audit_settings.is_monitoring_environment(
-                "production-monitor", {"production-monitor", "settings-audit"}
+                "production-monitor",
+                {"production-monitor", "settings-audit"},
+                {"production"},
             )
         )
         self.assertTrue(
             audit_settings.is_monitoring_environment(
-                "production-monitor", {"production", "production-monitor"}
+                "production-monitor",
+                {"production", "production-monitor"},
+                {"production"},
+            )
+        )
+        # ASCII case-folded comparison recognizes mixed/upper-case spellings
+        # when the base environment exists and opted in.
+        self.assertTrue(
+            audit_settings.is_monitoring_environment(
+                "production-MONITOR",
+                {"Production", "production-MONITOR"},
+                {"production"},
+            )
+        )
+        # Nested `-monitor-monitor` suffixes are always refused.
+        self.assertFalse(
+            audit_settings.is_monitoring_environment(
+                "production-monitor-monitor",
+                {"production", "production-monitor", "production-monitor-monitor"},
+                {"production", "production-monitor"},
+            )
+        )
+        # An unopted companion must NOT receive the reviewer waiver.
+        self.assertFalse(
+            audit_settings.is_monitoring_environment(
+                "production-monitor",
+                {"production", "production-monitor"},
+                set(),
             )
         )
         responses = secure_responses()
@@ -1365,6 +1426,119 @@ class MonitoringEnvironmentTests(unittest.TestCase):
             ),
             audit.violations,
         )
+
+    def test_unopted_monitoring_companion_does_not_get_reviewer_waiver(self):
+        # GHSA-6cw8-hjfw-f9gp: `production-monitor` exists alongside `production`,
+        # but `production` did NOT opt into `monitoring.unattended: true`.
+        responses = monitoring_responses()
+        audit = self.run_audit(responses, unattended_monitoring_bases=set())
+        self.assertTrue(
+            any(
+                "'production-monitor' must require at least one reviewer" in item
+                for item in audit.violations
+            ),
+            audit.violations,
+        )
+
+    def test_settings_audit_monitor_does_not_get_reviewer_waiver(self):
+        # GHSA-6cw8-hjfw-f9gp: `settings-audit-monitor` must require reviewers
+        # even though `settings-audit` exists in every compliant repository.
+        responses = secure_responses()
+        responses["repos/acme/repo/environments?per_page=100"] = [
+            {
+                "total_count": 3,
+                "environments": [
+                    {"name": "production"},
+                    {"name": audit_settings.SETTINGS_AUDIT_ENVIRONMENT},
+                    {"name": "settings-audit-monitor"},
+                ],
+            }
+        ]
+        responses["repos/acme/repo/environments/settings-audit-monitor"] = {
+            "protection_rules": [],
+            "deployment_branch_policy": {
+                "protected_branches": False,
+                "custom_branch_policies": True,
+            },
+        }
+        responses[
+            "repos/acme/repo/environments/settings-audit-monitor/deployment-branch-policies?per_page=100"
+        ] = [{"branch_policies": [{"name": "main"}]}]
+        audit = self.run_audit(
+            responses,
+            unattended_monitoring_bases={"production", "settings-audit"},
+        )
+        self.assertTrue(
+            any(
+                "'settings-audit-monitor' must require at least one reviewer" in item
+                for item in audit.violations
+            ),
+            audit.violations,
+        )
+
+    def test_check_declared_environment_cli_enforces_config_membership(self):
+        import contextlib
+        import io
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.yaml"
+            config.write_text(
+                "version: 1\n"
+                "environments:\n"
+                "  staging:\n"
+                "    monitoring:\n"
+                "      unattended: true\n"
+                "  production:\n"
+                "    ownership:\n"
+                "      mode: shared\n",
+                encoding="utf-8",
+            )
+            for env_name, expected in (
+                ("staging", 0),
+                ("production", 0),
+                ("STAGING", 1),
+                ("staging-monitor", 1),
+                ("staging-MONITOR", 1),
+                ("release", 1),
+                ("settings-audit", 1),
+                ("unknown", 1),
+            ):
+                with self.subTest(env_name=env_name):
+                    stderr = io.StringIO()
+                    with patch.object(
+                        sys,
+                        "argv",
+                        [
+                            "audit_settings.py",
+                            "--config",
+                            str(config),
+                            "--check-declared-environment",
+                            env_name,
+                        ],
+                    ), contextlib.redirect_stderr(stderr):
+                        self.assertEqual(audit_settings.main(), expected, stderr.getvalue())
+
+            # A config declaring a `-MONITOR` environment or case-folded duplicate
+            # fails closed even when checking another declared environment.
+            for bad_yaml in (
+                "version: 1\nenvironments:\n  staging: {}\n  staging-MONITOR: {}\n",
+                "version: 1\nenvironments:\n  staging: {}\n  Staging: {}\n",
+            ):
+                config.write_text(bad_yaml, encoding="utf-8")
+                stderr = io.StringIO()
+                with patch.object(
+                    sys,
+                    "argv",
+                    [
+                        "audit_settings.py",
+                        "--config",
+                        str(config),
+                        "--check-declared-environment",
+                        "staging",
+                    ],
+                ), contextlib.redirect_stderr(stderr):
+                    self.assertEqual(audit_settings.main(), 1)
 
     def test_a_deployment_environment_still_needs_its_reviewer(self):
         responses = monitoring_responses()
@@ -1450,6 +1624,7 @@ class MonitoringCoverageTests(unittest.TestCase):
             audit = audit_settings.run(
                 "acme/repo", "main", REQUIRED_CHECKS, 99, "refs/tags/v*",
                 False, audit_settings.MONITORING_MAX_AGE_HOURS, NOW,
+                unattended_monitoring_bases={"production"},
             )
         self.assertTrue(
             any("run history could not be read" in item for item in audit.violations),

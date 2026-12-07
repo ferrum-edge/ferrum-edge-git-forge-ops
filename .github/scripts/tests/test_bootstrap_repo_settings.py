@@ -1200,6 +1200,46 @@ class AuditTokenEnvironmentTests(unittest.TestCase):
             audit_settings.SETTINGS_AUDIT_ENVIRONMENT,
         )
 
+    def test_a_deployment_environment_may_not_use_the_monitor_suffix_in_any_case(self):
+        # GHSA-6cw8-hjfw-f9gp: `-monitor` is reserved case-insensitively.
+        for name in ("staging-monitor", "staging-MONITOR", "staging-Monitor"):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "reserved"):
+                    bootstrap.build_plan(
+                        FakeApi(configured_responses()),
+                        namespace(environment=[name], reviewer=["octocat"]),
+                    )
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.yaml"
+            config.write_text(
+                "version: 1\nenvironments:\n  staging-MONITOR:\n    overlay: staging\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "reserved"):
+                bootstrap.build_plan(
+                    FakeApi(configured_responses()),
+                    namespace(config=str(config), reviewer=["octocat"]),
+                )
+
+    def test_case_folded_duplicate_environment_names_are_refused(self):
+        # GHSA-6cw8-hjfw-f9gp: GitHub compares environment names case-insensitively.
+        with self.assertRaisesRegex(ValueError, "case-insensitively"):
+            bootstrap.build_plan(
+                FakeApi(configured_responses()),
+                namespace(environment=["staging", "Staging"], reviewer=["octocat"]),
+            )
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.yaml"
+            config.write_text(
+                "version: 1\nenvironments:\n  staging: {}\n  Staging: {}\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "case-insensitively"):
+                bootstrap.build_plan(
+                    FakeApi(configured_responses()),
+                    namespace(config=str(config), reviewer=["octocat"]),
+                )
+
 
 class ReleaseEnvironmentPlanTests(unittest.TestCase):
     """Docker Hub credentials are fenced to `main` and `v*` by `release`."""

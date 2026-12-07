@@ -1032,7 +1032,11 @@ points at a local credential bundle.
   for a commit that resolves to exactly one merged PR, so it cannot borrow
   another PR's override or credential recipient.
 - **Credential values never enter the repository.** The ledger holds
-  ownership markers and delivery metadata, no credential-derived hashes.
+  ownership markers, delivery metadata, and — for API-mode Consumer
+  `basicauth[].password` entries — non-secret domain-separated `HMAC-SHA256`
+  binding tags (`basicauth_bindings`) keyed by the gateway's live
+  `password_hash`; it never stores plaintext credentials, raw gateway hashes,
+  or unkeyed credential hashes.
 - **The ledger is CI-owned.** See [State file trust model](#state-file-trust-model).
 - **Overrides leave a trail**: label, permission, revision-bound review and
   ledger evidence.

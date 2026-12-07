@@ -9153,6 +9153,46 @@ class RegistrySecretEnvironmentTests(unittest.TestCase):
                         f"jobs.{job}: binds ${{{{ inputs.environment }}}}",
                     )
 
+    def test_the_dispatch_guard_refuses_monitor_and_undeclared_environments(self):
+        # GHSA-6cw8-hjfw-f9gp: the shipped guard must refuse `*-monitor` in any
+        # letter case AND verify declared-environment membership in preflight
+        # before the downstream job binds `environment: ${{ inputs.environment }}`.
+        monitor_refusal = (
+            "          case \"$(printf '%s' \"$INPUT_ENVIRONMENT\" | tr '[:upper:]' "
+            "'[:lower:]')\" in\n"
+            "            *-monitor)\n"
+            "              echo \"::error::The -monitor suffix is reserved for read-only "
+            "drift monitoring and is not a deployment environment.\"\n"
+            "              exit 1\n"
+            "              ;;\n"
+            "          esac\n"
+        )
+        declared_check = (
+            '          python3 -I .github/scripts/audit_settings.py '
+            '--check-declared-environment "$INPUT_ENVIRONMENT" || {\n'
+            '            echo "::error::Environment is not declared by the protected main '
+            'configuration."\n'
+            "            exit 1\n"
+            "          }\n"
+        )
+        for name, job in (("rotate.yml", "rotate"), ("materialize-file.yml", "materialize")):
+            shipped = self._shipped(name)
+            label = f".github/workflows/{name}"
+            self.assertEqual(shipped.count(monitor_refusal), 1)
+            self.assertEqual(shipped.count(declared_check), 1)
+            self.assertEqual(self._violations(shipped, label), [])
+            for changed in (
+                shipped.replace("*-monitor)", "*-other)"),
+                shipped.replace(monitor_refusal, ""),
+                shipped.replace(declared_check, ""),
+            ):
+                with self.subTest(name=name):
+                    self.assertNotEqual(changed, shipped)
+                    self._refused(
+                        self._violations(changed, label),
+                        f"jobs.{job}: binds ${{{{ inputs.environment }}}}",
+                    )
+
     def test_the_full_checker_refuses_a_sibling_release_job(self):
         # Exactly the reported bypass: a sibling job outside authorize-release
         # that computes the reserved binding and indexes the token by a

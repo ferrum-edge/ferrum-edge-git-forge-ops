@@ -97,6 +97,30 @@ pub fn import_from_file_selected(
                 .to_string(),
         ));
     }
+    if value.get("redaction").is_some() {
+        return Err(crate::error::Error::Config(
+            "refusing to import a redacted GET /config/export document (`redaction` envelope \
+             present): fingerprinted secrets cannot be migrated as live credentials and \
+             API-spec ownership metadata (`api_spec_id`) is omitted. Export an unredacted \
+             GET /backup snapshot or use `gitforgeops import --from-api`; no tree or \
+             credential bundle was published"
+                .to_string(),
+        ));
+    }
+    if value
+        .get("source")
+        .and_then(|v| v.as_str())
+        .is_some_and(|source| source.trim().eq_ignore_ascii_case("cached"))
+    {
+        return Err(crate::error::Error::StaleGatewayView(
+            "refusing to import a degraded cached backup snapshot (`source: \"cached\"`): \
+             cached backups may be stale and omit `api_specs` / `api_spec_id` ownership \
+             metadata. Export a non-cached GET /backup snapshot once the config database \
+             recovers or use `gitforgeops import --from-api`; no tree or credential bundle \
+             was published"
+                .to_string(),
+        ));
+    }
     let snapshot = BackupSnapshot::from_value(value)?;
     let namespaces = source_namespaces(&snapshot);
     if let Some(selected) = namespace_filter {
@@ -132,12 +156,6 @@ pub fn import_from_file_selected(
             // unmaterialized export, sealed only by `resource_counts`) never
             // has them, and its placeholders stay repository declarations.
             live_source: is_edge_backup_envelope(&snapshot),
-            // `GET /config/export` adds a `redaction` section `/backup` never
-            // has; its rule names are key fingerprints.
-            redacted_export: snapshot
-                .unsupported_sections
-                .iter()
-                .any(|section| section == "redaction"),
         },
         credential_bundle_output,
         true,

@@ -1319,6 +1319,41 @@ fn cli_never_publishes_a_mesh_document_for_a_repository_that_declares_none() {
 
 #[cfg(unix)]
 #[test]
+fn cli_export_no_mesh_skips_publishing_and_retracting_mesh_file() {
+    // Issue #825: `gitforgeops export --no-mesh` is read-only with respect to
+    // the mesh document — it neither creates/overwrites `assembled/mesh.yaml`
+    // when fragments exist nor retracts an attributed mesh file when the last
+    // fragment is removed.
+    let repo = MeshRepo::new(true);
+    let stdout = repo.run(&["export", "--no-mesh"], &[]);
+    assert!(stdout.contains("proxies:"), "{stdout}");
+    assert!(
+        !repo.mesh_document().exists(),
+        "export --no-mesh must not create assembled/mesh.yaml"
+    );
+
+    // Publish and attribute the mesh file via apply, then remove the fragment
+    // and verify `export --no-mesh` leaves the attributed mesh file untouched.
+    repo.run(&["apply", "--auto-approve"], &[]);
+    let published = repo.published_mesh();
+    assert!(published.contains("sa/api"));
+
+    repo.remove_fragment();
+    let stdout_after = repo.run(&["export", "--no-mesh"], &[]);
+    assert!(stdout_after.contains("proxies:"), "{stdout_after}");
+    assert!(
+        !stdout_after.contains("RETRACT mesh"),
+        "export --no-mesh must not retract mesh: {stdout_after}"
+    );
+    assert_eq!(
+        repo.published_mesh(),
+        published,
+        "export --no-mesh must leave existing mesh file unchanged"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn cli_export_does_not_retract_without_ledger_attribution() {
     for materialize in [false, true] {
         let repo = MeshRepo::new(true);
