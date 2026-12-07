@@ -83,7 +83,7 @@ sets no minimum version and proves nothing about a released binary. The
 qualify it, including the CLI's namespace and credential checks. This
 qualification also covers the gateway's backup and consumer representations.
 The consumer-verification and coherent replacement scenarios target published
-Edge v1.0.1 at `a2974b9f1594de32fec3722612f899946486a8ab`, with the exact approved
+Edge v1.1.0 at `2835498fa6b0f270ea3e1110553fed55e2fc3c0c`, with the exact approved
 x86_64 binary recorded in `release/baseline.json`. The release gate requires
 automated hosted qualification of the exact client revision against those bytes.
 No automated scenario may be skipped to make an older pin pass, and the
@@ -315,5 +315,5 @@ The conditional trust fixture is public test material copied verbatim from
 `c764084b3b51c3f7ffde268c039688d35e49c553`; it contains no private key.
 `conditional-full-replace` seeds a real spec-owned proxy/upstream/plugin graph
 and trust bundle, verifies document and trust preservation, and then exercises
-client-confirmed spec deletion. These checks must run on the published v1.0.1
+client-confirmed spec deletion. These checks must run on the published v1.1.0
 release bytes, without skipping old-pin incompatibilities.

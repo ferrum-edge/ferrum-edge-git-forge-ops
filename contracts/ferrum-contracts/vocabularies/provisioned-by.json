@@ -2,13 +2,13 @@
   "$schema": "https://github.com/ferrum-edge/ferrum-contracts/schemas/vocabulary-provisioned-by/v1.schema.json",
   "vocabulary": "provisioned-by",
   "version": 1,
-  "edge_release": "v1.0.1",
+  "edge_release": "v1.1.0",
   "description": "Application attribution for Ferrum Edge configuration resources: the provisioned-by resource label and the X-Ferrum-Provisioned-By admin request header, with the companion products' values. Informational only: not authorization, ownership, audit identity, or a routing selector.",
   "provenance": [
     {
       "repo": "ferrum-edge/ferrum-edge",
-      "ref": "v1.0.1",
-      "commit": "a2974b9f1594de32fec3722612f899946486a8ab",
+      "ref": "v1.1.0",
+      "commit": "2835498fa6b0f270ea3e1110553fed55e2fc3c0c",
       "path": "docs/admin_api.md",
       "sections": [
         "Resource labels and application attribution"
@@ -16,8 +16,8 @@
     },
     {
       "repo": "ferrum-edge/ferrum-edge",
-      "ref": "v1.0.1",
-      "commit": "a2974b9f1594de32fec3722612f899946486a8ab",
+      "ref": "v1.1.0",
+      "commit": "2835498fa6b0f270ea3e1110553fed55e2fc3c0c",
       "path": "src/admin/provisioning.rs",
       "symbols": [
         "PROVISIONED_BY_LABEL",
@@ -28,8 +28,8 @@
     },
     {
       "repo": "ferrum-edge/ferrum-edge",
-      "ref": "v1.0.1",
-      "commit": "a2974b9f1594de32fec3722612f899946486a8ab",
+      "ref": "v1.1.0",
+      "commit": "2835498fa6b0f270ea3e1110553fed55e2fc3c0c",
       "path": "openapi.yaml",
       "symbols": [
         "components.parameters.ProvisionedBy"

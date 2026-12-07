@@ -541,8 +541,9 @@ fn edge_0_9_19_redacted_plugin_values_are_not_false_drift() {
 }
 
 /// Issue #801: a transformer rule's `key` is a header name, not a secret, but
-/// Edge v1.0.1's name heuristic still fingerprints every field spelled `key`
-/// in `/config/export` (`new_key` it sends literally). Each `key` must stay
+/// Edge's name heuristic (unchanged from v1.0.1 to v1.1.0) still fingerprints
+/// every field spelled `key` in `/config/export` (`new_key` it sends
+/// literally). Each `key` must stay
 /// an uncompared site whose declared value is put back, so an unchanged rule
 /// is neither drift nor a baseline change.
 #[test]

@@ -352,7 +352,7 @@ capability refuses the operation that needs it. Ordinary diff, plan, review and
 viewer drift reads retain their current endpoints and explain these runtime
 requirements. The conditional API owner contract was published at Edge
 `c764084b3b51c3f7ffde268c039688d35e49c553`. The paired gateway is published
-v1.0.1, with exact binary and image pins in the
+v1.1.0, with exact binary and image pins in the
 [release baseline](../release/baseline.json). The release gate requires
 GitForgeOps enforcement qualification against those bytes; each published
 [GitHub Release](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases)
@@ -373,11 +373,16 @@ are cut after `FERRUM_HTTP_CLIENT_WRITE_TIMEOUT_SECONDS`),
 [v0.9.21](https://github.com/ferrum-edge/ferrum-edge/blob/f9915358c8032214f4034a17c28cdf72d14006c3/docs/upgrade_guide.md#upgrading-to-0921)
 (removes `Proxy.pool_max_requests_per_connection` and deprecated plugin
 options; `/restore` accepts only `api_specs.section_version: "2"`; viewer-key
-reads get no `ETag`), and
+reads get no `ETag`),
 [v1.0.0 / v1.0.1](https://github.com/ferrum-edge/ferrum-edge/blob/a2974b9f1594de32fec3722612f899946486a8ab/docs/upgrade_guide.md#upgrading-to-101)
 (freezes the `V001` core SQL baseline so 0.9.x databases rebuild from a logical
 backup; removes `health_checks.passive.gateway_error_codes` and
-`split_external_local_origin_errors`; bumps ConfigSync to `1.0.1+configsync.r10`).
+`split_external_local_origin_errors`; bumps ConfigSync to `1.0.1+configsync.r10`), and
+[v1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/2835498fa6b0f270ea3e1110553fed55e2fc3c0c/docs/upgrade_guide.md#upgrading-to-110)
+(no database migration; ConfigSync build identity `1.1.0+configsync.r10`;
+repeated query credentials are refused; `ai_rate_limiter` answers an oversized
+request with `400`; `backend_path` joins with exactly one `/`; HTTP/3 bridged
+requests send the target's authority as `Host`).
 
 **Proxies and their plugins.** Ferrum Edge rewrites a proxy's association list
 itself when a scoped plugin is created, retargeted or removed. A proxy this

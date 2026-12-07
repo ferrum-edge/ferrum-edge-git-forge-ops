@@ -5,6 +5,8 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-07
+
 ### Added
 
 - `release.yml` publishes the `gitforgeops` crate to crates.io in a new
@@ -49,6 +51,30 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 
 ### Changed
+
+- Paired the `v1.1.0` release baseline with Ferrum Edge `v1.1.0`
+  (`2835498fa6b0f270ea3e1110553fed55e2fc3c0c`) and `contracts-edge-1.1.0`:
+  - Bumped `gitforgeops` to `1.1.0` in `Cargo.toml` and `Cargo.lock`, and
+    replaced `release/notes-v1.0.1.md` with `release/notes-v1.1.0.md`.
+  - Moved `release/baseline.json`, the Dockerfile gateway stage and
+    `.github/ferrum-edge-checksums.txt` to Ferrum Edge `v1.1.0` (the `v1.0.1`
+    and `v0.9.21` allowlist lines stay for in-flight pull requests).
+  - Regenerated `tests/fixtures/edge-openapi/resource-fields.json` from Edge
+    `v1.1.0`'s `openapi.yaml` (SHA-256
+    `91352fd2cd92ed8bc0158ae6f2d8700466e2e1332537212e4f0824b79de5b754`); the
+    Proxy and Upstream field lists are unchanged.
+  - Re-vendored `contracts/ferrum-contracts/` to `contracts-edge-1.1.0`. The
+    plugin catalog, plugin-config sensitivity and `provisioned-by`
+    vocabularies change only their Edge provenance metadata, the resource
+    schema and its 13 fixtures are unchanged, and the contract test asserts the
+    new tag, commit and Edge version.
+  - Updated `release/README.md`, `README.md`, `CLAUDE.md`, `docs/` and
+    `tests/lifecycle/README.md` for GitForgeOps `v1.1.0` / Edge `v1.1.0`,
+    including Edge 1.1.0's operator changes: no database migration, ConfigSync
+    build identity `1.1.0+configsync.r10` (CP and DP upgrade together),
+    repeated query credentials refused, `ai_rate_limiter` answering an
+    oversized request with `400`, a single `/` when joining `backend_path`, and
+    the target's authority as `Host` on HTTP/3 bridges.
 
 - `docs/ownership.md` "Sharing a namespace with other tools", the README
   ownership table note and the `exclusive` comment in

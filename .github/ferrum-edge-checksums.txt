@@ -18,3 +18,4 @@
 #   bash .github/scripts/refresh-ferrum-edge-pin.sh --release vX.Y.Z --append
 06fc247a35c49c5be160e947fd8284be4c5f594d331fce71cba1b87b87acce00  ferrum-edge-linux-x86_64  # 2026-11-22T06:29:03Z release v0.9.21
 42864952129a03bb56ad6310cac76f7bc4e7e9ededf16dae439c8ea86c318cd6  ferrum-edge-linux-x86_64  # 2026-12-04T22:42:08Z release v1.0.1
+__EDGE_LINUX_X86_64_SHA256__  ferrum-edge-linux-x86_64  # __EDGE_RELEASE_PUBLISHED_AT__ release v1.1.0

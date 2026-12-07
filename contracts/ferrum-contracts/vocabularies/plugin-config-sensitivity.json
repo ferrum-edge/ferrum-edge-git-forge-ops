@@ -2,13 +2,13 @@
   "$schema": "https://github.com/ferrum-edge/ferrum-contracts/schemas/vocabulary-plugin-config-sensitivity/v1.schema.json",
   "vocabulary": "plugin-config-sensitivity",
   "version": 1,
-  "edge_release": "v1.0.1",
+  "edge_release": "v1.1.0",
   "description": "Which built-in plugin config paths Ferrum Edge treats as credential-bearing, and how it projects each one in a read that withholds secrets (PLUGIN_SENSITIVITY_SCHEMAS), the placeholders it writes in place of withheld values, plus the librdkafka producer properties that stay visible (KAFKA_SAFE_PRODUCER_PROPERTIES). Products that echo or display plugin configs (Foundry, GitForgeOps) use the tables to withhold the same values Edge withholds, and products that read projected configs (Foundry, GitForgeOps, Nexus, Alloy) recognize the placeholders. These schema rules are one layer of Edge's projection: Edge also masks keys by a name heuristic and sweeps URLs and TLS material structurally, which this vocabulary does not transcribe; a custom plugin has no schema rules and Edge withholds every scalar of its config.",
   "provenance": [
     {
       "repo": "ferrum-edge/ferrum-edge",
-      "ref": "v1.0.1",
-      "commit": "a2974b9f1594de32fec3722612f899946486a8ab",
+      "ref": "v1.1.0",
+      "commit": "2835498fa6b0f270ea3e1110553fed55e2fc3c0c",
       "path": "src/admin/plugin_config_projection.rs",
       "symbols": [
         "FieldSensitivity",
@@ -24,8 +24,8 @@
     },
     {
       "repo": "ferrum-edge/ferrum-edge",
-      "ref": "v1.0.1",
-      "commit": "a2974b9f1594de32fec3722612f899946486a8ab",
+      "ref": "v1.1.0",
+      "commit": "2835498fa6b0f270ea3e1110553fed55e2fc3c0c",
       "path": "src/plugins/utils/metadata_redaction.rs",
       "symbols": [
         "REDACTED_PLACEHOLDER",
@@ -36,8 +36,8 @@
     },
     {
       "repo": "ferrum-edge/ferrum-edge",
-      "ref": "v1.0.1",
-      "commit": "a2974b9f1594de32fec3722612f899946486a8ab",
+      "ref": "v1.1.0",
+      "commit": "2835498fa6b0f270ea3e1110553fed55e2fc3c0c",
       "path": "src/admin/crud.rs",
       "symbols": [
         "masked_placeholder_sites"
