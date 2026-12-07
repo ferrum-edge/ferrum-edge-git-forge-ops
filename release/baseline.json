@@ -10,13 +10,13 @@
   "validator": {
     "version": "v1.1.0",
     "asset": "ferrum-edge-linux-x86_64",
-    "sha256": "__EDGE_LINUX_X86_64_SHA256__"
+    "sha256": "2a152bd2e1efc40a50246a32239237a5659a69d963c1a58aec39b0466d02de27"
   },
   "tested_gateway": {
     "version": "v1.1.0",
-    "binary_sha256": "__EDGE_LINUX_X86_64_SHA256__",
+    "binary_sha256": "2a152bd2e1efc40a50246a32239237a5659a69d963c1a58aec39b0466d02de27",
     "image": "docker.io/ferrumedge/ferrum-edge",
-    "image_digest": "__EDGE_IMAGE_INDEX_DIGEST__"
+    "image_digest": "sha256:e1ca062a74e6f5839d5970ee25f6ad1107f93377f4ecc8e49bbc13c6beaf2e09"
   },
   "lifecycle": {
     "run_url": null

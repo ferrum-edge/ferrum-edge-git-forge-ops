@@ -11,7 +11,7 @@ acceptance run URL, and `gh attestation verify` commands.
 
 GitForgeOps `v1.1.0` pairs with published Ferrum Edge v1.1.0
 (`2835498fa6b0f270ea3e1110553fed55e2fc3c0c`,
-[release run](__EDGE_RELEASE_RUN_URL__))
+[release run](https://github.com/ferrum-edge/ferrum-edge/actions/runs/47757307009))
 and its verified validator asset and multi-platform image index recorded in
 [`release/baseline.json`](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/blob/v1.1.0/release/baseline.json).
 The release workflow publishes only after verifying all required PR checks,
