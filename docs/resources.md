@@ -144,7 +144,7 @@ instead of disappearing. Deliberately opaque values are kept verbatim: plugin
 `config`, consumer credential maps, and per-item mesh objects.
 
 A few modeled fields first shipped in Ferrum Edge v0.9.21 (included in the
-pinned v1.0.1 release). GitForgeOps and the pinned validator both handle them;
+pinned v1.1.0 release). GitForgeOps and the pinned validator both handle them;
 an older gateway does not:
 
 - The plugin `trigger` predicates `external_identity` and
@@ -451,7 +451,7 @@ adoption, reconciliation and deletion.
 ## Removed gateway fields
 
 The minimum supported Ferrum Edge is the pinned release (`validator.version` in
-`release/baseline.json`, currently v1.0.1). Fields an older Edge accepted and
+`release/baseline.json`, currently v1.1.0). Fields an older Edge accepted and
 that release removed are not modeled, so a resource file that still sets one
 is refused with an `unknown configuration field(s)` error naming it:
 

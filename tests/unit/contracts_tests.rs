@@ -206,9 +206,9 @@ fn vendored_contract_files_match_the_pin_hashes() {
     } = parse_pin();
     // The adopted pin. A pin bump changes exactly these three literals (docs/contracts.md,
     // "Bumping the pin", step 4); every other test reads the live PIN or a fixed sample.
-    assert_eq!(tag, "contracts-edge-1.0.1");
-    assert_eq!(commit, "fe3d0661d5262fb920fe44c481b73f1bd1c5df7d");
-    assert_eq!(edge_version.as_deref(), Some("v1.0.1"));
+    assert_eq!(tag, "contracts-edge-1.1.0");
+    assert_eq!(commit, "d773575ae688a5c66f5a0b36949c52700d8a871c");
+    assert_eq!(edge_version.as_deref(), Some("v1.1.0"));
 
     let mut vendored = BTreeSet::new();
     contract_files(&contract_dir(), &contract_dir(), &mut vendored);
