@@ -204,8 +204,9 @@ To run GitForgeOps next to Nexus on one gateway:
    - **Ledger:** read `.state/<env>.json` on `main`. If it records a Nexus
      row, remove that entry in the same pull request through the state
      override ([State file trust model](#state-file-trust-model)).
-   - **Declarations:** run `gitforgeops export --env <env>` on the branch (it
-     writes the assembled resources, overlays included) and check that it
+   - **Declarations:** run `gitforgeops export --env <env> --no-mesh` on the
+     branch (it prints the assembled gateway resources, overlays included,
+     without writing or retracting `assembled/mesh.yaml`) and check that it
      declares none of the Nexus rows' ids. A declaration that stays lets a
      later apply overwrite or reclaim the row.
    - **Plan:** run `gitforgeops plan --env <env>` on the branch as in step 3
@@ -369,9 +370,12 @@ ledger itself is protected.
 
 [`src/state.rs`](../src/state.rs) defines the format. The writer emits version
 3: a constant `managed:v1` marker per resource key, credential delivery
-metadata, the pending-create journal, override evidence, and the published mesh
-path. Only version 3 is read; any other version is refused. There are no
-migrations to run. The ledger holds no credential-derived hashes.
+metadata, the pending-create journal, override evidence, the published mesh
+path, and — for API-mode Consumer `basicauth[].password` entries — non-secret
+domain-separated `HMAC-SHA256` binding tags (`basicauth_bindings`) keyed by
+the gateway's live `password_hash`. Only version 3 is read; any other version
+is refused. There are no migrations to run. The ledger never stores plaintext
+credentials, raw gateway `password_hash` values, or unkeyed credential hashes.
 
 ## Spec-owned resources
 

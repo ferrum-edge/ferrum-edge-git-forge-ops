@@ -5,7 +5,37 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- **GHSA-6cw8-hjfw-f9gp:** Hardened `-monitor` GitHub Environment guards across
+  `RepoConfig::validate`, `.github/scripts/bootstrap_repo_settings.py`,
+  `.github/scripts/audit_settings.py`, and `.github/scripts/check_supply_chain.py`:
+  - Deployment environment names ending with `-monitor` are now rejected
+    case-insensitively (e.g., `staging-MONITOR`, `staging-Monitor`), and ASCII
+    case-folded duplicate environment names (e.g., `staging` and `Staging`) are
+    rejected at config load and bootstrap time.
+  - `audit_settings.py` now compares GitHub Environment names using ASCII
+    case-folding, excludes both `release` and `settings-audit` (as well as nested
+    `-monitor` bases) from the read-only monitoring reviewer waiver, and requires
+    the base of a `*-monitor` companion to be a declared deployment environment
+    explicitly opted into `monitoring.unattended: true` in `.gitforgeops/config.yaml`.
+  - `check_supply_chain.py` now admits the hardened manual-dispatch preflight
+    guard (case-insensitive `*-monitor` refusal + `--check-declared-environment`
+    check before Environment binding) alongside the legacy guard as Step 1 of a
+    two-PR `pull_request_target` rollout.
+  - **Upgrade note:** Rename any deployment environment using a mixed/upper-case
+    `-monitor` suffix or differing only in letter case from another environment.
+    If your repository has a reviewer-free `<env>-monitor` GitHub Environment
+    whose base `<env>` does not declare `monitoring.unattended: true` in
+    `.gitforgeops/config.yaml`, either opt `<env>` into `monitoring.unattended: true`
+    or add required reviewers to (or delete) the `<env>-monitor` Environment so
+    `settings-audit.yml` continues to pass.
+
 ### Added
+
+- `gitforgeops export --no-mesh` skips publishing or retracting the standalone
+  mesh document at `FERRUM_MESH_FILE_OUTPUT_PATH`, enabling read-only branch
+  inspection (`docs/ownership.md`, `docs/reference.md`; #825).
 
 - `release.yml` publishes the `gitforgeops` crate to crates.io in a new
   `crates-io` job, after the GitHub Release succeeds. A secretless
@@ -100,6 +130,28 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   ([ferrum-alloy#366](https://github.com/ferrum-edge/ferrum-alloy/issues/366)).
 
 ### Fixed
+
+- `gitforgeops import --from-file` now rejects redacted `GET /config/export`
+  envelopes (`"redaction"` field present) at ingress before credential capture
+  or output staging, directing operators to an unredacted `GET /backup` snapshot
+  or `--from-api`. As defense-in-depth, credential capture also refuses
+  `hmac-sha256:<64 hex>` export fingerprint values even if `"redaction"` was
+  stripped (#821).
+- `gitforgeops import --from-file` now rejects degraded cached backup snapshots
+  (`"source": "cached"`, case-insensitively) at ingress with `StaleGatewayView`,
+  matching `--from-api` (#822).
+- `.github/workflows/apply-on-merge.yml` now binds
+  `FERRUM_GATEWAY_MODE: ${{ steps.deployment-mode.outputs.mode }}` in both
+  `Validate` steps (`apply` and `promote` jobs), so file-mode environments
+  validate with file-mode semantics instead of API-mode defaults (#823).
+- `AdminClient::build_transport` now ensures a `\n` separator between decoded
+  `FERRUM_GATEWAY_CLIENT_CERT` and `FERRUM_GATEWAY_CLIENT_KEY` PEM blocks when
+  the certificate lacks a trailing newline, preventing rustls mTLS identity
+  parse failures (#824).
+- Updated `README.md`, `docs/ownership.md`, `CLAUDE.md`, and
+  `.claude/rules/config-database.md` so `.state/<env>.json` accurately describes
+  `basicauth_bindings` as non-secret domain-separated keyed `HMAC-SHA256`
+  binding tags rather than claiming no credential-derived hashes exist (#826).
 
 - A `shared`-mode `apply` no longer tells the operator to re-run with
   `--confirm-api-spec-deletion` for a spec-owned row the repository does not

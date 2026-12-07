@@ -98,11 +98,13 @@ async fn main() {
             output,
             materialize,
             encrypt_to,
+            no_mesh,
         } => {
             cmd_export(
                 output.as_deref(),
                 materialize,
                 encrypt_to.as_deref(),
+                no_mesh,
                 explicit_env.as_deref(),
                 resolve_options,
                 cli.allow_empty_namespace,
@@ -1411,6 +1413,7 @@ async fn cmd_export(
     output_path: Option<&str>,
     materialize: bool,
     encrypt_to: Option<&str>,
+    no_mesh: bool,
     explicit_env: Option<&str>,
     resolve_options: secrets::ResolveOptions<'_>,
     allow_empty_namespace: bool,
@@ -1435,9 +1438,12 @@ async fn cmd_export(
 
     let (env_config, resolved, _repo) = resolve_runtime(explicit_env)?;
     // Export reconciles the mesh destination before it writes `--output`, so
-    // a shared path would leave only the gateway document behind.
-    if let Some(path) = output_path {
-        apply::ensure_distinct_publication_paths(path, &env_config.mesh_file_output_path)?;
+    // a shared path would leave only the gateway document behind. Skip the
+    // collision check when `--no-mesh` disables mesh file reconciliation.
+    if !no_mesh {
+        if let Some(path) = output_path {
+            apply::ensure_distinct_publication_paths(path, &env_config.mesh_file_output_path)?;
+        }
     }
     let assembled = load_and_assemble_all(&resolved, &env_config)?;
     // The exported document is what a file-mode gateway is handed, so a
@@ -1551,24 +1557,27 @@ async fn cmd_export(
     // every mesh node reading it keeps enforcing policy nobody declares any
     // more. `export` does not write the ledger, so it reads the attribution
     // record and leaves it alone — a retraction is idempotent, and the next
-    // `apply` records it.
-    let mesh_state = StateFile::load(&resolved.name)?;
-    let mesh_publication = apply::reconcile_mesh_file(
-        assembled.mesh.as_ref(),
-        &env_config.mesh_file_output_path,
-        mesh_retraction_scope(&resolved, &mesh_state, &env_config.mesh_file_output_path),
-    )?;
-    match (&assembled.mesh, mesh_publication) {
-        (Some(mesh), apply::MeshPublication::Published) => eoutln!(
-            "Exported mesh document to {} ({})",
-            env_config.mesh_file_output_path,
-            safe_line(mesh_summary_line(mesh))
-        ),
-        _ => {
-            if let Some(line) =
-                mesh_retraction_line(mesh_publication, &env_config.mesh_file_output_path, false)
-            {
-                eoutln!("{line}");
+    // `apply` records it. `--no-mesh` opts out for read-only inspection so
+    // stdout/file export does not create, overwrite, or retract the mesh file.
+    if !no_mesh {
+        let mesh_state = StateFile::load(&resolved.name)?;
+        let mesh_publication = apply::reconcile_mesh_file(
+            assembled.mesh.as_ref(),
+            &env_config.mesh_file_output_path,
+            mesh_retraction_scope(&resolved, &mesh_state, &env_config.mesh_file_output_path),
+        )?;
+        match (&assembled.mesh, mesh_publication) {
+            (Some(mesh), apply::MeshPublication::Published) => eoutln!(
+                "Exported mesh document to {} ({})",
+                env_config.mesh_file_output_path,
+                safe_line(mesh_summary_line(mesh))
+            ),
+            _ => {
+                if let Some(line) =
+                    mesh_retraction_line(mesh_publication, &env_config.mesh_file_output_path, false)
+                {
+                    eoutln!("{line}");
+                }
             }
         }
     }

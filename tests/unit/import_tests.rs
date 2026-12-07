@@ -3975,9 +3975,9 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
         "{blockers:#?}"
     );
 
-    // A redacted `GET /config/export` (its `redaction` section present)
-    // fingerprints every rule name: those are refused before anything is
-    // staged, even with the plugin's plaintext allowance.
+    // A redacted `GET /config/export` (its `redaction` section present) is
+    // refused outright at ingress before credential capture or output staging,
+    // regardless of plugin allowances or whether rule names are fingerprinted.
     let redacted_export = |config: &gitforgeops::config::schema::GatewayConfig| {
         let mut document = serde_json::to_value(config).unwrap();
         document["redaction"] = serde_json::json!({
@@ -3987,74 +3987,37 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
         });
         serde_json::to_string(&document).unwrap()
     };
-    for (rule, path) in [
+    for (id, plugin_name, rules) in [
         (
-            serde_json::json!({"operation": "remove", "target": "query", "key": fingerprint}),
-            "config.rules.[0].key",
-        ),
-        (
-            serde_json::json!({"operation": "rename", "target": "query", "key": fingerprint,
-                               "new_key": "q2"}),
-            "config.rules.[0].key",
-        ),
-        // Edge keeps a stored `[REDACTED]` key, and fingerprints a rename
-        // destination only when it holds URL userinfo, so a fingerprint-shaped
-        // `new_key` may be a literal or a replacement: refused either way.
-        (
-            serde_json::json!({"operation": "rename", "target": "query", "key": "[REDACTED]",
-                               "new_key": fingerprint}),
-            "config.rules.[0].new_key",
-        ),
-        (
-            serde_json::json!({"operation": "rename", "target": "query", "key": "q",
-                               "new_key": fingerprint}),
-            "config.rules.[0].new_key",
-        ),
-    ] {
-        let mut config = make_test_config();
-        config.plugin_configs.push(plugin(
             "pasted",
             "request_transformer",
-            serde_json::json!([rule]),
-        ));
-        std::fs::write(&backup_path, redacted_export(&config)).unwrap();
-        for allowance in [vec![], vec!["request_transformer".to_string()]] {
-            let output = destination.path().join("redacted");
-            let bundle = destination.path().join("redacted-bundle.json");
-            let error = gitforgeops::import::from_file::import_from_file(
-                &backup_path,
-                &output,
-                Some(&bundle),
-                &strict_passthrough(),
-                &allowance,
-            )
-            .expect_err("a redacted export's rule name is never imported")
-            .to_string();
-            assert!(
-                error.contains("key fingerprints")
-                    && error.contains(path)
-                    && error.contains("unredacted backup"),
-                "{error}"
-            );
-            assert!(!output.exists() && !bundle.exists());
-        }
-    }
-    // Same unconditional refusal for fingerprinted `mesh_route_dispatch`
-    // `request_transform` and `response_transform` keys in a redacted export.
-    for field in ["request_transform", "response_transform"] {
-        let path = format!("config.rules.[0].{field}.[0].key");
-        let mut config = make_test_config();
-        config.plugin_configs.push(plugin(
+            serde_json::json!([
+                {"operation": "remove", "target": "query", "key": fingerprint}
+            ]),
+        ),
+        (
             "pasted-mesh",
             "mesh_route_dispatch",
             serde_json::json!([{
-                field: [{"operation": "remove", "target": "header", "key": fingerprint}]
+                "request_transform": [{"operation": "remove", "target": "header", "key": fingerprint}]
             }]),
-        ));
+        ),
+        (
+            "visible",
+            "request_transformer",
+            serde_json::json!([
+                {"operation": "rename", "target": "query", "key": "[REDACTED]", "new_key": "q2"}
+            ]),
+        ),
+    ] {
+        let mut config = make_test_config();
+        config.plugin_configs.push(plugin(id, plugin_name, rules));
         std::fs::write(&backup_path, redacted_export(&config)).unwrap();
-        for allowance in [vec![], vec!["mesh_route_dispatch".to_string()]] {
-            let output = destination.path().join("redacted-mesh");
-            let bundle = destination.path().join("redacted-mesh-bundle.json");
+        for allowance in [vec![], vec![plugin_name.to_string()]] {
+            let output = destination.path().join(format!("redacted-{id}"));
+            let bundle = destination
+                .path()
+                .join(format!("redacted-{id}-bundle.json"));
             let error = gitforgeops::import::from_file::import_from_file(
                 &backup_path,
                 &output,
@@ -4062,74 +4025,152 @@ fn transformer_rule_names_import_without_a_plaintext_allowance() {
                 &strict_passthrough(),
                 &allowance,
             )
-            .expect_err("a redacted export's mesh route transform key is never imported")
+            .expect_err("a redacted GET /config/export envelope is never imported")
             .to_string();
             assert!(
-                error.contains("key fingerprints")
-                    && error.contains(&path)
-                    && error.contains("unredacted backup"),
-                "{field}: {error}"
+                error.contains("redaction")
+                    && error.contains("GET /backup")
+                    && error.contains("--from-api"),
+                "{id}: {error}"
             );
             assert!(!output.exists() && !bundle.exists());
         }
     }
-    // Edge's export keeps a `key` whose stored value is the literal
-    // `[REDACTED]` and a rename destination that is not a URL with userinfo:
-    // such a rule imports from a redacted export as written.
-    let mut config = make_test_config();
-    config.plugin_configs.push(plugin(
-        "visible",
-        "request_transformer",
-        serde_json::json!([
-            {"operation": "rename", "target": "query", "key": "[REDACTED]", "new_key": "q2"}
-        ]),
-    ));
-    std::fs::write(&backup_path, redacted_export(&config)).unwrap();
-    let output = destination.path().join("visible");
-    gitforgeops::import::from_file::import_from_file(
-        &backup_path,
-        &output,
-        None,
-        &strict_passthrough(),
-        &[],
-    )
-    .expect("a redacted export's visible rule names import");
-    let written = std::fs::read_to_string(output.join("ferrum/plugins/visible.yaml")).unwrap();
-    assert!(
-        written.contains("[REDACTED]") && written.contains("q2"),
-        "{written}"
-    );
-    // The refusal is bounded: paths are capped per plugin with a count of
-    // the rest, and a source ID is sanitized once, not copied raw.
-    let rules: Vec<_> = (0..60)
-        .map(|_| serde_json::json!({"operation": "remove", "target": "query", "key": fingerprint}))
-        .collect();
-    let mut config = make_test_config();
-    config.plugin_configs.push(plugin(
-        "bulk\nINJECTED line",
-        "request_transformer",
-        serde_json::json!(rules),
-    ));
-    std::fs::write(&backup_path, redacted_export(&config)).unwrap();
-    let output = destination.path().join("bounded");
+}
+
+/// Issue #821: `import --from-file` refuses redacted `GET /config/export`
+/// envelopes (`"redaction"` field present) before capturing fingerprinted
+/// brokered secrets (e.g., `otel_tracing` Authorization headers) into the
+/// private credential bundle or staging any resource files.
+#[test]
+fn file_import_refuses_redacted_config_export_envelope() {
+    let source_dir = tempfile::tempdir().unwrap();
+    let destination = tempfile::tempdir().unwrap();
+    let export_path = source_dir.path().join("config-export.json");
+    let fingerprint =
+        "hmac-sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    let export = serde_json::json!({
+        "version": "1.0",
+        "redaction": {
+            "mode": "hmac-sha256",
+            "fingerprint_prefix": "hmac-sha256:",
+        },
+        "proxies": [],
+        "consumers": [],
+        "upstreams": [],
+        "plugin_configs": [
+            {
+                "id": "otel-1",
+                "namespace": "ferrum",
+                "plugin_name": "otel_tracing",
+                "scope": "global",
+                "config": {
+                    "endpoint": "https://collector.example/v1/traces",
+                    "headers": {
+                        "Authorization": fingerprint
+                    }
+                }
+            }
+        ]
+    });
+    std::fs::write(&export_path, serde_json::to_string_pretty(&export).unwrap()).unwrap();
+
+    let output = destination.path().join("out");
+    let bundle = destination.path().join("bundle.json");
     let error = gitforgeops::import::from_file::import_from_file(
-        &backup_path,
+        &export_path,
         &output,
-        None,
+        Some(&bundle),
         &strict_passthrough(),
         &[],
     )
-    .expect_err("redacted rule names are refused")
+    .expect_err("redacted GET /config/export must be refused")
     .to_string();
-    assert!(
-        error.contains("unredacted backup")
-            && error.contains("config.rules.[49].key")
-            && !error.contains("config.rules.[50].key")
-            && error.contains("[10 more]")
-            && !error.contains("\nINJECTED"),
-        "{error}"
-    );
-    assert!(!output.exists());
+
+    assert!(error.contains("redaction"), "{error}");
+    assert!(error.contains("GET /backup"), "{error}");
+    assert!(error.contains("--from-api"), "{error}");
+    assert!(!output.exists(), "output tree must not be staged");
+    assert!(!bundle.exists(), "credential bundle must not be written");
+
+    // Defense-in-depth: even if an operator manually stripped `"redaction"`
+    // from a `GET /config/export` payload, credential capture still refuses
+    // `hmac-sha256:<64 hex>` fingerprint values rather than writing them into
+    // the private credential bundle as live credentials.
+    let stripped_path = source_dir.path().join("stripped-config-export.json");
+    let mut stripped = export;
+    stripped.as_object_mut().unwrap().remove("redaction");
+    std::fs::write(
+        &stripped_path,
+        serde_json::to_string_pretty(&stripped).unwrap(),
+    )
+    .unwrap();
+    let stripped_err = gitforgeops::import::from_file::import_from_file(
+        &stripped_path,
+        &output,
+        Some(&bundle),
+        &strict_passthrough(),
+        &[],
+    )
+    .expect_err("stripped redacted export fingerprint secret must still be refused")
+    .to_string();
+    assert!(stripped_err.contains("fingerprint"), "{stripped_err}");
+    assert!(stripped_err.contains("GET /backup"), "{stripped_err}");
+    assert!(!output.exists(), "output tree must not be staged");
+    assert!(!bundle.exists(), "credential bundle must not be written");
+}
+
+/// Issue #822: `import --from-file` refuses degraded cached `/backup`
+/// snapshots (`"source": "cached"`, case-insensitively) at ingress before
+/// staging output or capturing credentials, matching `--from-api`.
+#[test]
+fn file_import_refuses_cached_backup_snapshot() {
+    let source_dir = tempfile::tempdir().unwrap();
+    let destination = tempfile::tempdir().unwrap();
+
+    for source_value in ["cached", "CACHED", " Cached "] {
+        let backup_path = source_dir.path().join("cached-backup.json");
+        let backup = serde_json::json!({
+            "version": "1.0",
+            "source": source_value,
+            "proxies": [
+                {
+                    "id": "api-proxy",
+                    "namespace": "ferrum",
+                    "listen_path": "/api",
+                    "backend_scheme": "https",
+                    "backend_host": "api.internal",
+                    "backend_port": 443
+                }
+            ],
+            "consumers": [],
+            "upstreams": [],
+            "plugin_configs": []
+        });
+        std::fs::write(&backup_path, serde_json::to_string_pretty(&backup).unwrap()).unwrap();
+
+        let output = destination.path().join("out");
+        let bundle = destination.path().join("bundle.json");
+        let err = gitforgeops::import::from_file::import_from_file(
+            &backup_path,
+            &output,
+            Some(&bundle),
+            &strict_passthrough(),
+            &[],
+        )
+        .expect_err("cached backup file must be refused");
+
+        assert!(
+            matches!(err, gitforgeops::error::Error::StaleGatewayView(_)),
+            "expected StaleGatewayView for {source_value:?}, got: {err:?}"
+        );
+        let msg = err.to_string();
+        assert!(msg.contains("cached"), "{msg}");
+        assert!(msg.contains("api_spec_id"), "{msg}");
+        assert!(!output.exists(), "output tree must not be staged");
+        assert!(!bundle.exists(), "credential bundle must not be written");
+    }
 }
 
 /// A gateway file that shares one retry policy between proxies through an

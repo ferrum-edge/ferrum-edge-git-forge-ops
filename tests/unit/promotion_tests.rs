@@ -570,10 +570,20 @@ fn the_operator_allowlist_reaches_verify_and_the_steps_before_a_change() {
 
     // Steps that run inside the environment before a change say so, so an
     // unset variable there is refused as Verify refuses it, not read as
-    // "not visible".
+    // "not visible". Both `Validate` steps also forward the normalized
+    // `FERRUM_GATEWAY_MODE` so file-mode environments validate with file
+    // semantics rather than API-mode defaults (#823).
     let bound = "FERRUM_VERIFY_PROBE_CONSUMERS_BOUND: \"true\"";
-    for step in workflow_steps(&apply, "Validate") {
+    let mode_binding = "FERRUM_GATEWAY_MODE: ${{ steps.deployment-mode.outputs.mode }}";
+    let validate_steps = workflow_steps(&apply, "Validate");
+    assert_eq!(
+        validate_steps.len(),
+        2,
+        "expected apply and promote Validate steps"
+    );
+    for step in validate_steps {
         assert!(step.contains(bound), "Validate: {step}");
+        assert!(step.contains(mode_binding), "Validate missing mode: {step}");
     }
     assert!(steps[0].contains(bound), "{}", steps[0]);
 }

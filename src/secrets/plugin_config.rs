@@ -1228,8 +1228,8 @@ enum NameSyntax {
 /// userinfo ([`may_hold_url_userinfo`]: an `@` after a `:` or a `//`). Those
 /// keep the heuristic's verdict. The gateway's export redaction is not judged here: a literal `[REDACTED]` or
 /// fingerprint-shaped name from an authoritative source is a name, and
-/// import refuses the fingerprints a viewer export writes before
-/// classification ([`redacted_rule_name_paths`]). An unstructured credential pasted into
+/// `import --from-file` refuses redacted `GET /config/export` envelopes at
+/// ingress. An unstructured credential pasted into
 /// a name field cannot be told from a name and is exempt like one.
 fn is_rule_name(text: &str, syntax: NameSyntax) -> bool {
     if crate::display::embeds_credential_shape(text) {
@@ -1243,53 +1243,6 @@ fn is_rule_name(text: &str, syntax: NameSyntax) -> bool {
                 && all_body_path_segments(text, |segment| !segment.is_empty())
         }
     }
-}
-
-/// Rule-name fields of a `request_transformer`, `response_transformer` or
-/// `mesh_route_dispatch` config that hold a complete `hmac-sha256:`
-/// fingerprint ([`crate::config_export::is_fingerprint`]), rendered as
-/// `rules.[0].key`, `rules.[0].new_key`,
-/// `rules.[0].request_transform.[0].key`, or
-/// `rules.[0].response_transform.[0].key`, whatever the rule's shape. A
-/// redacted `GET /config/export` fingerprints every rule `key` (its name
-/// heuristic matches the field name), except one whose stored value is the
-/// literal `[REDACTED]`, which it keeps; its content sweeps also fingerprint
-/// a rename's `new_key` when that parses as a URL with userinfo or holds a
-/// PEM private-key block, and keep any other `new_key` as stored. The export carries no per-field redaction
-/// record, so a fingerprint-shaped name there cannot be told from a
-/// fingerprint that replaced the name; publishing one would replace the
-/// name, so import refuses these in such an export, with or without
-/// `--allow-plaintext-plugin-config`.
-pub(crate) fn redacted_rule_name_paths(plugin_name: &str, config: &Value) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut check = |rule: &Map<String, Value>, field: &str, at: String| {
-        if rule_text(rule, field).is_some_and(crate::config_export::is_fingerprint) {
-            found.push(format!("{at}.{field}"));
-        }
-    };
-    match plugin_name {
-        "request_transformer" | "response_transformer" => {
-            for (index, rule) in rule_objects(config.get("rules")) {
-                check(rule, "key", format!("rules.[{index}]"));
-                check(rule, "new_key", format!("rules.[{index}]"));
-            }
-        }
-        "mesh_route_dispatch" => {
-            for (index, rule) in rule_objects(config.get("rules")) {
-                for field in ["request_transform", "response_transform"] {
-                    for (step, transform) in rule_objects(rule.get(field)) {
-                        check(
-                            transform,
-                            "key",
-                            format!("rules.[{index}].{field}.[{step}]"),
-                        );
-                    }
-                }
-            }
-        }
-        _ => {}
-    }
-    found
 }
 
 /// Whether `text` may hold URL userinfo: an `@` after a `:` or after two
@@ -2795,21 +2748,6 @@ mod tests {
         assert!(
             !exported.contains("rules.[0].response_transform.[0].value"),
             "{exported:?}"
-        );
-
-        // `redacted_rule_name_paths` catches fingerprinted keys in both
-        // `request_transform` and `response_transform`.
-        let fp = "hmac-sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-        let redacted_mesh = serde_json::json!({"rules": [{
-            "request_transform": [{"operation": "remove", "key": fp}],
-            "response_transform": [{"operation": "remove", "key": fp}]
-        }]});
-        assert_eq!(
-            redacted_rule_name_paths("mesh_route_dispatch", &redacted_mesh),
-            vec![
-                "rules.[0].request_transform.[0].key",
-                "rules.[0].response_transform.[0].key",
-            ]
         );
     }
 

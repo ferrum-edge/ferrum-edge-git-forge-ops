@@ -24,7 +24,7 @@ gitforgeops diff     [--exit-on-drift] [--format text|json]
                      [--force-baseline] [--accept-unverified-secrets]
 gitforgeops plan     [--format text|json]
 gitforgeops apply    [--auto-approve] [--allow-large-prune] [--confirm-api-spec-deletion]
-gitforgeops export   [--output PATH] [--materialize] [--encrypt-to GH_LOGIN]
+gitforgeops export   [--output PATH] [--materialize] [--encrypt-to GH_LOGIN] [--no-mesh]
 gitforgeops import   (--from-api | --from-file PATH) --output-dir DIR
                      [--credential-bundle-output PRIVATE_PATH]
                      [--accept-unknown-field NAME]...
@@ -44,7 +44,7 @@ gitforgeops rotate   --consumer ID --credential PATH [--namespace NS] [--recipie
 | `diff` | Compares desired state with the live gateway: `GET /config/export` with `FERRUM_ADMIN_JWT_VIEWER_SECRET` when it is set, otherwise `GET /backup` with the admin credential. See [Viewer-credential drift reads](#viewer-credential-drift-reads). |
 | `plan` | Shows what `apply` would do, and exits non-zero for every offline reason `apply` would refuse. |
 | `apply` | Reconciles the gateway (api mode) or writes the assembled files (file mode). |
-| `export` | Writes the assembled document; `--materialize` resolves placeholders, `--encrypt-to` age-encrypts the result. |
+| `export` | Writes the assembled document; `--materialize` resolves placeholders, `--encrypt-to` age-encrypts the result, `--no-mesh` skips writing or retracting the standalone mesh document. |
 | `import` | Turns a live gateway or backup file into a resource tree. See [Adopting an existing gateway](../README.md#adopting-an-existing-gateway). |
 | `review` | Renders (and with `--pr`, posts) the PR review comment. |
 | `verify` | Runs the environment's declared traffic checks. See [Staged promotion](promotion.md). |
@@ -790,15 +790,15 @@ unchanged. File-mode drift jobs still skip before receiving gateway credentials.
   anywhere in a name (split by body path `\.` escapes included), is judged
   like any other secret-looking value. Literal names spelled like the
   gateway's redaction (`[REDACTED]`, an `hmac-sha256:` fingerprint) are
-  ordinary names. A redacted `GET /config/export` document (one with a
-  `redaction` section) writes a key fingerprint for every rule `key` (keeping
-  a stored literal `[REDACTED]`) and for a rename's `new_key` that its content
-  sweeps match, URL userinfo or a PEM private-key block (keeping any other
-  `new_key` as stored), and records no per-field
-  redaction; a fingerprint-shaped `key` or `new_key` there cannot be told from
-  one that replaced the name, so it **fails the import** before anything is
-  written, and no flag accepts it: import from an unredacted `GET /backup`
-  instead. These checks
+  ordinary names in authoritative `GET /backup` inputs. A redacted
+  `GET /config/export` document (carrying a `redaction` envelope) fingerprints
+  secrets and rule names and omits `api_spec_id`, so `import --from-file`
+  **fails the import** at ingress before credential capture or staging, with no
+  flag accepting it: export an unredacted `GET /backup` snapshot or use
+  `gitforgeops import --from-api` instead (#821). Likewise, degraded cached
+  backup files (`"source": "cached"`, case-insensitively) are refused at
+  ingress because they may be stale and omit `api_specs` / `api_spec_id`
+  ownership metadata (#822). These checks
   cover the rule's shape and name syntax only: the gateway's own rules, such
   as refusing a gateway-owned header destination, are applied when
   `validate` loads the config. A credential with no

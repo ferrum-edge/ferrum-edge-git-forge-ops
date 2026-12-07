@@ -1418,6 +1418,12 @@ fn capture_and_redact_string(
             "{label} slot '{slot}' contains the reserved redaction sentinel; import requires an unredacted GET /backup source"
         )));
     }
+    if crate::config_export::is_fingerprint(text) {
+        return Err(crate::error::Error::Config(format!(
+            "{label} slot '{slot}' contains a redacted export fingerprint (`hmac-sha256:…`); \
+             import requires an unredacted GET /backup source or `gitforgeops import --from-api`"
+        )));
+    }
     if text.starts_with("${gh-env-secret:") {
         // A flat file exported without `--materialize` is already in the safe
         // GitOps representation. Preserve its placeholder; storing the literal

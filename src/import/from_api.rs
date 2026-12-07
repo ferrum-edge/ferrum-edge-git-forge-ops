@@ -107,8 +107,6 @@ pub async fn import_from_api(
             sources,
             unmodeled_nested_fields,
             live_source: true,
-            // `--from-api` reads the authoritative `GET /backup`.
-            redacted_export: false,
         },
         credential_bundle_output,
         true,
