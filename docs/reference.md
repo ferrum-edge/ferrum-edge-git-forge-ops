@@ -790,15 +790,15 @@ unchanged. File-mode drift jobs still skip before receiving gateway credentials.
   anywhere in a name (split by body path `\.` escapes included), is judged
   like any other secret-looking value. Literal names spelled like the
   gateway's redaction (`[REDACTED]`, an `hmac-sha256:` fingerprint) are
-  ordinary names. A redacted `GET /config/export` document (one with a
-  `redaction` section) writes a key fingerprint for every rule `key` (keeping
-  a stored literal `[REDACTED]`) and for a rename's `new_key` that its content
-  sweeps match, URL userinfo or a PEM private-key block (keeping any other
-  `new_key` as stored), and records no per-field
-  redaction; a fingerprint-shaped `key` or `new_key` there cannot be told from
-  one that replaced the name, so it **fails the import** before anything is
-  written, and no flag accepts it: import from an unredacted `GET /backup`
-  instead. These checks
+  ordinary names in authoritative `GET /backup` inputs. A redacted
+  `GET /config/export` document (carrying a `redaction` envelope) fingerprints
+  secrets and rule names and omits `api_spec_id`, so `import --from-file`
+  **fails the import** at ingress before credential capture or staging, with no
+  flag accepting it: export an unredacted `GET /backup` snapshot or use
+  `gitforgeops import --from-api` instead (#821). Likewise, degraded cached
+  backup files (`"source": "cached"`, case-insensitively) are refused at
+  ingress because they may be stale and omit `api_specs` / `api_spec_id`
+  ownership metadata (#822). These checks
   cover the rule's shape and name syntax only: the gateway's own rules, such
   as refusing a gateway-owned header destination, are applied when
   `validate` loads the config. A credential with no

@@ -579,8 +579,20 @@ def _mapping_entry(stripped: str) -> tuple[str, str] | None:
 
 def _environment_entries(
     text: str,
+    *,
+    strict_values: bool = True,
 ) -> list[tuple[str, str, list[tuple[int, int, str]]]]:
-    """Each key directly under `environments:`, its inline value and body."""
+    """Each key directly under `environments:`, its inline value and body.
+
+    `environments:` must be written as a block mapping (one environment key per
+    line). When `strict_values` is True (used when inspecting per-environment
+    settings such as `monitoring.unattended`), inline non-empty mappings,
+    aliases and tags on an environment entry are refused because they could
+    hide a `monitoring:` setting. When `strict_values` is False (names-only
+    lookup for `--check-declared-environment`), inline environment values and
+    aliases such as `staging: {ownership: {mode: shared}}` or `prod: *base` are
+    accepted because only the declared environment keys are read.
+    """
     entries: list[tuple[str, str, list[tuple[int, int, str]]]] = []
     inside = False
     seen_block = False
@@ -647,19 +659,20 @@ def _environment_entries(
                 f"config line {number}: environment name {name!r} must be 1-64 "
                 "ASCII letters, digits, '-' or '_', starting with a letter or digit"
             )
-        if value.startswith(("*", "!")):
-            raise ValueError(
-                f"config line {number}: environment {name!r} uses a YAML alias or "
-                "tag, which cannot be read; write its settings out"
-            )
-        if value not in ("", "{}", "~", "null") and not re.fullmatch(
-            _YAML_ANCHOR_PATTERN, value
-        ):
-            raise ValueError(
-                f"config line {number}: write environment {name!r}'s settings as a "
-                "block mapping (one `key:` per line); only `name:` or `name: {}` "
-                "can be read inline"
-            )
+        if strict_values:
+            if value.startswith(("*", "!")):
+                raise ValueError(
+                    f"config line {number}: environment {name!r} uses a YAML alias or "
+                    "tag, which cannot be read; write its settings out"
+                )
+            if value not in ("", "{}", "~", "null") and not re.fullmatch(
+                _YAML_ANCHOR_PATTERN, value
+            ):
+                raise ValueError(
+                    f"config line {number}: write environment {name!r}'s settings as a "
+                    "block mapping (one `key:` per line); only `name:` or `name: {}` "
+                    "can be read inline"
+                )
         folded = _ascii_fold(name)
         for existing, _, _ in entries:
             if existing == name:
@@ -675,9 +688,13 @@ def _environment_entries(
     return entries
 
 
-def environment_names_from_config(text: str) -> list[str]:
+def environment_names_from_config(
+    text: str,
+    *,
+    strict_values: bool = True,
+) -> list[str]:
     """Read the environment names out of `.gitforgeops/config.yaml`."""
-    return [name for name, _, _ in _environment_entries(text)]
+    return [name for name, _, _ in _environment_entries(text, strict_values=strict_values)]
 
 
 def _unattended_value(name: str, number: int, value: str) -> bool:
@@ -1389,7 +1406,9 @@ def check_declared_environment(name: str, config_path: Path | None) -> None:
     if not target.is_file():
         raise ValueError(f"repository configuration not found: {target}")
     text = target.read_text(encoding="utf-8")
-    declared = refuse_reserved_environments(environment_names_from_config(text))
+    declared = refuse_reserved_environments(
+        environment_names_from_config(text, strict_values=False)
+    )
     if name not in declared:
         raise ValueError(
             f"environment {name!r} is not declared in {target}"

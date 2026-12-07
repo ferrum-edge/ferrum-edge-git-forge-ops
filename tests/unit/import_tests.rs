@@ -4093,6 +4093,32 @@ fn file_import_refuses_redacted_config_export_envelope() {
     assert!(error.contains("--from-api"), "{error}");
     assert!(!output.exists(), "output tree must not be staged");
     assert!(!bundle.exists(), "credential bundle must not be written");
+
+    // Defense-in-depth: even if an operator manually stripped `"redaction"`
+    // from a `GET /config/export` payload, credential capture still refuses
+    // `hmac-sha256:<64 hex>` fingerprint values rather than writing them into
+    // the private credential bundle as live credentials.
+    let stripped_path = source_dir.path().join("stripped-config-export.json");
+    let mut stripped = export;
+    stripped.as_object_mut().unwrap().remove("redaction");
+    std::fs::write(
+        &stripped_path,
+        serde_json::to_string_pretty(&stripped).unwrap(),
+    )
+    .unwrap();
+    let stripped_err = gitforgeops::import::from_file::import_from_file(
+        &stripped_path,
+        &output,
+        Some(&bundle),
+        &strict_passthrough(),
+        &[],
+    )
+    .expect_err("stripped redacted export fingerprint secret must still be refused")
+    .to_string();
+    assert!(stripped_err.contains("fingerprint"), "{stripped_err}");
+    assert!(stripped_err.contains("GET /backup"), "{stripped_err}");
+    assert!(!output.exists(), "output tree must not be staged");
+    assert!(!bundle.exists(), "credential bundle must not be written");
 }
 
 /// Issue #822: `import --from-file` refuses degraded cached `/backup`

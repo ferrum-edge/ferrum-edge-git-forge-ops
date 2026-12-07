@@ -1230,9 +1230,9 @@ impl MeshRepo {
         combined
     }
 
-    /// Same, but for the runs that are supposed to fail: returns whether the
-    /// command succeeded alongside its output.
-    fn try_run(&self, args: &[&str], extra_env: &[(&str, &str)]) -> (bool, String) {
+    /// Same, but returns `(success, stdout, stderr)` separately so callers can
+    /// verify which stream a diagnostic or payload was written to.
+    fn try_run_split(&self, args: &[&str], extra_env: &[(&str, &str)]) -> (bool, String, String) {
         let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_gitforgeops"));
         command.args(args).current_dir(self.dir.path()).env_clear();
         for name in ["PATH", "HOME", "TMPDIR"] {
@@ -1251,7 +1251,14 @@ impl MeshRepo {
         let output = command.output().expect("run gitforgeops");
         let stdout = String::from_utf8_lossy(&output.stdout).to_string();
         let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-        (output.status.success(), format!("{stdout}{stderr}"))
+        (output.status.success(), stdout, stderr)
+    }
+
+    /// Same, but for the runs that are supposed to fail: returns whether the
+    /// command succeeded alongside its output.
+    fn try_run(&self, args: &[&str], extra_env: &[(&str, &str)]) -> (bool, String) {
+        let (success, stdout, stderr) = self.try_run_split(args, extra_env);
+        (success, format!("{stdout}{stderr}"))
     }
 }
 
@@ -1325,8 +1332,13 @@ fn cli_export_no_mesh_skips_publishing_and_retracting_mesh_file() {
     // when fragments exist nor retracts an attributed mesh file when the last
     // fragment is removed.
     let repo = MeshRepo::new(true);
-    let stdout = repo.run(&["export", "--no-mesh"], &[]);
+    let (ok, stdout, stderr) = repo.try_run_split(&["export", "--no-mesh"], &[]);
+    assert!(ok, "export --no-mesh failed: {stderr}");
     assert!(stdout.contains("proxies:"), "{stdout}");
+    assert!(
+        !stderr.contains("Exported mesh document"),
+        "export --no-mesh must not log mesh publication: {stderr}"
+    );
     assert!(
         !repo.mesh_document().exists(),
         "export --no-mesh must not create assembled/mesh.yaml"
@@ -1339,11 +1351,12 @@ fn cli_export_no_mesh_skips_publishing_and_retracting_mesh_file() {
     assert!(published.contains("sa/api"));
 
     repo.remove_fragment();
-    let stdout_after = repo.run(&["export", "--no-mesh"], &[]);
+    let (ok_after, stdout_after, stderr_after) = repo.try_run_split(&["export", "--no-mesh"], &[]);
+    assert!(ok_after, "export --no-mesh failed: {stderr_after}");
     assert!(stdout_after.contains("proxies:"), "{stdout_after}");
     assert!(
-        !stdout_after.contains("RETRACT mesh"),
-        "export --no-mesh must not retract mesh: {stdout_after}"
+        !stderr_after.contains("RETRACT mesh"),
+        "export --no-mesh must not retract mesh: {stderr_after}"
     );
     assert_eq!(
         repo.published_mesh(),

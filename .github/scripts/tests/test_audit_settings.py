@@ -1519,6 +1519,37 @@ class MonitoringEnvironmentTests(unittest.TestCase):
                     ), contextlib.redirect_stderr(stderr):
                         self.assertEqual(audit_settings.main(), expected, stderr.getvalue())
 
+            # Names-only preflight accepts inline YAML environment mappings
+            # and aliases that Rust accepts, while still rejecting reserved
+            # names and undeclared targets.
+            config.write_text(
+                "version: 1\n"
+                "environments:\n"
+                "  staging: {ownership: {mode: shared}}\n"
+                "  production: *base\n",
+                encoding="utf-8",
+            )
+            for env_name, expected in (
+                ("staging", 0),
+                ("production", 0),
+                ("staging-monitor", 1),
+                ("unknown", 1),
+            ):
+                with self.subTest(inline_env=env_name):
+                    stderr = io.StringIO()
+                    with patch.object(
+                        sys,
+                        "argv",
+                        [
+                            "audit_settings.py",
+                            "--config",
+                            str(config),
+                            "--check-declared-environment",
+                            env_name,
+                        ],
+                    ), contextlib.redirect_stderr(stderr):
+                        self.assertEqual(audit_settings.main(), expected, stderr.getvalue())
+
             # A config declaring a `-MONITOR` environment or case-folded duplicate
             # fails closed even when checking another declared environment.
             for bad_yaml in (

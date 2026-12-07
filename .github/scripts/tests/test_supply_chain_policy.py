@@ -9153,10 +9153,20 @@ class RegistrySecretEnvironmentTests(unittest.TestCase):
                         f"jobs.{job}: binds ${{{{ inputs.environment }}}}",
                     )
 
-    def test_the_dispatch_guard_refuses_monitor_and_undeclared_environments(self):
-        # GHSA-6cw8-hjfw-f9gp: the shipped guard must refuse `*-monitor` in any
-        # letter case AND verify declared-environment membership in preflight
-        # before the downstream job binds `environment: ${{ inputs.environment }}`.
+    def test_the_dispatch_guard_accepts_hardened_and_legacy_forms_and_rejects_partial_guards(self):
+        # GHSA-6cw8-hjfw-f9gp Step 1 (two-PR pull_request_target rollout):
+        # accept both the legacy guard currently shipped in rotate.yml /
+        # materialize-file.yml and the hardened guard (which adds case-insensitive
+        # `*-monitor` refusal + `--check-declared-environment` membership check),
+        # while rejecting any partial or weakened variant.
+        audit_refusal = (
+            "          if [ \"$(printf '%s' \"$INPUT_ENVIRONMENT\" | tr '[:upper:]' "
+            "'[:lower:]')\" = settings-audit ]; then\n"
+            "            echo \"::error::settings-audit holds the settings audit token and is "
+            "not a deployment environment.\"\n"
+            "            exit 1\n"
+            "          fi\n"
+        )
         monitor_refusal = (
             "          case \"$(printf '%s' \"$INPUT_ENVIRONMENT\" | tr '[:upper:]' "
             "'[:lower:]')\" in\n"
@@ -9178,16 +9188,22 @@ class RegistrySecretEnvironmentTests(unittest.TestCase):
         for name, job in (("rotate.yml", "rotate"), ("materialize-file.yml", "materialize")):
             shipped = self._shipped(name)
             label = f".github/workflows/{name}"
-            self.assertEqual(shipped.count(monitor_refusal), 1)
-            self.assertEqual(shipped.count(declared_check), 1)
+            self.assertEqual(shipped.count(audit_refusal), 1)
+            # Legacy shipped workflow passes during Step 1.
             self.assertEqual(self._violations(shipped, label), [])
+            # Hardened workflow (adding both monitor refusal + declared check) passes.
+            hardened = shipped.replace(
+                audit_refusal, audit_refusal + monitor_refusal + declared_check, 1
+            )
+            self.assertEqual(self._violations(hardened, label), [])
+            # Partial or weakened variants are refused.
             for changed in (
-                shipped.replace("*-monitor)", "*-other)"),
-                shipped.replace(monitor_refusal, ""),
-                shipped.replace(declared_check, ""),
+                hardened.replace("*-monitor)", "*-other)"),
+                hardened.replace(monitor_refusal, ""),
+                hardened.replace(declared_check, ""),
             ):
                 with self.subTest(name=name):
-                    self.assertNotEqual(changed, shipped)
+                    self.assertNotEqual(changed, hardened)
                     self._refused(
                         self._violations(changed, label),
                         f"jobs.{job}: binds ${{{{ inputs.environment }}}}",

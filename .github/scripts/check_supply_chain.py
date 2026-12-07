@@ -533,6 +533,28 @@ ENVIRONMENT_PRODUCERS = {
 DISPATCH_ENVIRONMENT_GUARD_STEP = "Refuse an unsafe or reserved environment input"
 DISPATCH_ENVIRONMENT_GUARD_SHELL = "bash"
 DISPATCH_ENVIRONMENT_GUARD_ENV = {"INPUT_ENVIRONMENT": "${{ inputs.environment }}"}
+# Step 1 of the two-PR `pull_request_target` transition for GHSA-6cw8-hjfw-f9gp:
+# `supply-chain-policy.yml` evaluates PR heads with `main`'s checker, so this
+# checker admits both the legacy guard currently shipped on `main` and the
+# hardened guard (which adds case-insensitive `*-monitor` refusal and
+# `--check-declared-environment` membership verification). Step 2 switches
+# `rotate.yml` and `materialize-file.yml` to `DISPATCH_ENVIRONMENT_GUARD` and
+# retires `DISPATCH_ENVIRONMENT_GUARD_LEGACY`.
+DISPATCH_ENVIRONMENT_GUARD_LEGACY = (
+    "set -euo pipefail",
+    '[[ "$INPUT_ENVIRONMENT" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || {\n'
+    'echo "::error::Environment must be a single safe path component."\n'
+    "exit 1\n"
+    "}",
+    "if [ \"$(printf '%s' \"$INPUT_ENVIRONMENT\" | tr '[:upper:]' '[:lower:]')\" = release ]; then\n"
+    'echo "::error::release holds the registry credentials and is not a deployment environment."\n'
+    "exit 1\n"
+    "fi",
+    "if [ \"$(printf '%s' \"$INPUT_ENVIRONMENT\" | tr '[:upper:]' '[:lower:]')\" = settings-audit ]; then\n"
+    'echo "::error::settings-audit holds the settings audit token and is not a deployment environment."\n'
+    "exit 1\n"
+    "fi",
+)
 DISPATCH_ENVIRONMENT_GUARD = (
     "set -euo pipefail",
     '[[ "$INPUT_ENVIRONMENT" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || {\n'
@@ -557,6 +579,10 @@ DISPATCH_ENVIRONMENT_GUARD = (
     'echo "::error::Environment is not declared by the protected main configuration."\n'
     "exit 1\n"
     "}",
+)
+DISPATCH_ENVIRONMENT_GUARDS = (
+    DISPATCH_ENVIRONMENT_GUARD,
+    DISPATCH_ENVIRONMENT_GUARD_LEGACY,
 )
 REGISTRY_SECRET_REFERENCE = re.compile(
     r"\bsecrets\s*(?:\.\s*|\[\s*['\"]\s*)DOCKERHUB_", re.IGNORECASE
@@ -5314,7 +5340,10 @@ def computed_environment_binding_violations(
         or guard.get("shell") != DISPATCH_ENVIRONMENT_GUARD_SHELL
         or guard.get("env") != DISPATCH_ENVIRONMENT_GUARD_ENV
         or not isinstance(guard.get("run"), str)
-        or not pinned_run_matches(guard["run"], DISPATCH_ENVIRONMENT_GUARD)
+        or not any(
+            pinned_run_matches(guard["run"], shape)
+            for shape in DISPATCH_ENVIRONMENT_GUARDS
+        )
     ):
         return [refusal]
     return [

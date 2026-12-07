@@ -948,7 +948,11 @@ impl AdminClient {
         }
 
         let mut snapshot = BackupSnapshot::from_scoped_body(&resp.body, namespace)?;
-        snapshot.cached = cached || snapshot.source.as_deref() == Some("cached");
+        snapshot.cached = cached
+            || snapshot
+                .source
+                .as_deref()
+                .is_some_and(|source| source.trim().eq_ignore_ascii_case("cached"));
         if snapshot.cached {
             self.saw_cached_backup.store(true, Ordering::Relaxed);
         }
