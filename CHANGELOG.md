@@ -19,10 +19,11 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     `-monitor` bases) from the read-only monitoring reviewer waiver, and requires
     the base of a `*-monitor` companion to be a declared deployment environment
     explicitly opted into `monitoring.unattended: true` in `.gitforgeops/config.yaml`.
-  - `check_supply_chain.py` now admits the hardened manual-dispatch preflight
-    guard (case-insensitive `*-monitor` refusal + `--check-declared-environment`
-    check before Environment binding) alongside the legacy guard as Step 1 of a
-    two-PR `pull_request_target` rollout.
+  - `.github/workflows/rotate.yml` and `.github/workflows/materialize-file.yml`
+    now reject `*-monitor` (case-insensitively) and enforce declared-environment
+    membership via `audit_settings.py --check-declared-environment` in `preflight`
+    before binding `environment: ${{ inputs.environment }}`, and
+    `check_supply_chain.py` requires only this hardened preflight guard.
   - **Upgrade note:** Rename any deployment environment using a mixed/upper-case
     `-monitor` suffix or differing only in letter case from another environment.
     If your repository has a reviewer-free `<env>-monitor` GitHub Environment
