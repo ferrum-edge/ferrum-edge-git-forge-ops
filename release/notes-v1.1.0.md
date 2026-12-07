@@ -60,6 +60,26 @@ no ledger migration runs.
 
 ## Changes and known limitations
 
+- **Security hardening (`GHSA-6cw8-hjfw-f9gp`, `RUSTSEC-2026-0649`):**
+  hardened `-monitor` GitHub Environment guards across `RepoConfig::validate`,
+  `bootstrap_repo_settings.py`, `audit_settings.py`, `check_supply_chain.py`,
+  `rotate.yml`, and `materialize-file.yml` — rejecting `-monitor` suffixes
+  case-insensitively and ASCII case-folded duplicate environment names,
+  excluding `release` and `settings-audit` (and nested `-monitor` bases) from
+  the read-only monitoring reviewer waiver, requiring explicit
+  `monitoring.unattended: true` on a declared base environment for reviewer-free
+  `*-monitor` companions, and enforcing case-insensitive `*-monitor` refusal
+  plus `audit_settings.py --check-declared-environment` in `rotate.yml` and
+  `materialize-file.yml` preflight before binding the target environment.
+  Updated `serde_json` to `1.0.157` (`RUSTSEC-2026-0649`).
+  - **Operator upgrade note:** rename any deployment environment using a
+    mixed/upper-case `-monitor` suffix or differing only in letter case from
+    another environment. If your repository has a reviewer-free
+    `<env>-monitor` GitHub Environment whose base `<env>` does not declare
+    `monitoring.unattended: true` in `.gitforgeops/config.yaml`, either opt
+    `<env>` into `monitoring.unattended: true` or add required reviewers to (or
+    delete) the `<env>-monitor` Environment so `settings-audit.yml` continues
+    to pass.
 - **Edge v1.1.0 and `contracts-edge-1.1.0` pairing:** the validator
   allowlist, `release/baseline.json`, the Dockerfile gateway stage and the
   vendored contracts `PIN` move to Ferrum Edge v1.1.0. The vendored plugin
@@ -71,12 +91,24 @@ no ledger migration runs.
   crate to crates.io after the GitHub Release succeeds, from the `release`
   environment's `CARGO_REGISTRY_TOKEN`, after a secretless job builds the
   crate from its package.
+- **Read-only export without mesh publication (`#825`):** `gitforgeops export
+  --no-mesh` skips publishing or retracting the standalone mesh document at
+  `FERRUM_MESH_FILE_OUTPUT_PATH`, enabling read-only branch inspection.
 - **Foreign-row deletions are attributed:** `diff`, `plan`, the `apply`
   preview and PR review label each `DELETE` of a live row another tool
   provisioned and warn with a count per tool; the docs explain how to share a
   namespace with Ferrum Nexus or another tool (`shared` ownership with
   `incremental` apply).
-- **Fixes:** a Proxy `retry` block now validates, plans, applies and exports
+- **Fixes:** `import --from-file` now rejects redacted `GET /config/export`
+  envelopes (`"redaction"` present) and degraded cached backup snapshots
+  (`"source": "cached"`, case-insensitively) at ingress before credential
+  capture or staging, with defense-in-depth refusal of `hmac-sha256:` export
+  fingerprints in credential capture (`#821`, `#822`); `apply-on-merge.yml`
+  binds `FERRUM_GATEWAY_MODE` in both `Validate` steps (`apply` and `promote`
+  jobs) so file-mode environments validate with file-mode semantics (`#823`);
+  `AdminClient::build_transport` ensures a newline separator between decoded
+  mTLS client cert and key PEM blocks when the cert lacks a trailing newline
+  (`#824`); a Proxy `retry` block now validates, plans, applies and exports
   against the pinned gateway (YAML tag form for `retry.backoff`);
   `request_transformer` and `response_transformer` rule names are no longer
   treated as literal secrets; the shipped mesh example is valid once renamed
@@ -85,8 +117,10 @@ no ledger migration runs.
   exclusive mode; SSH-key discovery for credential recipients authenticates
   with the read-only `GITHUB_TOKEN` instead of GitHub's anonymous quota.
 - **Documentation:** the quickstart shows the real convergence line, the
-  README describes what adopting a hand-made gateway shows, and the Alloy
-  guide explains the brokered `otel_tracing` endpoint.
+  README describes what adopting a hand-made gateway shows, the Alloy guide
+  explains the brokered `otel_tracing` endpoint, and the state-file docs
+  accurately describe `.state/<env>.json` `basicauth_bindings` as non-secret
+  domain-separated keyed `HMAC-SHA256` binding tags (`#826`).
 - API-mode shared ownership remains the primary deployment profile. File/mesh
   output is assembled and validated, with external fleet delivery required.
 - Scheduled monitoring needs approval unless `monitoring.unattended` binds its

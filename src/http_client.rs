@@ -379,6 +379,9 @@ impl AdminClient {
                         crate::error::Error::HttpClient(format!("client key decode: {e}"))
                     })?;
                 let mut combined = cert_pem;
+                if !combined.ends_with(b"\n") {
+                    combined.push(b'\n');
+                }
                 combined.extend_from_slice(&key_pem);
                 let identity = reqwest::Identity::from_pem(&combined)
                     .map_err(|e| crate::error::Error::HttpClient(format!("identity parse: {e}")))?;
@@ -945,7 +948,11 @@ impl AdminClient {
         }
 
         let mut snapshot = BackupSnapshot::from_scoped_body(&resp.body, namespace)?;
-        snapshot.cached = cached || snapshot.source.as_deref() == Some("cached");
+        snapshot.cached = cached
+            || snapshot
+                .source
+                .as_deref()
+                .is_some_and(|source| source.trim().eq_ignore_ascii_case("cached"));
         if snapshot.cached {
             self.saw_cached_backup.store(true, Ordering::Relaxed);
         }

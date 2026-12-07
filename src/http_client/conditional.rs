@@ -406,7 +406,11 @@ pub fn conditional_backup(
     require_authoritative(source, cache_control)?;
     let mut value = parse_sensitive(body)?;
     let root = value.as_object_mut().ok_or_else(invalid)?;
-    if root.get("source").and_then(Value::as_str) == Some("cached") {
+    if root
+        .get("source")
+        .and_then(Value::as_str)
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case("cached"))
+    {
         return Err(Error::StaleGatewayView(
             "cached namespace evidence cannot authorize a conditional operation".to_string(),
         ));
@@ -589,7 +593,7 @@ fn validate_consumer(row: &Value, namespace: &str, id: &str) -> Result<()> {
 }
 
 fn require_authoritative(source: Option<&str>, cache_control: Option<&str>) -> Result<()> {
-    if source == Some("cached") {
+    if source.is_some_and(|s| s.trim().eq_ignore_ascii_case("cached")) {
         return Err(Error::StaleGatewayView(
             "X-Data-Source: cached cannot authorize a conditional operation".to_string(),
         ));

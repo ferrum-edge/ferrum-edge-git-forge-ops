@@ -53,13 +53,12 @@ jobs:
 
       # The next job binds its environment from the dispatch input. GitHub
       # resolves that binding before any of its steps run, so the name is checked here,
-      # in a job it `needs`: a safe path component, and never `release`, the
-      # reviewer-free environment that holds only release.yml's registry
-      # credentials, or `settings-audit`, the reviewer-free environment that
-      # holds only the settings audit token (any letter case; GitHub compares
-      # environment names case-insensitively). check_supply_chain.py pins this
-      # step, its explicit shell, and the absence of any defaults or env
-      # around it.
+      # in a job it `needs`: a safe path component, never `release` (registry
+      # credentials), never `settings-audit` (settings audit token), never a
+      # `*-monitor` suffix (read-only drift monitoring), in any letter case
+      # (GitHub compares environment names case-insensitively), and declared in
+      # `.gitforgeops/config.yaml`. check_supply_chain.py pins this step, its
+      # explicit shell, and the absence of any defaults or env around it.
       - name: Refuse an unsafe or reserved environment input
         shell: bash
         env:
@@ -78,6 +77,16 @@ jobs:
             echo "::error::settings-audit holds the settings audit token and is not a deployment environment."
             exit 1
           fi
+          case "$(printf '%s' "$INPUT_ENVIRONMENT" | tr '[:upper:]' '[:lower:]')" in
+            *-monitor)
+              echo "::error::The -monitor suffix is reserved for read-only drift monitoring and is not a deployment environment."
+              exit 1
+              ;;
+          esac
+          python3 -I .github/scripts/audit_settings.py --check-declared-environment "$INPUT_ENVIRONMENT" || {
+            echo "::error::Environment is not declared by the protected main configuration."
+            exit 1
+          }
 
   materialize:
     needs: preflight

@@ -1381,11 +1381,13 @@ rules come back as `ImportResult::unbrokered_plugin_config`.
   escapes included, and `Bearer`/`Basic`
   only where the scheme starts a word, as written or with backslashes
   dropped).
-  Redaction-shaped literals are names; import refuses a rule `key` or rename
-  `new_key` that is fingerprint-shaped only in a redacted `/config/export`
-  document (`redaction` section; Edge fingerprints `key`, and `new_key` when
-  it holds URL userinfo or a PEM private key, with no per-field record;
-  `redacted_rule_name_paths`), before staging, with no allowance (#801); their sibling `value` is still judged. Shape checks only: Edge's own rule checks still run in `validate`.
+  Redaction-shaped literals are names in authoritative `GET /backup` sources;
+  `import --from-file` refuses redacted `GET /config/export` documents
+  (`redaction` envelope present) and degraded cached backups (`source: cached`,
+  case-insensitively) outright at ingress before credential capture or staging,
+  with no allowance (#801, #821, #822); credential capture also refuses
+  `hmac-sha256:` export fingerprints as defense-in-depth if `redaction` was
+  stripped. Their sibling `value` is still judged. Shape checks only: Edge's own rule checks still run in `validate`.
   `export_redacted_paths` keeps each `key` there as a site, because Edge's
   `/config/export` name heuristic fingerprints any field spelled `key`.
 - Custom plugins: heuristic matches are brokered; unflagged strings need review.
@@ -2091,8 +2093,11 @@ Only what the sections above do not already say.
    during `import`; `import::safe_path_component` rejects `..`, `/`, `\`, NUL
    and empty strings before `Path::join`.
 3. **No public credential oracles.** The ledger stores only managed-resource
-   keys, a constant marker and non-secret delivery metadata. It never hashes
-   resolved Consumers or credential values.
+   keys, a constant marker, non-secret delivery metadata, and — for API-mode
+   Consumer `basicauth[].password` entries — non-secret domain-separated
+   `HMAC-SHA256` binding tags (`basicauth_bindings`) keyed by the gateway's
+   live `password_hash`. It never stores plaintext credentials, raw gateway
+   hashes, or unkeyed credential hashes.
 4. **Namespace-scoped operations.** Every API call, diff entry and
    breaking-change lookup keys on `(namespace, id)`, never `id` alone.
 5. **Partial-failure visibility.** Incremental apply reports per-resource errors

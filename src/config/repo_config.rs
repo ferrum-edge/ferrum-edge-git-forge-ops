@@ -318,6 +318,8 @@ impl RepoConfig {
             ));
         }
 
+        let mut seen_folded: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::new();
         for (name, env) in &self.environments {
             // Env name guards: reject anything that wouldn't be a safe
             // filesystem path component OR contains shell metacharacters.
@@ -325,20 +327,33 @@ impl RepoConfig {
             // that may hit shell command lines before `ResolvedEnv::validate`
             // runs, so the guard belongs at load time too.
             super::resolved::validate_env_name_is_safe_path_component(name)?;
+            // GitHub Actions resolves Environment names case-insensitively, so
+            // two names that differ only in ASCII letter case would bind the
+            // same GitHub Environment.
+            let folded = name.to_ascii_lowercase();
+            if let Some(previous) = seen_folded.insert(folded.clone(), name.clone()) {
+                return Err(crate::error::Error::Config(format!(
+                    "environments '{previous}' and '{name}' differ only in letter case; \
+                     GitHub Actions resolves Environment names case-insensitively, so both \
+                     would bind the same GitHub Environment. Rename one of them."
+                )));
+            }
             if let Some(overlay) = &env.overlay {
                 super::resolved::validate_overlay_name(overlay)?;
             }
 
             // `<name>-monitor` is the derived GitHub Environment a scheduled
             // drift check binds, and the settings audit waives the required-
-            // reviewer rule for exactly that suffix. A deployment environment
-            // named `staging-monitor` would inherit that waiver and become an
+            // reviewer rule for exactly that suffix. GitHub compares
+            // environment names case-insensitively, so any letter case of
+            // `-monitor` (e.g., `staging-MONITOR`) would resolve to the
+            // reviewer-free `staging-monitor` Environment and become an
             // unreviewed gateway *write* target.
-            if name.ends_with(MONITORING_ENVIRONMENT_SUFFIX) {
+            if folded.ends_with(MONITORING_ENVIRONMENT_SUFFIX) {
                 return Err(crate::error::Error::Config(format!(
-                    "environment '{name}': the '{MONITORING_ENVIRONMENT_SUFFIX}' suffix is \
-                     reserved for the drift-monitoring environment derived from a deployment \
-                     environment of the same base name. Rename this environment; set \
+                    "environment '{name}': the '{MONITORING_ENVIRONMENT_SUFFIX}' suffix (in any \
+                     case) is reserved for the drift-monitoring environment derived from a \
+                     deployment environment of the same base name. Rename this environment; set \
                      `monitoring.unattended: true` on the deployment environment to create \
                      its monitoring target."
                 )));

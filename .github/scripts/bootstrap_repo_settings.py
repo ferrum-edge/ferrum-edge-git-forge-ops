@@ -39,6 +39,8 @@ if str(SCRIPT_DIR) not in sys.path:
 from audit_settings import (  # noqa: E402  (the path bootstrap above must run first)
     ALLOWED_ACTION_PATTERNS,
     CRATES_IO_SECRET,
+    DEFAULT_CONFIG_PATH,
+    ENVIRONMENT_NAME_PATTERN,
     GITHUB_ACTIONS_APP_ID,
     RELEASE_ENVIRONMENT,
     RELEASE_TAG_PATTERN,
@@ -46,8 +48,11 @@ from audit_settings import (  # noqa: E402  (the path bootstrap above must run f
     REQUIRED_STATUS_CHECKS,
     SETTINGS_AUDIT_ENVIRONMENT,
     UPSTREAM_REPOSITORY,
+    environment_names_from_config,
     flatten_pages,
+    refuse_reserved_environments,
     release_publishing_enabled,
+    unattended_environments_from_config,
 )
 
 CREATE = "CREATE"
@@ -66,7 +71,6 @@ TEMPLATE_VARIABLE = "GITFORGEOPS_TEMPLATE_REPO"
 # `release.yml` publishes from the upstream repository or where this variable
 # is `true`. Read, never written: opting in to publishing is the owner's call.
 RELEASE_VARIABLE = "GITFORGEOPS_RELEASE_ENABLED"
-DEFAULT_CONFIG_PATH = Path(".gitforgeops/config.yaml")
 
 OVERRIDE_LABELS = (
     {
@@ -178,7 +182,7 @@ MONITORING_ENVIRONMENT_SECRETS = (
 # Actions matrix value and (with `-monitor`) a monitoring environment name.
 # Keep in step with `validate_env_name_is_safe_path_component` in
 # `src/config/resolved.rs`.
-ENVIRONMENT_NAME = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
+ENVIRONMENT_NAME = re.compile(ENVIRONMENT_NAME_PATTERN)
 REPOSITORY_NAME = re.compile(r"\A[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\Z")
 HTTP_STATUS = re.compile(r"\(HTTP (\d{3})\)")
 
@@ -285,253 +289,10 @@ def optional_get(api: GitHubApi, path: str, *, absent_statuses=(404,)):
 # --------------------------------------------------------------------------
 # `.gitforgeops/config.yaml`
 # --------------------------------------------------------------------------
-
-
-_COMMENT = re.compile(r"(?:\A|\s)#.*\Z")
-_MAPPING_KEY = re.compile(
-    r"""\A(?P<key>"[^"]*"|'[^']*'|[^\s"'#{}\[\],:&*!|>%@`-][^:#]*?)\s*:"""
-    r"""(?:\s+(?P<value>.*))?\Z"""
-)
-_FLOW_UNATTENDED = re.compile(
-    # YAML needs whitespace after the colon: `{unattended:true}` is one key.
-    r"\A\{\s*unattended\s*:\s+(?P<value>[A-Za-z]+)\s*\}\Z"
-)
-
-
-def _strip_comment(line: str) -> str:
-    return _COMMENT.sub("", line).rstrip()
-
-
-def _mapping_entry(stripped: str) -> tuple[str, str] | None:
-    """`key: value` -> (key, value); None for anything that is not one."""
-    match = _MAPPING_KEY.match(stripped)
-    if match is None:
-        return None
-    key = match["key"].strip()
-    if len(key) >= 2 and key[0] == key[-1] and key[0] in "'\"":
-        # An escape or doubled quote could spell a structural key some other
-        # way; treat it as unreadable rather than as an unrelated key.
-        if "\\" in key or (key[0] == "'" and "''" in key[1:-1]):
-            return None
-        key = key[1:-1]
-    return key, (match["value"] or "").strip()
-
-
-_YAML_ANCHOR_RE = re.compile(r"&[^\s{}\[\],]+")
-
-
-def _environment_entries(
-    text: str,
-) -> list[tuple[str, str, list[tuple[int, int, str]]]]:
-    """Each key directly under `environments:`, its inline value and body.
-
-    This is a deliberately small reader rather than a YAML parse: the script
-    runs on a customer's laptop and PyYAML is not in the standard library. It
-    reads block-mapped and inline (`staging: {}`) entries, quoted keys,
-    trailing comments and a root mapping at any indentation, and refuses, with
-    the line number, anything it cannot read rather than silently leaving an
-    environment out of the plan. Body lines are `(line, indent, text)`.
-    """
-    entries: list[tuple[str, str, list[tuple[int, int, str]]]] = []
-    inside = False
-    seen_block = False
-    root: int | None = None
-    depth: int | None = None
-    # A YAML parser accepts one leading byte-order mark; so does this reader.
-    text = text.removeprefix("\ufeff")
-    for number, raw in enumerate(text.splitlines(), start=1):
-        line = _strip_comment(raw.rstrip())
-        if not line.strip() or line.strip() in ("---", "..."):
-            continue
-        stripped = line.lstrip()
-        indent = len(line) - len(stripped)
-        if root is None:
-            root = indent
-        if indent < root:
-            raise ValueError(
-                f"config line {number}: inconsistent indentation of the top-level "
-                "mapping; bootstrap cannot read this configuration"
-            )
-        if indent == root:
-            entry = _mapping_entry(stripped)
-            if entry is None:
-                raise ValueError(
-                    f"config line {number}: write the configuration as a block "
-                    "mapping (one `key:` per line); bootstrap cannot read this "
-                    "top-level syntax"
-                )
-            inside = entry[0] == "environments"
-            depth = None
-            if inside:
-                if seen_block:
-                    raise ValueError(
-                        f"config line {number}: `environments:` appears twice"
-                    )
-                seen_block = True
-                if entry[1] not in ("", "{}"):
-                    raise ValueError(
-                        f"config line {number}: write `environments:` as a block "
-                        "mapping, one environment per line; bootstrap cannot read "
-                        "an inline environment list"
-                    )
-            continue
-        if not inside:
-            continue
-        if depth is None:
-            depth = indent
-        if indent < depth:
-            raise ValueError(
-                f"config line {number}: inconsistent indentation under "
-                "`environments:`; bootstrap cannot read this configuration"
-            )
-        if indent > depth:
-            if entries:
-                entries[-1][2].append((number, indent, stripped))
-            continue
-        entry = _mapping_entry(stripped)
-        if entry is None:
-            raise ValueError(
-                f"config line {number}: cannot read an environment entry under "
-                "`environments:`; write `name:` or `name: {}`"
-            )
-        name, value = entry
-        if not ENVIRONMENT_NAME.match(name):
-            raise ValueError(
-                f"config line {number}: environment name {name!r} must be 1-64 "
-                "ASCII letters, digits, '-' or '_', starting with a letter or digit"
-            )
-        if value.startswith(("*", "!")):
-            raise ValueError(
-                f"config line {number}: environment {name!r} uses a YAML alias or "
-                "tag, which bootstrap cannot read; write its settings out"
-            )
-        # Only an empty mapping (or none, or a bare anchor) can be read
-        # inline; anything else could hide a setting such as monitoring.
-        if value not in ("", "{}", "~", "null") and not _YAML_ANCHOR_RE.fullmatch(value):
-            raise ValueError(
-                f"config line {number}: write environment {name!r}'s settings as a "
-                "block mapping (one `key:` per line); bootstrap reads only "
-                "`name:` or `name: {}` inline"
-            )
-        if any(existing == name for existing, _, _ in entries):
-            raise ValueError(f"config line {number}: environment {name!r} is declared twice")
-        entries.append((name, value, []))
-    return entries
-
-
-def environment_names_from_config(text: str) -> list[str]:
-    """Read the environment names out of `.gitforgeops/config.yaml`."""
-    return [name for name, _, _ in _environment_entries(text)]
-
-
-def _unattended_value(name: str, number: int, value: str) -> bool:
-    # YAML's boolean spellings only; the CLI refuses anything else.
-    if value in ("true", "True", "TRUE"):
-        return True
-    if value in ("false", "False", "FALSE"):
-        return False
-    raise ValueError(
-        f"config line {number}: environment {name!r} sets `monitoring.unattended` "
-        f"to {value!r}; write `unattended: true` or `unattended: false` on one line"
-    )
-
-
-def unattended_environments_from_config(text: str) -> list[str]:
-    """Which environments asked for an unattended drift check?
-
-    An environment counts when its `monitoring:` block sets `unattended: true`
-    (block-mapped, or the inline `monitoring: {unattended: true}`). An absent
-    setting, `false`, or an `unattended:` key outside `monitoring:` reads as
-    opted out, which leaves that environment's monitoring approval-gated. A
-    monitoring setting the reader cannot represent is refused rather than read
-    as opted out, because the CLI would still route that environment's drift
-    check to a `-monitor` environment bootstrap never created.
-    """
-    names: list[str] = []
-
-    def unrepresentable(name: str, number: int) -> ValueError:
-        return ValueError(
-            f"config line {number}: write environment {name!r}'s `monitoring:` "
-            "setting as a block mapping with `unattended: true|false` on one line "
-            "so bootstrap can read it"
-        )
-
-    for name, value, body in _environment_entries(text):
-        child_depth: int | None = None
-        monitoring_depth: int | None = None
-        setting_depth: int | None = None
-        for number, indent, stripped in body:
-            if child_depth is None or indent < child_depth:
-                child_depth = indent
-            if indent == child_depth:
-                monitoring_depth = None
-                setting_depth = None
-                entry = _mapping_entry(stripped)
-                if entry is None:
-                    raise unrepresentable(name, number)
-                if entry[0] == "<<":
-                    raise ValueError(
-                        f"config line {number}: environment {name!r} uses a YAML "
-                        "merge key, which bootstrap cannot read; write its "
-                        "settings out"
-                    )
-                if entry[0] != "monitoring":
-                    continue
-                if entry[1] == "":
-                    monitoring_depth = indent
-                    continue
-                if entry[1] == "{}":
-                    continue
-                flow = _FLOW_UNATTENDED.match(entry[1])
-                if flow is None:
-                    raise unrepresentable(name, number)
-                if _unattended_value(name, number, flow["value"]) and name not in names:
-                    names.append(name)
-                continue
-            if monitoring_depth is None or indent <= monitoring_depth:
-                continue
-            # Inside `monitoring:`: every line must be one `key: scalar`
-            # setting at a single depth.
-            if setting_depth is None:
-                setting_depth = indent
-            entry = _mapping_entry(stripped)
-            if indent != setting_depth or entry is None:
-                raise unrepresentable(name, number)
-            if entry[0] == "unattended":
-                if _unattended_value(name, number, entry[1]) and name not in names:
-                    names.append(name)
-    return names
-
-
-# The non-deployment environments a deployment environment may not share a
-# name with, and what each one holds.
-RESERVED_ENVIRONMENTS = {
-    RELEASE_ENVIRONMENT: "holds release.yml's registry credentials",
-    SETTINGS_AUDIT_ENVIRONMENT: "fences settings-audit.yml's administration-read token",
-}
-
-
-def refuse_reserved_environments(names: list[str]) -> list[str]:
-    """A deployment environment may not be a reserved non-deployment environment.
-
-    `release` holds only release.yml's registry push credentials and, where
-    publishing is enabled, has no required reviewer. `settings-audit` holds
-    only the settings audit's administration-read token, and the audit waives
-    the deployment reviewer rules for it. GitHub compares environment names
-    case-insensitively, so `Release` and `Settings-Audit` are the same
-    environments. `src/config/repo_config.rs` refuses the same names, so the
-    bootstrap never plans a reviewed deployment environment and a
-    reviewer-free credential environment as one.
-    """
-    for name in names:
-        reserved = name.strip().casefold()
-        if reserved in RESERVED_ENVIRONMENTS:
-            raise ValueError(
-                f"environment {name!r} is reserved for the {reserved!r} GitHub "
-                f"Environment that {RESERVED_ENVIRONMENTS[reserved]}; rename the "
-                "deployment environment"
-            )
-    return names
+# Config parsing and reserved-name checks (`_environment_entries`,
+# `environment_names_from_config`, `unattended_environments_from_config`,
+# `refuse_reserved_environments`) live in `audit_settings.py` so the writer,
+# the scheduled auditor and manual dispatch preflights cannot drift apart.
 
 
 def resolve_environments(args) -> list[str]:

@@ -41,9 +41,12 @@ and reconciles the result with the companion `ferrum-edge` gateway.
 - `.state/<env>.json` is a CI-authored delete fence. Never weaken the state guard or silently ignore
   malformed state. Shared mode unions state-derived namespaces with currently declared namespaces
   so removing a namespace's last resource can still delete the orphan.
-- Store managed-resource keys with constant non-secret markers in state; never hash resolved
-  resources or credentials into the public ledger. Keep exported configuration and API payloads
-  deterministic so map iteration order cannot create spurious differences.
+- Store managed-resource keys with constant non-secret markers in state; for API-mode Consumer
+  `basicauth[].password` entries store only non-secret domain-separated `HMAC-SHA256` binding tags
+  (`basicauth_bindings`) keyed by the gateway's live `password_hash`, never plaintext credentials,
+  raw gateway hashes, or unkeyed hashes of resolved resources or credentials. Keep exported
+  configuration and API payloads deterministic so map iteration order cannot create spurious
+  differences.
 - New `FERRUM_*` variables require `EnvConfig`, `load_env_config()`, `.env.example`, and the env
   documentation block in `src/config/env.rs`.
 

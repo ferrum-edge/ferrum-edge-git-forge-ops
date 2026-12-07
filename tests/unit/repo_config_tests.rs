@@ -190,11 +190,36 @@ environments:
 #[test]
 fn a_deployment_environment_may_not_claim_the_monitoring_suffix() {
     // `audit_settings.py` waives the required-reviewer rule for exactly the
-    // `-monitor` suffix. A deployment environment named into that waiver would
-    // become an unreviewed gateway *write* target.
+    // `-monitor` suffix, and GitHub resolves Environment names
+    // case-insensitively. Any letter case of `-monitor` would bind the
+    // reviewer-free monitor Environment as a gateway *write* target.
+    for name in [
+        "production-monitor",
+        "production-MONITOR",
+        "staging-Monitor",
+        "staging-MoNiToR",
+    ] {
+        let yaml = format!("environments:\n  {name}:\n    ownership:\n      mode: shared\n");
+        let file = write_repo_config(&yaml);
+        let error = RepoConfig::load_from_path(file.path())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(name), "{error}");
+        assert!(error.contains("reserved"), "{error}");
+        assert!(error.contains("monitoring.unattended"), "{error}");
+    }
+}
+
+#[test]
+fn a_deployment_environment_may_not_duplicate_another_in_different_case() {
+    // GitHub Actions resolves Environment names case-insensitively, so
+    // `staging` and `Staging` would collide on the same GitHub Environment.
     let yaml = r#"
 environments:
-  production-monitor:
+  staging:
+    ownership:
+      mode: shared
+  Staging:
     ownership:
       mode: shared
 "#;
@@ -202,9 +227,9 @@ environments:
     let error = RepoConfig::load_from_path(file.path())
         .unwrap_err()
         .to_string();
-    assert!(error.contains("production-monitor"), "{error}");
-    assert!(error.contains("reserved"), "{error}");
-    assert!(error.contains("monitoring.unattended"), "{error}");
+    assert!(error.contains("staging"), "{error}");
+    assert!(error.contains("Staging"), "{error}");
+    assert!(error.contains("case-insensitively"), "{error}");
 }
 
 #[test]

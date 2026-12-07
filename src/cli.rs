@@ -70,6 +70,12 @@ pub enum Commands {
         /// artifacts or comments; the recipient decrypts with their SSH key.
         #[arg(long)]
         encrypt_to: Option<String>,
+        /// Skip publishing or retracting the standalone mesh document at
+        /// `FERRUM_MESH_FILE_OUTPUT_PATH`. Use this for read-only inspection
+        /// (for example `gitforgeops export --env <env> --no-mesh`) so export
+        /// does not mutate the working tree.
+        #[arg(long)]
+        no_mesh: bool,
     },
     Diff {
         #[arg(long)]

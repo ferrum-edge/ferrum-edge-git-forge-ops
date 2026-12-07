@@ -1629,10 +1629,11 @@ fn visible_trigger_predicates_are_excluded_from_the_generic_secret_scan() {
     assert_eq!(diffs[0].details[0].field, "trigger");
 }
 
-/// #801: a viewer export fingerprints every transformer rule `key`, so an
-/// imported export must not turn the fingerprint into a rule name. Import
-/// refuses it before staging both with and without
-/// `--allow-plaintext-plugin-config`, writing nothing.
+/// #801 / #821: a viewer export (`GET /config/export`, carrying `redaction`)
+/// fingerprints secrets and transformer rule keys and omits `api_spec_id`.
+/// Import refuses the redacted envelope at ingress before credential capture
+/// or output staging, both with and without `--allow-plaintext-plugin-config`,
+/// writing nothing.
 #[test]
 fn importing_a_viewer_export_never_treats_a_key_fingerprint_as_a_name() {
     let cases = [
@@ -1642,7 +1643,6 @@ fn importing_a_viewer_export_never_treats_a_key_fingerprint_as_a_name() {
             json!({"rules": [
                 {"operation": "remove", "target": "query", "key": fp('a')}
             ]}),
-            "config.rules.[0].key",
         ),
         (
             "mesh-req-headers",
@@ -1652,7 +1652,6 @@ fn importing_a_viewer_export_never_treats_a_key_fingerprint_as_a_name() {
                     {"operation": "remove", "target": "header", "key": fp('b')}
                 ]
             }]}),
-            "config.rules.[0].request_transform.[0].key",
         ),
         (
             "mesh-resp-headers",
@@ -1662,10 +1661,9 @@ fn importing_a_viewer_export_never_treats_a_key_fingerprint_as_a_name() {
                     {"operation": "remove", "target": "header", "key": fp('c')}
                 ]
             }]}),
-            "config.rules.[0].response_transform.[0].key",
         ),
     ];
-    for (id, plugin_name, config, expected_path) in cases {
+    for (id, plugin_name, config) in cases {
         let plugins = json!([{
             "id": id,
             "plugin_name": plugin_name,
@@ -1681,9 +1679,8 @@ fn importing_a_viewer_export_never_treats_a_key_fingerprint_as_a_name() {
             serde_json::to_string(&document("ferrum", KEY_ID, json!([]), plugins)).unwrap(),
         )
         .unwrap();
-        // Refused before anything is staged, with or without the plugin's
-        // plaintext allowance: the fingerprint is not the name, and the name
-        // cannot be recovered from it.
+        // Refused at ingress before credential capture or staging, with or
+        // without the plugin's plaintext allowance.
         for allowance in [vec![], vec![plugin_name.to_string()]] {
             let output = source.path().join("resources");
             let bundle = source.path().join("migration.json");
@@ -1694,12 +1691,12 @@ fn importing_a_viewer_export_never_treats_a_key_fingerprint_as_a_name() {
                 &gitforgeops::import::ImportPassthroughPolicy::strict(),
                 &allowance,
             )
-            .expect_err("a fingerprint at a rule name is never imported")
+            .expect_err("a redacted viewer export is never imported")
             .to_string();
             assert!(
-                error.contains("key fingerprints")
-                    && error.contains(expected_path)
-                    && error.contains("unredacted backup"),
+                error.contains("redaction")
+                    && error.contains("GET /backup")
+                    && error.contains("--from-api"),
                 "{id}: {error}"
             );
             assert!(!output.exists() && !bundle.exists());

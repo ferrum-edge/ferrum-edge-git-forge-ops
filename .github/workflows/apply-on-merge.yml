@@ -367,6 +367,7 @@ jobs:
         timeout-minutes: 10
         env:
           FERRUM_ENV: ${{ matrix.environment }}
+          FERRUM_GATEWAY_MODE: ${{ steps.deployment-mode.outputs.mode }}
           # The operator's probe-Consumer allowlist, so a traffic-check slot
           # whose Consumer it does not list is refused here, before Apply
           # changes the gateway, rather than only by Verify traffic after.
@@ -1026,6 +1027,7 @@ jobs:
         timeout-minutes: 10
         env:
           FERRUM_ENV: ${{ matrix.scope.environment }}
+          FERRUM_GATEWAY_MODE: ${{ steps.deployment-mode.outputs.mode }}
           # The operator's probe-Consumer allowlist, so a traffic-check slot
           # whose Consumer it does not list is refused here, before Apply
           # changes the gateway, rather than only by Verify traffic after.
