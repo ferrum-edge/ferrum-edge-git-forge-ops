@@ -11,7 +11,7 @@ import unittest
 LAUNCHER = Path(__file__).with_name("dispatch-agent.sh")
 EFFORTS = ("medium", "high", "xhigh")
 LAUNCHERS = (
-    (LAUNCHER, "gpt-6.2-astra"),
+    (LAUNCHER, "gpt-6.3-astra"),
 )
 
 
