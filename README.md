@@ -125,8 +125,8 @@ changes follow the same forward-only migration rule; see the
 | `rotate.yml` | manual | Rotate one consumer credential. |
 | `materialize-file.yml` | manual | Encrypted, fully resolved file for file-mode gateways. |
 | `settings-audit.yml` | weekly, manual | Checks GitHub protections against the baseline. |
-| `validator-pin-canary.yml` | daily, weekly, manual | Reports a stale validator digest pin; weekly, checks against Ferrum Edge `main`. |
-| `base-image-pin-canary.yml` | daily, manual | Watches the Docker base image for fixes. |
+| `validator-pin-canary.yml` | weekdays, manual | Reports a stale validator digest pin. |
+| `base-image-pin-canary.yml` | weekdays, manual | Watches the Docker base image for fixes. |
 | `rust-ci.yml` | pull request, push | Build, test, lint. |
 | `security.yml` | pull request, push, weekly | Dependency audit and workflow-script tests. |
 | `supply-chain-policy.yml` | pull request (`pull_request_target`) | Trusted supply-chain policy (`trusted-supply-chain-policy`). |
@@ -1273,7 +1273,7 @@ procedure, reading every `1.0.1` in it as `1.1.0`. When upgrading:
   any peer with another build identity, so CP and DP gateways in any test or
   acceptance setup must run the same 1.1.0 build.
 
-`validator-pin-canary.yml` runs daily. When the pinned build no longer
+`validator-pin-canary.yml` runs every weekday. When the pinned build no longer
 installs, the pinned binary rejects
 `tests/fixtures/validator-resource-labels.yaml`, or Ferrum Edge has published a
 newer release than the pin, it opens or updates one issue titled *Refresh the

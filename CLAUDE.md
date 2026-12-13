@@ -334,7 +334,7 @@ publisher and allowlisted SHA-256 digests. It validates
 `tests/fixtures/validator-resource-labels.yaml` (all four kinds) with empty
 settings and a clean environment.
 
-- The daily validator-pin canary fails, and keeps its tracking issue open, when
+- The weekday validator-pin canary fails, and keeps its tracking issue open, when
   the pinned build no longer installs or fails label acceptance. It also keeps
   the issue open (without failing) while a newer Edge release than the pin is
   published (`refresh-ferrum-edge-pin.sh --newer`, a numeric version comparison,

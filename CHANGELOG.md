@@ -5,6 +5,16 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- Cover the Trivy image finding CVE-2026-136270 (HIGH, glibc privilege
+  escalation through `OUTPUT_CHARSET` in AT_SECURE programs): the runtime image
+  installs `libc6` and `libc-bin` `2.41-12+deb13u6` from the Debian security
+  pool, pinned by version and SHA-256 like the other runtime security updates.
+  The pinned `debian:trixie-slim` base still carries `2.41-12+deb13u5`.
+- Update `p521` 0.14.0 -> 0.14.1 (RUSTSEC-2026-0662; 0.14.0 is also yanked)
+  and the yanked `serde` 1.0.229 crates to 1.0.230.
+
 ## [1.1.0] - 2026-12-07
 
 ### Security

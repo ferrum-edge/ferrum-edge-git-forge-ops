@@ -1258,7 +1258,7 @@ read from the same tree as the allowlist the installer is given. There is no
 if a workflow adds one.
 
 A new upstream release therefore changes nothing by itself.
-`validator-pin-canary.yml` runs the installer daily from the default branch
+`validator-pin-canary.yml` runs the installer every weekday from the default branch
 (and on `workflow_dispatch`) and needs no configuration:
 
 - When the pinned build stops installing or rejects the resource-label probe,
