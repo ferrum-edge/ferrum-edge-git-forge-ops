@@ -1667,6 +1667,23 @@ fn import_keeps_plain_names_when_filename_order_already_matches_regex_order() {
         proxy_file_names(tmp.path(), "ferrum"),
         vec!["a-specific.yaml", "b-broad.yaml", "z-control.yaml"]
     );
+    assert!(result.ordered_regex_routes.is_empty());
+    // Nothing was renamed, but two regex routes still get the API-mode
+    // caveat, and the notice does not claim a rename.
+    let notice = result.regex_route_order_notice().expect("API-mode caveat");
+    assert!(!notice.contains("were written as"), "{notice}");
+    assert!(notice.contains("API mode"), "{notice}");
+
+    // A single regex route has no priority to lose: no notice at all.
+    let single = tempfile::tempdir().unwrap();
+    let config = GatewayConfig {
+        proxies: vec![
+            routed_proxy(&template, "ferrum", "z-only", "~/orders/[0-9]+"),
+            routed_proxy(&template, "ferrum", "a-control", "/health"),
+        ],
+        ..GatewayConfig::default()
+    };
+    let result = split_config(&config, single.path()).unwrap();
     assert!(result.regex_route_order_notice().is_none());
 }
 
@@ -1745,7 +1762,8 @@ fn ordering_regex_routes_does_not_hide_a_duplicate_id() {
 fn a_regex_order_an_api_mode_gateway_cannot_keep_is_reported_even_without_renaming() {
     // `a-b.yaml` sorts before `a.yaml`, so the files already load in source
     // order and nothing is renamed. A database-backed gateway still loads `a`
-    // first (id order), which reverses the two routes there.
+    // first (id order), and appends incrementally added routes, so the
+    // caveat is printed whenever a namespace has two regex routes.
     let tmp = tempfile::tempdir().unwrap();
     let template = make_test_config().proxies[0].clone();
     let config = GatewayConfig {
@@ -1765,7 +1783,7 @@ fn a_regex_order_an_api_mode_gateway_cannot_keep_is_reported_even_without_renami
     let notice = result
         .regex_route_order_notice()
         .expect("an id-order mismatch must be reported");
-    assert!(notice.contains("not in id order"), "{notice}");
+    assert!(notice.contains("more than one regex route"), "{notice}");
     assert!(notice.contains("API mode"), "{notice}");
 }
 

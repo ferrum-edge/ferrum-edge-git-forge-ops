@@ -13,8 +13,10 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   request to a different backend after a migration. When a namespace's regex
   routes would not load in source order, import names them
   `%7E<position>-<id>.yaml` and prints a notice; `spec.id` is unchanged. The
-  notice also names namespaces whose regex routes are not in id order, which
-  a database-backed (API mode) gateway, loading proxies by id, cannot keep.
+  notice also names every namespace with more than one regex route: a
+  database-backed (API mode) gateway orders proxies by id and appends
+  incrementally added ones, so overlapping patterns must not rely on order
+  there.
 
 ### Security
 
