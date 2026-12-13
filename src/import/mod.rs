@@ -198,6 +198,14 @@ pub struct ImportResult {
     /// a transient review prompt, not an inventory of what was imported.
     #[serde(skip)]
     pub acknowledged_passthrough: Vec<String>,
+
+    /// `(namespace, regex route count)` for every namespace whose regex
+    /// routes were written under order-preserving filenames, because their
+    /// id-derived names would have assembled them in a different order.
+    /// Surfaced by [`ImportResult::regex_route_order_notice`]. Kept out of the
+    /// manifest like `unbrokered_plugin_config`.
+    #[serde(skip)]
+    pub ordered_regex_routes: Vec<(String, usize)>,
 }
 
 impl ImportResult {
@@ -342,6 +350,37 @@ impl ImportResult {
             ));
         }
         Some(notice)
+    }
+
+    /// Why some proxy files are named `%7E<position>-<id>.yaml`, or `None`
+    /// when no regex route needed it.
+    ///
+    /// Edge serves the first matching regex route in configuration order,
+    /// and the loader assembles a namespace's proxies in filename order. The
+    /// operator has to know the prefix carries routing priority, and that a
+    /// database-backed gateway does not take its order from these files.
+    pub fn regex_route_order_notice(&self) -> Option<String> {
+        if self.ordered_regex_routes.is_empty() {
+            return None;
+        }
+        let namespaces = self
+            .ordered_regex_routes
+            .iter()
+            .map(|(namespace, count)| {
+                format!("{} ({count} regex routes)", diagnostic_metadata(namespace))
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        Some(format!(
+            "NOTICE: regex routes in namespace(s) {namespaces} were written as \
+             `{REGEX_ORDER_FILENAME_PREFIX}<position>-<id>.yaml`. Edge serves the first matching \
+             regex route (`listen_path` starting with `~`) in configuration order, and their \
+             id-derived filenames would have assembled them in a different order than the \
+             source. The prefix is that priority: keep it when renaming these files, and name \
+             a new regex route so it sorts into the intended position. File mode publishes \
+             this order; a database-backed (API mode) gateway loads proxies ordered by id \
+             instead, so review overlapping patterns before applying there."
+        ))
     }
 
     /// Warning for captured plugin trigger operands shorter than 8 bytes.
@@ -677,18 +716,19 @@ pub(crate) fn split_config_with_inventory(
     let mut targets = BTreeSet::new();
     let mut planned_writes = Vec::new();
 
-    for proxy in &safe_config.proxies {
-        if proxy.api_spec_id.is_some() {
+    let ProxyFilenames { names, ordered } = proxy_filenames(&safe_config.proxies)?;
+    result.ordered_regex_routes = ordered;
+    for (proxy, filename) in safe_config.proxies.iter().zip(names) {
+        let Some(filename) = filename else {
             result.skipped_spec_owned += 1;
             continue;
-        }
+        };
         let namespace = safe_path_component(&proxy.namespace, "namespace")?;
         let dir = output_dir.join(namespace).join("proxies");
         let resource = Resource::Proxy {
             spec: proxy.clone(),
         };
         let yaml = serialize_resource_yaml(&resource)?;
-        let filename = resource_filename(&proxy.id, "id")?;
         plan_resource_file(&dir, filename, yaml, &mut targets, &mut planned_writes)?;
         result.proxies += 1;
     }
@@ -1570,4 +1610,82 @@ fn resource_filename(id: &str, field: &str) -> crate::error::Result<String> {
         _ => safe.to_string(),
     };
     Ok(format!("{encoded}.yaml"))
+}
+
+/// Reserved lead of an order-preserving regex route filename; see
+/// [`proxy_filenames`]. The encoding in [`resource_filename`] only ever
+/// writes `%5F` or `%25` after a leading `%`, so no id-derived name starts
+/// with it.
+const REGEX_ORDER_FILENAME_PREFIX: &str = "%7E";
+
+/// Does Edge treat this proxy's `listen_path` as a regex route?
+fn is_regex_route(proxy: &crate::config::schema::Proxy) -> bool {
+    proxy
+        .listen_path
+        .as_deref()
+        .is_some_and(|path| path.starts_with('~'))
+}
+
+/// Filenames for every proxy import writes (`None` for a spec-owned proxy,
+/// which is skipped), plus the namespaces whose regex routes had to be
+/// renamed to keep their order.
+///
+/// Edge serves the first matching regex route in configuration order, and
+/// the loader assembles one namespace's proxies in filename (byte) order. An
+/// id-derived name can therefore reverse two overlapping regex routes and
+/// send a request to a different backend, with every file still valid
+/// (issue #835). When a namespace's regex routes would not load in source
+/// order, each of them is named
+/// `%7E<zero-padded source position>-<id-derived name>`, which sorts them
+/// back into it. Other proxies, and namespaces already in order, keep their
+/// usual names. `spec.id` is never changed.
+fn proxy_filenames(
+    proxies: &[crate::config::schema::Proxy],
+) -> crate::error::Result<ProxyFilenames> {
+    let mut names = Vec::with_capacity(proxies.len());
+    let mut regex_routes: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (index, proxy) in proxies.iter().enumerate() {
+        if proxy.api_spec_id.is_some() {
+            names.push(None);
+            continue;
+        }
+        names.push(Some(resource_filename(&proxy.id, "id")?));
+        if is_regex_route(proxy) {
+            regex_routes
+                .entry(proxy.namespace.as_str())
+                .or_default()
+                .push(index);
+        }
+    }
+
+    let mut ordered = Vec::new();
+    for (namespace, indices) in regex_routes {
+        // A repeated name is a duplicate id, which `plan_resource_file`
+        // refuses; renaming would hide it behind two distinct paths.
+        let in_order = indices
+            .windows(2)
+            .all(|pair| names[pair[0]] <= names[pair[1]]);
+        if in_order {
+            continue;
+        }
+        let width = indices.len().to_string().len().max(4);
+        for (position, index) in indices.iter().enumerate() {
+            if let Some(name) = names[*index].as_mut() {
+                *name = format!(
+                    "{REGEX_ORDER_FILENAME_PREFIX}{:0width$}-{name}",
+                    position + 1
+                );
+            }
+        }
+        ordered.push((namespace.to_string(), indices.len()));
+    }
+    Ok(ProxyFilenames { names, ordered })
+}
+
+/// [`proxy_filenames`]'s answer.
+struct ProxyFilenames {
+    /// One per source proxy, in source order; `None` for a spec-owned one.
+    names: Vec<Option<String>>,
+    /// `(namespace, regex route count)` for every renamed namespace.
+    ordered: Vec<(String, usize)>,
 }

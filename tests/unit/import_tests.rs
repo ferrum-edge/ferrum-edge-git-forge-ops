@@ -1551,6 +1551,148 @@ fn import_keeps_encoded_and_literal_ids_distinct() {
     }
 }
 
+/// Proxy ids per namespace in the order `export` assembles them.
+fn assembled_proxy_ids(root: &std::path::Path) -> Vec<(String, String)> {
+    let loaded = gitforgeops::config::load_resources(root).unwrap();
+    gitforgeops::config::assemble(loaded)
+        .unwrap()
+        .gateway
+        .proxies
+        .iter()
+        .map(|proxy| (proxy.namespace.clone(), proxy.id.clone()))
+        .collect()
+}
+
+fn routed_proxy(template: &Proxy, namespace: &str, id: &str, listen_path: &str) -> Proxy {
+    let mut proxy = template.clone();
+    proxy.namespace = namespace.to_string();
+    proxy.id = id.to_string();
+    proxy.listen_path = Some(listen_path.to_string());
+    proxy
+}
+
+fn proxy_file_names(root: &std::path::Path, namespace: &str) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(root.join(namespace).join("proxies"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn import_preserves_the_source_order_of_overlapping_regex_routes() {
+    // Edge serves the first matching regex route in configuration order. The
+    // source puts `z-priority` (`~/orders/[0-9]+`) before the broader
+    // `a-standard` (`~/orders/[^/]+`); id-derived filenames used to assemble
+    // them the other way round, silently sending `/orders/42` to a different
+    // backend after an otherwise clean migration (issue #835).
+    let tmp = tempfile::tempdir().unwrap();
+    let template = make_test_config().proxies[0].clone();
+    let config = GatewayConfig {
+        proxies: vec![
+            routed_proxy(&template, "ferrum", "z-priority", "~/orders/[0-9]+"),
+            routed_proxy(&template, "ferrum", "m-control", "/health"),
+            routed_proxy(&template, "ferrum", "a-standard", "~/orders/[^/]+"),
+            // Another namespace keeps its own regex order independently.
+            routed_proxy(&template, "retail", "y-first", "~/a/.*"),
+            routed_proxy(&template, "retail", "b-second", "~/.*"),
+        ],
+        ..GatewayConfig::default()
+    };
+
+    let result = split_config(&config, tmp.path()).unwrap();
+
+    let regex_order = |namespace: &str| -> Vec<String> {
+        assembled_proxy_ids(tmp.path())
+            .into_iter()
+            .filter(|(ns, id)| ns == namespace && id != "m-control")
+            .map(|(_, id)| id)
+            .collect()
+    };
+    assert_eq!(regex_order("ferrum"), vec!["z-priority", "a-standard"]);
+    assert_eq!(regex_order("retail"), vec!["y-first", "b-second"]);
+    // The non-regex control route keeps its readable name.
+    assert!(proxy_file_names(tmp.path(), "ferrum").contains(&"m-control.yaml".to_string()));
+    // Identity is untouched.
+    let mut ids: Vec<String> = assembled_proxy_ids(tmp.path())
+        .into_iter()
+        .map(|(_, id)| id)
+        .collect();
+    ids.sort();
+    assert_eq!(
+        ids,
+        vec![
+            "a-standard",
+            "b-second",
+            "m-control",
+            "y-first",
+            "z-priority"
+        ]
+    );
+    // The operator is told why the names changed and what a database-backed
+    // gateway does instead.
+    let notice = result
+        .regex_route_order_notice()
+        .expect("a reordering import must explain the filenames");
+    assert!(notice.contains("ferrum"), "{notice}");
+    assert!(notice.contains("retail"), "{notice}");
+
+    // Deterministic.
+    let again = tempfile::tempdir().unwrap();
+    split_config(&config, again.path()).unwrap();
+    for namespace in ["ferrum", "retail"] {
+        assert_eq!(
+            proxy_file_names(tmp.path(), namespace),
+            proxy_file_names(again.path(), namespace)
+        );
+    }
+}
+
+#[test]
+fn import_keeps_plain_names_when_filename_order_already_matches_regex_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let template = make_test_config().proxies[0].clone();
+    let config = GatewayConfig {
+        proxies: vec![
+            routed_proxy(&template, "ferrum", "a-specific", "~/orders/[0-9]+"),
+            routed_proxy(&template, "ferrum", "z-control", "/health"),
+            routed_proxy(&template, "ferrum", "b-broad", "~/orders/[^/]+"),
+        ],
+        ..GatewayConfig::default()
+    };
+
+    let result = split_config(&config, tmp.path()).unwrap();
+    assert_eq!(
+        proxy_file_names(tmp.path(), "ferrum"),
+        vec!["a-specific.yaml", "b-broad.yaml", "z-control.yaml"]
+    );
+    assert!(result.regex_route_order_notice().is_none());
+}
+
+#[test]
+fn import_orders_regex_routes_by_the_loaders_byte_order_not_by_id_order() {
+    // `a` < `a-b` as ids, but the loader sorts filenames, and `a-b.yaml` <
+    // `a.yaml` because `-` sorts before `.`. Source order `a`, `a-b` must
+    // still survive.
+    let tmp = tempfile::tempdir().unwrap();
+    let template = make_test_config().proxies[0].clone();
+    let config = GatewayConfig {
+        proxies: vec![
+            routed_proxy(&template, "ferrum", "a", "~/x/[0-9]+"),
+            routed_proxy(&template, "ferrum", "a-b", "~/x/.*"),
+        ],
+        ..GatewayConfig::default()
+    };
+
+    split_config(&config, tmp.path()).unwrap();
+    let ids: Vec<String> = assembled_proxy_ids(tmp.path())
+        .into_iter()
+        .map(|(_, id)| id)
+        .collect();
+    assert_eq!(ids, vec!["a", "a-b"]);
+}
+
 #[test]
 fn import_reports_backup_sections_it_cannot_represent() {
     // `Resource` models four kinds. API specs and gateway trust bundles are

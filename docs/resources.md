@@ -54,6 +54,14 @@ Loading is fail-closed and deterministic:
 - Files are sorted before parsing, walker errors propagate, and symlinks
   anywhere in `resources/` or the selected overlay are rejected, including a
   symlinked `overlays/` directory.
+- Within a namespace, proxies are assembled in filename (byte) order. That
+  order is routing priority for regex routes (`listen_path` starting with
+  `~`): Edge serves the first matching one in configuration order, so name
+  overlapping regex route files so the higher-priority route sorts first.
+  When the source's order differs from its ids' filename order, `import`
+  writes that namespace's regex routes as `%7E<position>-<id>.yaml` to keep
+  it, and says so. A database-backed (API mode) gateway loads proxies ordered
+  by id, so file order does not set its regex priority.
 - Each resource or overlay file must be a regular file of at most 1 MiB, the
   same per-file cap PR input staging applies. A larger file is refused with a
   size error before it is buffered or parsed. `import` refuses to render a
