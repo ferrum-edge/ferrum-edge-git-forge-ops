@@ -206,6 +206,14 @@ pub struct ImportResult {
     /// manifest like `unbrokered_plugin_config`.
     #[serde(skip)]
     pub ordered_regex_routes: Vec<(String, usize)>,
+
+    /// Namespaces whose regex routes are not in id (byte) order in the
+    /// source, whether or not their filenames needed renaming. A
+    /// database-backed gateway loads proxies ordered by id, so it would serve
+    /// them in a different priority. Surfaced by
+    /// [`ImportResult::regex_route_order_notice`]; kept out of the manifest.
+    #[serde(skip)]
+    pub regex_routes_out_of_id_order: Vec<String>,
 }
 
 impl ImportResult {
@@ -352,35 +360,56 @@ impl ImportResult {
         Some(notice)
     }
 
-    /// Why some proxy files are named `%7E<position>-<id>.yaml`, or `None`
-    /// when no regex route needed it.
+    /// Why some proxy files are named `%7E<position>-<id>.yaml`, and which
+    /// namespaces' regex priority a database-backed gateway cannot keep, or
+    /// `None` when neither applies.
     ///
-    /// Edge serves the first matching regex route in configuration order,
-    /// and the loader assembles a namespace's proxies in filename order. The
-    /// operator has to know the prefix carries routing priority, and that a
-    /// database-backed gateway does not take its order from these files.
+    /// Edge serves the first matching regex route in configuration order.
+    /// The loader assembles a namespace's proxies in filename order, so the
+    /// operator has to know the prefix carries routing priority. A
+    /// database-backed gateway loads proxies ordered by id instead, so a
+    /// source whose regex routes are not in id order cannot keep that
+    /// priority there, whatever the files are called.
     pub fn regex_route_order_notice(&self) -> Option<String> {
-        if self.ordered_regex_routes.is_empty() {
+        if self.ordered_regex_routes.is_empty() && self.regex_routes_out_of_id_order.is_empty() {
             return None;
         }
-        let namespaces = self
-            .ordered_regex_routes
-            .iter()
-            .map(|(namespace, count)| {
-                format!("{} ({count} regex routes)", diagnostic_metadata(namespace))
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        Some(format!(
-            "NOTICE: regex routes in namespace(s) {namespaces} were written as \
-             `{REGEX_ORDER_FILENAME_PREFIX}<position>-<id>.yaml`. Edge serves the first matching \
-             regex route (`listen_path` starting with `~`) in configuration order, and their \
-             id-derived filenames would have assembled them in a different order than the \
-             source. The prefix is that priority: keep it when renaming these files, and name \
-             a new regex route so it sorts into the intended position. File mode publishes \
-             this order; a database-backed (API mode) gateway loads proxies ordered by id \
-             instead, so review overlapping patterns before applying there."
-        ))
+        let mut notice = String::from("NOTICE:");
+        if !self.ordered_regex_routes.is_empty() {
+            let namespaces = self
+                .ordered_regex_routes
+                .iter()
+                .map(|(namespace, count)| {
+                    format!("{} ({count} regex routes)", diagnostic_metadata(namespace))
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            notice.push_str(&format!(
+                " regex routes in namespace(s) {namespaces} were written as \
+                 `{REGEX_ORDER_FILENAME_PREFIX}<position>-<id>.yaml`. Edge serves the first \
+                 matching regex route (`listen_path` starting with `~`) in configuration order, \
+                 and their id-derived filenames would have assembled them in a different order \
+                 than the source. The prefix is that priority: keep it when renaming these \
+                 files, and name a new regex route so it sorts into the intended position. File \
+                 mode publishes this order."
+            ));
+        }
+        if !self.regex_routes_out_of_id_order.is_empty() {
+            let namespaces = self
+                .regex_routes_out_of_id_order
+                .iter()
+                .map(|namespace| diagnostic_metadata(namespace))
+                .collect::<Vec<_>>()
+                .join(", ");
+            notice.push_str(&format!(
+                " The source's regex routes in namespace(s) {namespaces} are not in id order. A \
+                 database-backed (API mode) gateway loads proxies ordered by id, so it serves \
+                 overlapping regex routes there in a different priority than the source: review \
+                 them before applying to an API-mode environment, and rename ids or narrow the \
+                 patterns if two of them can match the same path."
+            ));
+        }
+        Some(notice)
     }
 
     /// Warning for captured plugin trigger operands shorter than 8 bytes.
@@ -716,8 +745,13 @@ pub(crate) fn split_config_with_inventory(
     let mut targets = BTreeSet::new();
     let mut planned_writes = Vec::new();
 
-    let ProxyFilenames { names, ordered } = proxy_filenames(&safe_config.proxies)?;
+    let ProxyFilenames {
+        names,
+        ordered,
+        out_of_id_order,
+    } = proxy_filenames(&safe_config.proxies)?;
     result.ordered_regex_routes = ordered;
+    result.regex_routes_out_of_id_order = out_of_id_order;
     for (proxy, filename) in safe_config.proxies.iter().zip(names) {
         let Some(filename) = filename else {
             result.skipped_spec_owned += 1;
@@ -1671,7 +1705,14 @@ fn proxy_filenames(
     }
 
     let mut ordered = Vec::new();
+    let mut out_of_id_order = Vec::new();
     for (namespace, indices) in regex_routes {
+        if !indices
+            .windows(2)
+            .all(|pair| proxies[pair[0]].id.as_bytes() < proxies[pair[1]].id.as_bytes())
+        {
+            out_of_id_order.push(namespace.to_string());
+        }
         // A duplicate id keeps its colliding name, so `plan_resource_file`
         // refuses it exactly as it would without regex routes.
         if has_duplicate.contains(namespace) {
@@ -1691,7 +1732,11 @@ fn proxy_filenames(
         }
         ordered.push((namespace.to_string(), indices.len()));
     }
-    Ok(ProxyFilenames { names, ordered })
+    Ok(ProxyFilenames {
+        names,
+        ordered,
+        out_of_id_order,
+    })
 }
 
 /// `%7E<position>-<id-derived stem>.yaml`, shortened to the 255-byte path
@@ -1721,4 +1766,6 @@ struct ProxyFilenames {
     names: Vec<Option<String>>,
     /// `(namespace, regex route count)` for every renamed namespace.
     ordered: Vec<(String, usize)>,
+    /// Namespaces whose regex routes are not in id order in the source.
+    out_of_id_order: Vec<String>,
 }

@@ -61,7 +61,8 @@ Loading is fail-closed and deterministic:
   When the source's order differs from its ids' filename order, `import`
   writes that namespace's regex routes as `%7E<position>-<id>.yaml` to keep
   it, and says so. A database-backed (API mode) gateway loads proxies ordered
-  by id, so file order does not set its regex priority.
+  by id, so file order does not set its regex priority; import also names
+  the namespaces whose source regex order is not id order.
 - Each resource or overlay file must be a regular file of at most 1 MiB, the
   same per-file cap PR input staging applies. A larger file is refused with a
   size error before it is buffered or parsed. `import` refuses to render a

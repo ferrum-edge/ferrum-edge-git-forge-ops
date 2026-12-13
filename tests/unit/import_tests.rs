@@ -1742,6 +1742,34 @@ fn ordering_regex_routes_does_not_hide_a_duplicate_id() {
 }
 
 #[test]
+fn a_regex_order_an_api_mode_gateway_cannot_keep_is_reported_even_without_renaming() {
+    // `a-b.yaml` sorts before `a.yaml`, so the files already load in source
+    // order and nothing is renamed. A database-backed gateway still loads `a`
+    // first (id order), which reverses the two routes there.
+    let tmp = tempfile::tempdir().unwrap();
+    let template = make_test_config().proxies[0].clone();
+    let config = GatewayConfig {
+        proxies: vec![
+            routed_proxy(&template, "ferrum", "a-b", "~/orders/[0-9]+"),
+            routed_proxy(&template, "ferrum", "a", "~/orders/[^/]+"),
+        ],
+        ..GatewayConfig::default()
+    };
+
+    let result = split_config(&config, tmp.path()).unwrap();
+    assert_eq!(
+        proxy_file_names(tmp.path(), "ferrum"),
+        vec!["a-b.yaml", "a.yaml"]
+    );
+    assert!(result.ordered_regex_routes.is_empty());
+    let notice = result
+        .regex_route_order_notice()
+        .expect("an id-order mismatch must be reported");
+    assert!(notice.contains("not in id order"), "{notice}");
+    assert!(notice.contains("API mode"), "{notice}");
+}
+
+#[test]
 fn import_reports_backup_sections_it_cannot_represent() {
     // `Resource` models four kinds. API specs and gateway trust bundles are
     // admin-API-managed and must not be written as resource files that
