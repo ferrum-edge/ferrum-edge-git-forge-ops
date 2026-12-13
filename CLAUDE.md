@@ -992,6 +992,12 @@ still runs (a job timeout would skip it).
   RFC 9110 idempotent method (`GET HEAD OPTIONS TRACE PUT DELETE`,
   case-sensitive) or explicit `replay_safe: true`. A wrong status is never
   retried.
+- Propagation delay (CP/DP poll interval) belongs to the optional
+  per-environment `readiness` probe (`ReadinessProbe`, #836), not to
+  `attempts`. `runner::wait_until_ready` polls a GET/HEAD route with literal
+  headers only until `expect_status` or `within_secs` (≤ 600, counted in the
+  budget). If the deadline passes, no check is sent and every result is
+  `Outcome::NotReady` (exit 4). A probe without checks is refused at load.
 
 Both deployment jobs end with `Fail on traffic verification failure`, after the
 record is published and the ledger committed. A failed `verify` (exit 4 or 1)
