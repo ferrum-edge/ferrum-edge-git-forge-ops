@@ -1658,28 +1658,61 @@ fn proxy_filenames(
         }
     }
 
+    // Every id-derived name per namespace, to see a duplicate id before
+    // renaming could hide it behind distinct positional paths.
+    let mut seen: BTreeSet<(&str, &str)> = BTreeSet::new();
+    let mut has_duplicate: BTreeSet<&str> = BTreeSet::new();
+    for (proxy, name) in proxies.iter().zip(&names) {
+        if let Some(name) = name {
+            if !seen.insert((proxy.namespace.as_str(), name.as_str())) {
+                has_duplicate.insert(proxy.namespace.as_str());
+            }
+        }
+    }
+
     let mut ordered = Vec::new();
     for (namespace, indices) in regex_routes {
-        // A repeated name is a duplicate id, which `plan_resource_file`
-        // refuses; renaming would hide it behind two distinct paths.
+        // A duplicate id keeps its colliding name, so `plan_resource_file`
+        // refuses it exactly as it would without regex routes.
+        if has_duplicate.contains(namespace) {
+            continue;
+        }
         let in_order = indices
             .windows(2)
-            .all(|pair| names[pair[0]] <= names[pair[1]]);
+            .all(|pair| names[pair[0]] < names[pair[1]]);
         if in_order {
             continue;
         }
         let width = indices.len().to_string().len().max(4);
         for (position, index) in indices.iter().enumerate() {
             if let Some(name) = names[*index].as_mut() {
-                *name = format!(
-                    "{REGEX_ORDER_FILENAME_PREFIX}{:0width$}-{name}",
-                    position + 1
-                );
+                *name = ordered_regex_filename(position + 1, width, name);
             }
         }
         ordered.push((namespace.to_string(), indices.len()));
     }
     Ok(ProxyFilenames { names, ordered })
+}
+
+/// `%7E<position>-<id-derived stem>.yaml`, shortened to the 255-byte path
+/// component limit most filesystems enforce.
+///
+/// The position alone keeps the name unique among the namespace's regex
+/// routes, and the reserved `%7E` lead keeps it apart from every id-derived
+/// name, so the stem is only for a reader and may be cut (on a character
+/// boundary). Without the cut, an id of 243 bytes or more that imports fine
+/// under its plain name would fail the whole import once it needs ordering.
+fn ordered_regex_filename(position: usize, width: usize, id_filename: &str) -> String {
+    const MAX_FILENAME_BYTES: usize = 255;
+    const EXTENSION: &str = ".yaml";
+    let stem = id_filename.strip_suffix(EXTENSION).unwrap_or(id_filename);
+    let lead = format!("{REGEX_ORDER_FILENAME_PREFIX}{position:0width$}-");
+    let budget = MAX_FILENAME_BYTES.saturating_sub(lead.len() + EXTENSION.len());
+    let mut end = budget.min(stem.len());
+    while !stem.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{lead}{}{EXTENSION}", &stem[..end])
 }
 
 /// [`proxy_filenames`]'s answer.

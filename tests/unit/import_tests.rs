@@ -1694,6 +1694,54 @@ fn import_orders_regex_routes_by_the_loaders_byte_order_not_by_id_order() {
 }
 
 #[test]
+fn ordering_regex_routes_keeps_long_ids_within_the_filename_limit() {
+    // A 250-byte id imports under its plain 255-byte name; once its namespace
+    // needs ordering, the `%7E<position>-` lead must not push it over the
+    // filesystem's component limit and fail the whole import.
+    let tmp = tempfile::tempdir().unwrap();
+    let template = make_test_config().proxies[0].clone();
+    let long_z = format!("z{}", "z".repeat(249));
+    let long_a = format!("a{}é", "a".repeat(247));
+    let config = GatewayConfig {
+        proxies: vec![
+            routed_proxy(&template, "ferrum", &long_z, "~/orders/[0-9]+"),
+            routed_proxy(&template, "ferrum", &long_a, "~/orders/[^/]+"),
+        ],
+        ..GatewayConfig::default()
+    };
+
+    split_config(&config, tmp.path()).expect("long regex route ids must still import");
+    for name in proxy_file_names(tmp.path(), "ferrum") {
+        assert!(name.len() <= 255, "{} bytes: {name}", name.len());
+    }
+    let ids: Vec<String> = assembled_proxy_ids(tmp.path())
+        .into_iter()
+        .map(|(_, id)| id)
+        .collect();
+    assert_eq!(ids, vec![long_z, long_a]);
+}
+
+#[test]
+fn ordering_regex_routes_does_not_hide_a_duplicate_id() {
+    // `z`, `a`, `z` would get three distinct positional names; the duplicate
+    // must still be refused, with nothing written.
+    let tmp = tempfile::tempdir().unwrap();
+    let template = make_test_config().proxies[0].clone();
+    let config = GatewayConfig {
+        proxies: vec![
+            routed_proxy(&template, "ferrum", "z", "~/z/.*"),
+            routed_proxy(&template, "ferrum", "a", "~/a/.*"),
+            routed_proxy(&template, "ferrum", "z", "/plain"),
+        ],
+        ..GatewayConfig::default()
+    };
+
+    let error = split_config(&config, tmp.path()).unwrap_err().to_string();
+    assert!(error.contains("duplicate"), "{error}");
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
+}
+
+#[test]
 fn import_reports_backup_sections_it_cannot_represent() {
     // `Resource` models four kinds. API specs and gateway trust bundles are
     // admin-API-managed and must not be written as resource files that
