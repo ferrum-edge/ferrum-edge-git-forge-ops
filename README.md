@@ -1020,6 +1020,23 @@ Every command, flag, exit code and environment variable is in the
 local runs; `FERRUM_ENV` selects an environment and `FERRUM_CREDS_JSON_FILE`
 points at a local credential bundle.
 
+### Install the CLI with Homebrew
+
+The [Ferrum Edge Homebrew tap](https://github.com/ferrum-edge/homebrew-tap) builds `gitforgeops` from the tagged
+source on macOS (Apple Silicon only) and Linux (x86_64 and ARM64):
+
+```bash
+brew install ferrum-edge/tap/ferrum-gitforgeops
+```
+
+Use the fully qualified name the first time; it trusts just that formula. On an
+Intel Mac, use the [container image](#docker) instead. The tap pins an exact release
+(`brew info ferrum-edge/tap/ferrum-gitforgeops` shows it) and verifies the source
+against a SHA-256 digest; that is not Apple Developer ID signing or notarization.
+Installing through Homebrew does not change the
+terms: PolyForm Noncommercial 1.0.0, with commercial use under a separate commercial
+license (see [License](#license)).
+
 ## Trust and security posture
 
 - **PR-built code never receives secrets.** `validate-pr.yml` has a read-only
