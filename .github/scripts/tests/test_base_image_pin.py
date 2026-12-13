@@ -343,7 +343,7 @@ class RealDockerfileTests(unittest.TestCase):
 
 
     def test_the_override_git_assessment_is_dated_within_one_window(self):
-        # #673: the canary enforces the review-by date daily; a pull request
+        # #673: the canary enforces the review-by date every weekday; a pull request
         # cannot grant the assessment more than one window.
         self.assertTrue(self.pin.copies_override_git)
         reviewed = self.pin.assessment_reviewed

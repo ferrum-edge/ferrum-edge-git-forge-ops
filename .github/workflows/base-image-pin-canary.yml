@@ -7,11 +7,13 @@ name: GitForgeOps Base Image Pin Canary
 # Trivy report alone does not prove the base already carries a pinned version;
 # check installed package metadata before dropping that pin. The `trivy-image`
 # gate notices a gap, but only by turning every pull request red — which is
-# how the perl-base and libsqlite3 gap was found. This canary checks the moving tag daily and hands
+# how the perl-base and libsqlite3 gap was found. This canary checks the moving tag every weekday and hands
 # a maintainer the exact next step instead.
 on:
   schedule:
-    - cron: '41 7 * * *'
+    # Weekdays: a weekend finding has no one to act on it, and the PR Trivy
+    # gate and weekly code-scanning still back it up.
+    - cron: '41 7 * * 1-5'
   workflow_dispatch:
 
 permissions:

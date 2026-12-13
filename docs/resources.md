@@ -443,7 +443,7 @@ GitForgeOps reports `gitforgeops error [validator-resource-labels]`, names the
 validator binary, and explains the upgrade. `plan` then reports a validation
 blocker, `review` marks validation `FAILED`, and file-mode `apply` refuses to
 publish. The validator pin checks enforce label support before merge and in the
-daily canary.
+weekday canary.
 
 Labels are informational. The ownership ledger and API-spec rules decide
 adoption, reconciliation and deletion.
