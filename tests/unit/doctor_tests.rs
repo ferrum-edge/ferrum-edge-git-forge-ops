@@ -536,6 +536,95 @@ fn a_validator_binary_without_the_execute_bit_fails() {
     assert_eq!(find(&checks, "validator-binary").status, Status::Pass);
 }
 
+// -- the validator's digest is compared with the allowlist -------------------
+
+/// A repository with an executable stand-in validator and an allowlist whose
+/// only entry is `allowlisted_digest`. Returns the binary's path too.
+#[cfg(unix)]
+fn repo_with_validator(allowlisted_digest: &str) -> (TempDir, EnvConfig, String) {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::PermissionsExt;
+    let script = "#!/bin/sh\necho not a validator\n";
+    let allowlist = format!(
+        "# comment\n{allowlisted_digest}  ferrum-edge-linux-x86_64  # 2026-12-07 release v1.1.0\n"
+    );
+    let dir = repo(&[
+        (
+            ".gitforgeops/config.yaml",
+            "version: 1\nenvironments:\n  a: {}\n",
+        ),
+        (".github/ferrum-edge-checksums.txt", &allowlist),
+        ("bin/ferrum-edge", script),
+    ]);
+    let binary = dir.path().join("bin/ferrum-edge");
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let env = EnvConfig {
+        edge_binary_path: binary.display().to_string(),
+        ..api_env()
+    };
+    (dir, env, hex::encode(Sha256::digest(script.as_bytes())))
+}
+
+#[cfg(unix)]
+#[test]
+fn a_validator_binary_that_is_not_allowlisted_is_a_warning() {
+    // #841: an executable that is not an allowlisted build used to get PASS on
+    // both validator checks although the README says doctor checks the digest.
+    let other = "0".repeat(64);
+    let (dir, env, actual) = repo_with_validator(&other);
+    let checks = doctor::local::run(dir.path(), Some(&env));
+    assert_eq!(find(&checks, "validator-binary").status, Status::Pass);
+    assert_eq!(find(&checks, "validator-pin").status, Status::Pass);
+    let digest = find(&checks, "validator-digest");
+    // A warning, not a failure: macOS and ARM64 builds are never allowlisted.
+    assert_eq!(digest.status, Status::Warn, "{digest:?}");
+    assert!(digest.detail.contains(&actual), "{digest:?}");
+    assert!(digest.detail.contains("does not allowlist"), "{digest:?}");
+    assert!(digest.remediation.is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_allowlisted_validator_binary_passes_the_digest_check() {
+    let (dir, env, actual) = repo_with_validator("");
+    // Rewrite the allowlist with the stand-in's own digest.
+    std::fs::write(
+        dir.path().join(".github/ferrum-edge-checksums.txt"),
+        format!("{actual}  ferrum-edge-linux-x86_64  # 2026-12-07 release v1.1.0\n"),
+    )
+    .expect("allowlist");
+    let checks = doctor::local::run(dir.path(), Some(&env));
+    let digest = find(&checks, "validator-digest");
+    assert_eq!(digest.status, Status::Pass, "{digest:?}");
+    assert!(digest.detail.contains("release v1.1.0"), "{digest:?}");
+}
+
+#[test]
+fn the_digest_check_does_not_pass_without_a_binary_or_an_allowlist() {
+    let dir = repo(&[(
+        ".gitforgeops/config.yaml",
+        "version: 1\nenvironments:\n  a: {}\n",
+    )]);
+    let env = EnvConfig {
+        edge_binary_path: dir.path().join("missing/ferrum-edge").display().to_string(),
+        ..api_env()
+    };
+    let checks = doctor::local::run(dir.path(), Some(&env));
+    assert_eq!(find(&checks, "validator-digest").status, Status::Skipped);
+
+    #[cfg(unix)]
+    {
+        let (dir, env, _) = repo_with_validator("");
+        std::fs::write(
+            dir.path().join(".github/ferrum-edge-checksums.txt"),
+            "# nothing allowlisted\n",
+        )
+        .expect("allowlist");
+        let checks = doctor::local::run(dir.path(), Some(&env));
+        assert_eq!(find(&checks, "validator-digest").status, Status::Unknown);
+    }
+}
+
 // -- unknown is not a pass -------------------------------------------------
 
 #[test]

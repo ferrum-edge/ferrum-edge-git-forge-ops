@@ -20,6 +20,14 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `gitforgeops doctor` now checks the validator binary's digest, as the README
+  said it did (#841). A new `validator-digest` check hashes the resolved
+  `ferrum-edge` binary and passes when its SHA-256 is in
+  `.github/ferrum-edge-checksums.txt`; otherwise it warns that local
+  validation may differ from CI's. It is a warning, not a failure, because
+  macOS and Linux ARM64 builds are never in the Linux x86_64 allowlist. Before
+  this, any executable passed both validator checks.
+
 - `import` no longer reverses overlapping regex routes (#835). Edge serves the
   first matching regex route in configuration order, and the loader assembles
   proxies in filename order, so id-derived filenames could silently send a
