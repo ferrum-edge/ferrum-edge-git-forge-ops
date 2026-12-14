@@ -610,6 +610,10 @@ fn a_malformed_allowlist_entry_does_not_approve_the_binary() {
         format!("{actual}  ferrum-edge-linux-x86_64 extra"),
         format!("{}  ferrum-edge-linux-x86_64", actual.to_ascii_uppercase()),
         actual.clone(),
+        // The installer's `read` keeps a carriage return and splits only on
+        // spaces and tabs.
+        format!("{actual}  ferrum-edge-linux-x86_64\r"),
+        format!("{actual}\u{a0}ferrum-edge-linux-x86_64"),
     ] {
         std::fs::write(
             dir.path().join(".github/ferrum-edge-checksums.txt"),

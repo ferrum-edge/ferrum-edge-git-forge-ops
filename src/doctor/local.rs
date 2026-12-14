@@ -613,11 +613,13 @@ const VALIDATOR_ASSET: &str = "ferrum-edge-linux-x86_64";
 /// optional trailing `# note`. An entry the installer rejects as malformed
 /// (another asset, extra fields, a short digest) approves nothing here either.
 fn allowlisted_validator_builds(allowlist: &str) -> Vec<(&str, &str)> {
+    // Split the way the installer's `read -r` does: on `\n` only (a `\r`
+    // stays in the record and makes it malformed) and on spaces and tabs.
     allowlist
-        .lines()
+        .split('\n')
         .filter_map(|line| {
             let (record, note) = line.split_once('#').unwrap_or((line, ""));
-            let mut fields = record.split_whitespace();
+            let mut fields = record.split([' ', '\t']).filter(|field| !field.is_empty());
             let digest = fields.next()?;
             let asset = fields.next()?;
             let well_formed = fields.next().is_none()
