@@ -44,6 +44,18 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   that names the other variant now replaces the backoff; one that names the
   same variant still deep-merges, and one that names both is still refused.
 
+- Mesh validation no longer runs only under Edge's default namespace `ferrum`
+  (#847). Edge's mesh validator fails a document whose resources all fall
+  outside the active namespace, so a mesh kept only in another namespace (or
+  an environment whose `namespace_filter` selects one) could never pass
+  `validate`, `plan`, `review` or `apply`. The document is now tried under
+  each namespace it names (resource namespaces, policy scope namespaces and
+  `export_to` targets, read as Edge reads them), then under `ferrum`, and
+  passes in the first namespace Edge accepts it; it fails only when every one
+  rejects it, with labelled diagnostics. Only the empty-slice check depends on
+  the namespace, so a document that passed before still passes. A mesh
+  document without a namespaced resource keeps its one default pass.
+
 - `import` no longer reverses overlapping regex routes (#835). Edge serves the
   first matching regex route in configuration order, and the loader assembles
   proxies in filename order, so id-derived filenames could silently send a
