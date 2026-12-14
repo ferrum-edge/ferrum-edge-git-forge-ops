@@ -651,9 +651,10 @@ const EDGE_DEFAULT_NAMESPACE: &str = "ferrum";
 /// The namespaces a mesh document's resources name, sorted and de-duplicated:
 /// the `namespace` of every item in the lists
 /// `MeshValidateInventory::from_mesh_config` (`src/modes/mesh/validate.rs` in
-/// Edge v1.1.0) counts, the namespace a policy's `scope` names, and every
-/// concrete `export_to` target (not `.` or `*`). Values are trimmed, as Edge
-/// canonicalizes them, and an empty one is skipped, as Edge does not count it.
+/// Edge v1.1.0) counts, the namespace a policy's `scope` (or its workload
+/// selector) names, and every concrete `export_to` target (not `.` or `*`).
+/// Values are trimmed, as Edge canonicalizes them, and an empty one is skipped,
+/// as Edge does not count it.
 /// A namespace written as an unquoted YAML number or boolean is read by Edge as
 /// its string form, and is here too.
 fn mesh_document_namespaces(mesh: &crate::config::MeshConfigSpec) -> Vec<String> {
@@ -671,9 +672,13 @@ fn mesh_document_namespaces(mesh: &crate::config::MeshConfigSpec) -> Vec<String>
     ];
     let mut namespaces = std::collections::BTreeSet::new();
     for item in lists.into_iter().flatten() {
+        let scope = item.get("scope");
         let named = [
             item.get("namespace"),
-            item.get("scope").and_then(|scope| scope.get("namespace")),
+            scope.and_then(|scope| scope.get("namespace")),
+            scope
+                .and_then(|scope| scope.get("selector"))
+                .and_then(|selector| selector.get("namespace")),
         ];
         let targets = item
             .get("export_to")

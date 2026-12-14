@@ -630,7 +630,8 @@ fn mesh_runner_tries_every_namespace_the_document_names() {
     spec.insert(
         "peer_authentications".to_string(),
         serde_json::json!([
-            {"name": "pa", "namespace": "ns-peer-authentications", "scope": {"kind": "namespace", "namespace": "scoped"}}
+            {"name": "pa", "namespace": "ns-peer-authentications", "scope": {"kind": "namespace", "namespace": "scoped"}},
+            {"name": "pa2", "namespace": "ns-peer-authentications", "scope": {"kind": "workload_selector", "selector": {"namespace": "selected", "labels": {}}}}
         ]),
     );
     let mesh: gitforgeops::config::MeshConfigSpec =
@@ -638,7 +639,16 @@ fn mesh_runner_tries_every_namespace_the_document_names() {
     let mut expected: Vec<String> = lists
         .iter()
         .map(|list| format!("mesh:ns-{}", list.replace('_', "-")))
-        .chain(["mesh:123", "mesh:scoped", "mesh:target-a", "mesh:true"].map(String::from))
+        .chain(
+            [
+                "mesh:123",
+                "mesh:scoped",
+                "mesh:selected",
+                "mesh:target-a",
+                "mesh:true",
+            ]
+            .map(String::from),
+        )
         .collect();
     expected.sort();
     expected.push("mesh:ferrum".to_string());
@@ -981,7 +991,7 @@ spec:
     - name: external-billing
       namespace: shared
       hosts: ["billing.partner.test"]
-      resolution: DNS
+      resolution: dns
       export_to: ["ferrum"]
 "#,
     );
