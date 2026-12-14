@@ -17,8 +17,8 @@ use std::time::Duration;
 use base64::Engine as _;
 
 use super::{
-    resolve_headers, CheckResult, EnvironmentChecks, Outcome, ProbeCredentials, SmokeCheck,
-    VerifyReport, MAX_ENVIRONMENT_VERIFY_BUDGET_SECS, VERIFY_DEADLINE_GRACE_SECS,
+    resolve_headers, CheckResult, EnvironmentChecks, Outcome, ProbeCredentials, ReadinessProbe,
+    SmokeCheck, VerifyReport, MAX_ENVIRONMENT_VERIFY_BUDGET_SECS, VERIFY_DEADLINE_GRACE_SECS,
 };
 
 /// Build a client for one check. Each gets its own because the per-check
@@ -306,6 +306,35 @@ pub async fn run_within(
 ) -> VerifyReport {
     let deadline = tokio::time::Instant::now() + budget;
     let mut results = Vec::with_capacity(checks.checks.len());
+    let readiness = match &checks.readiness {
+        Some(probe) => Some(wait_until_ready(base_url, probe, ca_cert, deadline).await),
+        None => None,
+    };
+    if let Some(readiness) = readiness.as_ref().filter(|result| !result.outcome.passed()) {
+        // The data plane is not serving the revision yet (or the probe could
+        // not be sent). A check sent now would report that as a wrong status
+        // on a route that is merely late; none is sent.
+        for check in &checks.checks {
+            results.push(CheckResult {
+                name: check.name.clone(),
+                method: check.method.clone(),
+                path: check.path.clone(),
+                expected_status: check.expect_status,
+                actual_status: None,
+                outcome: Outcome::NotReady,
+                attempts: 0,
+                detail: format!(
+                    "not run: the readiness probe did not pass ({})",
+                    readiness.outcome.label()
+                ),
+            });
+        }
+        return VerifyReport {
+            environment: environment.to_string(),
+            readiness: Some(readiness.clone()),
+            results,
+        };
+    }
     for check in &checks.checks {
         // Checked before starting, so a check is never begun (and a request
         // never sent) after the deadline.
@@ -333,7 +362,84 @@ pub async fn run_within(
     }
     VerifyReport {
         environment: environment.to_string(),
+        readiness,
         results,
+    }
+}
+
+/// Poll `probe` until it answers its expected status, for at most its
+/// `within_secs` and never past `outer_deadline`.
+///
+/// Unlike a check, any answer other than the expected status — typically the
+/// `404` of a data plane that has not polled the control plane yet — and any
+/// failed attempt is tried again after `interval_ms`. Each poll is a
+/// single-attempt [`run_check`], so transport rules, reserved headers and
+/// redirect handling are the checks' own. A poll refused before it was sent
+/// (a transport the runner will not use) cannot improve by waiting and ends
+/// the wait at once.
+///
+/// Passing reports [`Outcome::Passed`]; running out of time reports
+/// [`Outcome::NotReady`] with the last answer seen.
+pub async fn wait_until_ready(
+    base_url: &str,
+    probe: &ReadinessProbe,
+    ca_cert: Option<&str>,
+    outer_deadline: tokio::time::Instant,
+) -> CheckResult {
+    let check = probe.as_check();
+    let started = tokio::time::Instant::now();
+    let deadline = (started + probe.within()).min(outer_deadline);
+    let credentials = ProbeCredentials::none();
+    let mut polls = 0;
+    let mut last_status = None;
+    let mut last = String::from("no poll was sent");
+    while tokio::time::Instant::now() < deadline {
+        polls += 1;
+        match tokio::time::timeout_at(deadline, run_check(base_url, &check, &credentials, ca_cert))
+            .await
+        {
+            Ok(result) if result.outcome.passed() => {
+                return CheckResult {
+                    attempts: polls,
+                    detail: format!(
+                        "{} after {polls} poll(s) in {:.1}s",
+                        result.detail,
+                        started.elapsed().as_secs_f64()
+                    ),
+                    ..result
+                };
+            }
+            Ok(result) if result.attempts == 0 => {
+                return CheckResult {
+                    attempts: polls,
+                    ..result
+                };
+            }
+            Ok(result) => {
+                last_status = result.actual_status;
+                last = result.detail;
+            }
+            Err(_) => {
+                last_status = None;
+                last = "the last poll was still waiting at the deadline".to_string();
+            }
+        }
+        let next = (tokio::time::Instant::now() + probe.interval()).min(deadline);
+        tokio::time::sleep_until(next).await;
+    }
+    CheckResult {
+        name: check.name,
+        method: check.method,
+        path: check.path,
+        expected_status: check.expect_status,
+        actual_status: last_status,
+        outcome: Outcome::NotReady,
+        attempts: polls,
+        detail: format!(
+            "not served within {}s after {polls} poll(s) (last: {last}); the data plane has \
+             not picked up this revision, or the readiness route is wrong",
+            probe.within_secs
+        ),
     }
 }
 

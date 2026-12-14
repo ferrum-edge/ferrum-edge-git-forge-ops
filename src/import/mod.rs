@@ -10,6 +10,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use crate::config::schema::{
     is_known_credential_type, unknown_credential_type_message, GatewayConfig, Resource,
@@ -1639,6 +1640,15 @@ fn safe_path_component<'a>(value: &'a str, field: &str) -> crate::error::Result<
 /// unchanged. A leading `%` is encoded too (`%25…`), which keeps the mapping
 /// injective: without it `%5Ffoo` and `_foo` would collide on one path (caught
 /// by `plan_resource_file`, but as a confusing duplicate-target error).
+///
+/// Edge accepts ids up to 254 bytes, but most filesystems cap one path
+/// component at 255 bytes, so `<id>.yaml` stops fitting at 251 bytes and one
+/// such id used to fail the whole import with `ENAMETOOLONG` (issue #834). A
+/// name that would exceed [`MAX_RESOURCE_FILENAME_BYTES`] becomes
+/// `%23<readable id prefix>~<sha256(id) hex>.yaml` instead. The `%23` lead is
+/// reserved: the encoding above only ever produces `%5F` or `%25` after a
+/// leading `%`, so no ordinary id maps to it, and the digest of the full id
+/// keeps two long ids with a shared prefix apart. `spec.id` is unchanged.
 fn resource_filename(id: &str, field: &str) -> crate::error::Result<String> {
     let safe = safe_path_component(id, field)?;
     let encoded = match safe.as_bytes().first() {
@@ -1646,13 +1656,37 @@ fn resource_filename(id: &str, field: &str) -> crate::error::Result<String> {
         Some(b'%') => format!("%25{}", &safe[1..]),
         _ => safe.to_string(),
     };
-    Ok(format!("{encoded}.yaml"))
+    let filename = format!("{encoded}{RESOURCE_FILE_EXTENSION}");
+    if filename.len() <= MAX_RESOURCE_FILENAME_BYTES {
+        return Ok(filename);
+    }
+    let digest = hex::encode(Sha256::digest(safe.as_bytes()));
+    let budget = MAX_RESOURCE_FILENAME_BYTES
+        - LONG_ID_FILENAME_PREFIX.len()
+        - 1
+        - digest.len()
+        - RESOURCE_FILE_EXTENSION.len();
+    let mut end = budget.min(safe.len());
+    while !safe.is_char_boundary(end) {
+        end -= 1;
+    }
+    Ok(format!(
+        "{LONG_ID_FILENAME_PREFIX}{}~{digest}{RESOURCE_FILE_EXTENSION}",
+        &safe[..end]
+    ))
 }
 
+/// Longest resource filename import writes: the 255-byte path-component
+/// limit of ext4, APFS, NTFS and most other filesystems.
+const MAX_RESOURCE_FILENAME_BYTES: usize = 255;
+const RESOURCE_FILE_EXTENSION: &str = ".yaml";
+/// Reserved lead of a digest-based filename for an over-long id; see
+/// [`resource_filename`].
+const LONG_ID_FILENAME_PREFIX: &str = "%23";
 /// Reserved lead of an order-preserving regex route filename; see
 /// [`proxy_filenames`]. The encoding in [`resource_filename`] only ever
-/// writes `%5F` or `%25` after a leading `%`, so no id-derived name starts
-/// with it.
+/// writes `%5F`, `%25`, or `%23` after a leading `%`, so no id-derived name
+/// starts with it.
 const REGEX_ORDER_FILENAME_PREFIX: &str = "%7E";
 
 /// Does Edge treat this proxy's `listen_path` as a regex route?
@@ -1744,20 +1778,23 @@ fn proxy_filenames(
 ///
 /// The position alone keeps the name unique among the namespace's regex
 /// routes, and the reserved `%7E` lead keeps it apart from every id-derived
-/// name, so the stem is only for a reader and may be cut (on a character
-/// boundary). Without the cut, an id of 243 bytes or more that imports fine
-/// under its plain name would fail the whole import once it needs ordering.
+/// name (including `%23…` digest names for over-long ids), so the stem is
+/// only for a reader and may be cut (on a character boundary). Without the
+/// cut, an id of 243 bytes or more (or a 255-byte digest filename) that
+/// imports fine under its plain name would fail the whole import once it
+/// needs ordering.
 fn ordered_regex_filename(position: usize, width: usize, id_filename: &str) -> String {
-    const MAX_FILENAME_BYTES: usize = 255;
-    const EXTENSION: &str = ".yaml";
-    let stem = id_filename.strip_suffix(EXTENSION).unwrap_or(id_filename);
+    let stem = id_filename
+        .strip_suffix(RESOURCE_FILE_EXTENSION)
+        .unwrap_or(id_filename);
     let lead = format!("{REGEX_ORDER_FILENAME_PREFIX}{position:0width$}-");
-    let budget = MAX_FILENAME_BYTES.saturating_sub(lead.len() + EXTENSION.len());
+    let budget =
+        MAX_RESOURCE_FILENAME_BYTES.saturating_sub(lead.len() + RESOURCE_FILE_EXTENSION.len());
     let mut end = budget.min(stem.len());
     while !stem.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{lead}{}{EXTENSION}", &stem[..end])
+    format!("{lead}{}{RESOURCE_FILE_EXTENSION}", &stem[..end])
 }
 
 /// [`proxy_filenames`]'s answer.

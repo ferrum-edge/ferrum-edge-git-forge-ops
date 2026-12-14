@@ -5,6 +5,19 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Traffic verification can wait for configuration propagation before its
+  checks (#836). An optional per-environment `readiness:` probe in
+  `.gitforgeops/smoke.yaml` (a `GET`/`HEAD` route, literal headers only, with
+  `within_secs` of at most 600) is polled until it answers its expected
+  status. Then the strict checks run. If the deadline passes first, no check
+  is sent and `verify` reports `NOT READY` (`not_ready`) and exits 4. Before
+  this, a check sent right after `apply` on a control plane / data plane
+  deployment failed on the data plane's `404` although the write was stored,
+  because `attempts` never retry a wrong status. The example and guide now
+  say so.
+
 ### Fixed
 
 - `import` no longer reverses overlapping regex routes (#835). Edge serves the
@@ -182,6 +195,11 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `import` no longer fails the whole migration when one Edge-valid id is 251
+  to 254 bytes long (#834). `<id>.yaml` would exceed the 255-byte filename
+  limit, so such a resource is written to a deterministic
+  `%23<id prefix>~<sha256 of id>.yaml` file instead; `spec.id` and every
+  reference keep the full id, and ids that fit keep their `<id>.yaml` name.
 - `gitforgeops import --from-file` now rejects redacted `GET /config/export`
   envelopes (`"redaction"` field present) at ingress before credential capture
   or output staging, directing operators to an unredacted `GET /backup` snapshot

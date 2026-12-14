@@ -92,6 +92,14 @@ pub const MAX_CHECKS_PER_ENVIRONMENT: usize = 50;
 /// ledger is committed, while the environment's deployment concurrency group
 /// is held. A budget nobody bounded is a deployment nobody can finish.
 pub const MAX_ENVIRONMENT_VERIFY_BUDGET_SECS: u64 = 15 * 60;
+/// Longest a readiness probe may wait for the data plane to start serving its
+/// route ([`ReadinessProbe::within_secs`]). Long enough to span a control
+/// plane's poll interval several times over; counted in the environment's
+/// [`MAX_ENVIRONMENT_VERIFY_BUDGET_SECS`].
+pub const MAX_READINESS_WITHIN_SECS: u64 = 600;
+/// Bounds of the pause between readiness polls.
+pub const MIN_READINESS_INTERVAL_MS: u64 = 100;
+pub const MAX_READINESS_INTERVAL_MS: u64 = 30_000;
 /// Slack the runner's outer deadline allows past the declared worst case, for
 /// client construction and scheduling. The deadline is never a pass: a check
 /// it interrupts is reported as timed out.
@@ -174,6 +182,14 @@ fn default_retry_backoff_ms() -> u64 {
     500
 }
 
+fn default_readiness_interval_ms() -> u64 {
+    1000
+}
+
+fn default_readiness_timeout_secs() -> u64 {
+    5
+}
+
 /// Where a header's value comes from.
 ///
 /// Spelled out rather than inferred from string syntax. A check that sends a
@@ -236,10 +252,14 @@ pub struct SmokeCheck {
     /// Per-attempt cap, at most [`MAX_CHECK_TIMEOUT_SECS`].
     #[serde(default = "default_timeout_secs")]
     pub timeout_secs: u64,
-    /// Total attempts, including the first. A freshly applied route can take a
-    /// moment to become live, so the default retries; it is bounded (at most
-    /// [`MAX_CHECK_ATTEMPTS`]) because an unbounded wait is a hung promotion
-    /// rather than a blocked one.
+    /// Total attempts, including the first, at most [`MAX_CHECK_ATTEMPTS`]:
+    /// an unbounded wait is a hung promotion rather than a blocked one.
+    ///
+    /// Attempts are spent only on an attempt that got no answer (could not
+    /// connect, or timed out). An answer with the wrong status ends the check
+    /// at once, so attempts do **not** wait out configuration propagation: a
+    /// data plane that has not picked up a new route yet answers `404`. Declare
+    /// the environment's [`ReadinessProbe`] for that (issue #836).
     ///
     /// A method that is not idempotent (see [`is_idempotent_method`]) spends
     /// further attempts only on a connection that was never established. A
@@ -276,15 +296,130 @@ pub fn is_idempotent_method(method: &str) -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct EnvironmentChecks {
+    /// Wait, boundedly, for the data plane to serve the applied revision
+    /// before any check is sent. Optional; see [`ReadinessProbe`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readiness: Option<ReadinessProbe>,
     #[serde(default)]
     pub checks: Vec<SmokeCheck>,
 }
 
+/// A route polled until it answers `expect_status`, for at most
+/// `within_secs`, before an environment's checks run.
+///
+/// An admin write lands on the control plane; a data plane picks it up on its
+/// next poll, so for a normal poll interval a just-applied route answers
+/// `404`. The checks themselves treat a wrong status as final — a route that
+/// answers wrongly once verification starts is wrong, not late — so they
+/// cannot absorb that delay. This probe can: every answer other than
+/// `expect_status`, and every failed attempt, is polled again until
+/// `within_secs` elapses. Then nothing is sent and the run fails with
+/// [`Outcome::NotReady`], distinct from a check that ran and failed.
+///
+/// Make it a route the revision introduces or changes, so its answer moves
+/// only once the data plane has the revision. It is a read: `GET` or `HEAD`,
+/// literal headers only — never a credential slot, which a loop would spend
+/// over and over. Expecting `401` from a route behind authentication proves
+/// the route exists without a credential.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ReadinessProbe {
+    #[serde(default = "default_method")]
+    pub method: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, HeaderValue>,
+    pub expect_status: u16,
+    /// How long to wait for `expect_status`, 1 to
+    /// [`MAX_READINESS_WITHIN_SECS`]. Required: the right value depends on the
+    /// deployment's poll interval, which only the operator knows.
+    pub within_secs: u64,
+    /// Pause between polls, [`MIN_READINESS_INTERVAL_MS`] to
+    /// [`MAX_READINESS_INTERVAL_MS`].
+    #[serde(default = "default_readiness_interval_ms")]
+    pub interval_ms: u64,
+    /// Per-poll cap, at most [`MAX_CHECK_TIMEOUT_SECS`].
+    #[serde(default = "default_readiness_timeout_secs")]
+    pub timeout_secs: u64,
+}
+
+/// The name a readiness probe reports under.
+pub const READINESS_PROBE_NAME: &str = "readiness";
+
+impl ReadinessProbe {
+    /// One poll, as a single-attempt check. Validation and the request itself
+    /// reuse the check's rules: method and path syntax, reserved headers,
+    /// transport.
+    pub fn as_check(&self) -> SmokeCheck {
+        SmokeCheck {
+            name: READINESS_PROBE_NAME.to_string(),
+            method: self.method.clone(),
+            path: self.path.clone(),
+            headers: self.headers.clone(),
+            expect_status: self.expect_status,
+            timeout_secs: self.timeout_secs,
+            attempts: 1,
+            retry_backoff_ms: 0,
+            replay_safe: false,
+        }
+    }
+
+    pub fn within(&self) -> Duration {
+        Duration::from_secs(self.within_secs)
+    }
+
+    pub fn interval(&self) -> Duration {
+        Duration::from_millis(self.interval_ms)
+    }
+
+    fn validate(&self, environment: &str) -> crate::error::Result<()> {
+        let refuse = |detail: String| {
+            Err(crate::error::Error::Config(format!(
+                "{SMOKE_CONFIG_PATH}: environment '{}', readiness: {detail}",
+                crate::diagnostics::sanitize_line(environment)
+            )))
+        };
+        self.as_check().validate(environment)?;
+        if !is_credential_method(&self.method) {
+            return refuse(format!(
+                "method must be GET or HEAD, not {:?}: the probe is repeated until it \
+                 passes, so it must be a read",
+                crate::diagnostics::sanitize_line(&self.method)
+            ));
+        }
+        if self.headers.values().any(|value| value.slot.is_some()) {
+            return refuse(
+                "headers may only be `literal`: a credential slot would be sent on every \
+                 poll; expect the route's 401 instead"
+                    .to_string(),
+            );
+        }
+        if self.within_secs == 0 || self.within_secs > MAX_READINESS_WITHIN_SECS {
+            return refuse(format!(
+                "within_secs {} must be 1 to {MAX_READINESS_WITHIN_SECS}",
+                self.within_secs
+            ));
+        }
+        if !(MIN_READINESS_INTERVAL_MS..=MAX_READINESS_INTERVAL_MS).contains(&self.interval_ms) {
+            return refuse(format!(
+                "interval_ms {} must be {MIN_READINESS_INTERVAL_MS} to \
+                 {MAX_READINESS_INTERVAL_MS}",
+                self.interval_ms
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl EnvironmentChecks {
-    /// The longest these checks can take together: the sum of each check's
+    /// The longest these checks can take together: the readiness probe's
+    /// `within_secs`, plus the sum of each check's
     /// [`SmokeCheck::worst_case_budget`], because they run one after another.
     pub fn worst_case_budget(&self) -> Duration {
-        let mut total = Duration::ZERO;
+        let mut total = self
+            .readiness
+            .as_ref()
+            .map_or(Duration::ZERO, ReadinessProbe::within);
         for check in &self.checks {
             total = total.saturating_add(check.worst_case_budget());
         }
@@ -363,16 +498,29 @@ impl EnvironmentChecks {
         for check in &self.checks {
             check.validate(environment)?;
         }
+        if let Some(readiness) = &self.readiness {
+            readiness.validate(environment)?;
+            // Waiting for a route proves nothing by itself, and an empty list
+            // is reported as skipped, so the probe would never run.
+            if self.checks.is_empty() {
+                return refuse(
+                    "declares a readiness probe but no checks; readiness only gates the \
+                     checks, it verifies nothing on its own"
+                        .to_string(),
+                );
+            }
+        }
         // Checks run one after another, after the gateway changed and before
         // the ledger is committed. Each may be within its own limits and the
         // set still hold the deployment for hours.
         let budget = self.worst_case_budget();
         if budget > Duration::from_secs(MAX_ENVIRONMENT_VERIFY_BUDGET_SECS) {
             return refuse(format!(
-                "the checks' worst-case duration is {}s (every attempt timing out, plus \
-                 backoff), above the {MAX_ENVIRONMENT_VERIFY_BUDGET_SECS}s limit per \
-                 environment; lower attempts, timeout_secs or retry_backoff_ms, or declare \
-                 fewer checks",
+                "the checks' worst-case duration is {}s (the readiness probe's within_secs, \
+                 plus every attempt timing out and backoff), above the \
+                 {MAX_ENVIRONMENT_VERIFY_BUDGET_SECS}s limit per environment; lower \
+                 within_secs, attempts, timeout_secs or retry_backoff_ms, or declare fewer \
+                 checks",
                 budget.as_secs()
             ));
         }
@@ -1173,6 +1321,10 @@ pub enum Outcome {
     TimedOut,
     /// The route could not be reached at all.
     Unreachable,
+    /// The readiness probe did not see its expected status within its
+    /// deadline: the data plane has not picked up the revision (or the probe
+    /// route is wrong). Checks reported with it were never sent.
+    NotReady,
 }
 
 impl Outcome {
@@ -1186,6 +1338,7 @@ impl Outcome {
             Outcome::Unexpected => "UNEXPECTED",
             Outcome::TimedOut => "TIMEOUT",
             Outcome::Unreachable => "UNREACHABLE",
+            Outcome::NotReady => "NOT READY",
         }
     }
 }
@@ -1219,6 +1372,8 @@ pub enum VerifyStatus {
 #[derive(Debug, Clone)]
 pub struct VerifyReport {
     pub environment: String,
+    /// The readiness probe's result, when the environment declares one.
+    pub readiness: Option<CheckResult>,
     pub results: Vec<CheckResult>,
 }
 
@@ -1227,9 +1382,12 @@ pub struct VerifyReport {
 impl Serialize for VerifyReport {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct as _;
-        let mut report = serializer.serialize_struct("VerifyReport", 3)?;
+        let mut report = serializer.serialize_struct("VerifyReport", 4)?;
         report.serialize_field("environment", &self.environment)?;
         report.serialize_field("status", &self.status())?;
+        if let Some(readiness) = &self.readiness {
+            report.serialize_field("readiness", readiness)?;
+        }
         report.serialize_field("results", &self.results)?;
         report.end()
     }
@@ -1240,12 +1398,23 @@ impl VerifyReport {
     pub fn skipped(environment: &str) -> Self {
         Self {
             environment: environment.to_string(),
+            readiness: None,
             results: Vec::new(),
         }
     }
 
     pub fn passed(&self) -> bool {
-        self.results.iter().all(|result| result.outcome.passed())
+        self.readiness
+            .as_ref()
+            .is_none_or(|readiness| readiness.outcome.passed())
+            && self.results.iter().all(|result| result.outcome.passed())
+    }
+
+    /// The readiness probe ran and the data plane never served its route.
+    pub fn not_ready(&self) -> bool {
+        self.readiness
+            .as_ref()
+            .is_some_and(|readiness| readiness.outcome == Outcome::NotReady)
     }
 
     /// No check was declared, so nothing was verified. That is not a pass —
@@ -1291,7 +1460,7 @@ impl VerifyReport {
             );
             return out;
         }
-        for result in &self.results {
+        for result in self.readiness.iter().chain(&self.results) {
             let _ = writeln!(
                 out,
                 "{:<11} {} {} {} -> expected {}, {}",
@@ -1314,6 +1483,11 @@ impl VerifyReport {
             "{}",
             if self.passed() {
                 "The gateway is serving this revision."
+            } else if self.not_ready() {
+                "The data plane did not start serving the readiness route before its \
+                 deadline, so no check was sent. The configuration write may not have \
+                 propagated yet (raise within_secs above the control plane's poll \
+                 interval), or the readiness route is wrong."
             } else {
                 "The gateway accepted the configuration write; it is not serving it \
                  as declared. Configuration acceptance and healthy traffic are not \
