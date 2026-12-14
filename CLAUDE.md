@@ -196,6 +196,8 @@ resources/<ns>/{proxies,consumers,upstreams,plugins,mesh}/*.yaml
                               merge_mesh_fragments;
                               normalize_proxy_backend_schemes (omitted scheme
                               → https on non-stream proxies, as Edge stores it);
+                              normalize_udp_amplification_defaults (omitted
+                              factor → 8.0 on udp/dtls proxies, as Edge stores it);
                               normalize_consumer_credentials (object → array);
                               normalize_proxy_plugin_associations (scoped
                               attachments after namespace inference)

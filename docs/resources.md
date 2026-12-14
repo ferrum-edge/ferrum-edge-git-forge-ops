@@ -312,6 +312,12 @@ matching how the gateway stores it; otherwise it would show as modified on
 every diff. Stream proxies (`listen_port` set) are not defaulted: the gateway
 rejects a stream proxy with no scheme, and guessing would hide that error.
 
+A `udp` or `dtls` proxy with no `udp_max_response_amplification_factor` is
+assembled with `8.0`, the bound the gateway stores for it (Edge's
+`DEFAULT_UDP_AMPLIFICATION_FACTOR`); otherwise it would show as modified on
+every diff. An explicit value, including `0` (unlimited), is kept as written.
+Other schemes leave the field unset.
+
 HTTP-family proxies may set `allow_path_parameters: true` to accept RFC 3986
 `;` path parameters (matrix parameters) in request paths. The default is
 `false`; stream proxies (`tcp`, `tcps`, `udp` or `dtls`) must keep it false.

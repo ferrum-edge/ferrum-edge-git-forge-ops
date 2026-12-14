@@ -981,6 +981,109 @@ fn backend_scheme_normalization_is_idempotent() {
     assert_eq!(config.proxies[0].backend_scheme, once);
 }
 
+/// The gateway stores `udp_max_response_amplification_factor: 8.0` on every
+/// UDP or DTLS proxy that omits it, so the assembled proxy must carry the same
+/// value or it diffs as a Modify on every run (#848).
+#[test]
+fn assembly_fills_the_gateway_udp_amplification_default() {
+    use gitforgeops::config::assembler::EDGE_DEFAULT_UDP_AMPLIFICATION_FACTOR;
+
+    assert_eq!(EDGE_DEFAULT_UDP_AMPLIFICATION_FACTOR, 8.0);
+    let config = assemble_gateway(vec![
+        proxy_resource_from_yaml(
+            "kind: Proxy\nspec:\n  id: dns\n  backend_scheme: udp\n  backend_host: dns.internal\n  backend_port: 53\n  listen_port: 5353\n",
+        ),
+        proxy_resource_from_yaml(
+            "kind: Proxy\nspec:\n  id: coap\n  backend_scheme: dtls\n  backend_host: coap.internal\n  backend_port: 5684\n  listen_port: 5684\n",
+        ),
+    ]);
+
+    for proxy in &config.proxies {
+        assert_eq!(
+            proxy.udp_max_response_amplification_factor,
+            Some(8.0),
+            "{} must carry the gateway default",
+            proxy.id
+        );
+    }
+}
+
+#[test]
+fn assembly_keeps_an_explicit_udp_amplification_factor() {
+    let config = assemble_gateway(vec![
+        proxy_resource_from_yaml(
+            "kind: Proxy\nspec:\n  id: dns\n  backend_scheme: udp\n  backend_host: dns.internal\n  backend_port: 53\n  listen_port: 5353\n  udp_max_response_amplification_factor: 3.5\n",
+        ),
+        proxy_resource_from_yaml(
+            "kind: Proxy\nspec:\n  id: unlimited\n  backend_scheme: dtls\n  backend_host: coap.internal\n  backend_port: 5684\n  listen_port: 5684\n  udp_max_response_amplification_factor: 0\n",
+        ),
+    ]);
+
+    assert_eq!(
+        config.proxies[0].udp_max_response_amplification_factor,
+        Some(3.5)
+    );
+    assert_eq!(
+        config.proxies[1].udp_max_response_amplification_factor,
+        Some(0.0),
+        "the explicit 0 (unlimited) sentinel must be kept"
+    );
+}
+
+#[test]
+fn assembly_leaves_the_udp_amplification_factor_unset_on_other_schemes() {
+    let config = assemble_gateway(vec![
+        proxy_resource_from_yaml("kind: Proxy\nspec:\n  id: implicit\n  listen_path: /a\n"),
+        proxy_resource_from_yaml(
+            "kind: Proxy\nspec:\n  id: http\n  listen_path: /b\n  backend_scheme: http\n",
+        ),
+        proxy_resource_from_yaml(
+            "kind: Proxy\nspec:\n  id: https\n  listen_path: /c\n  backend_scheme: https\n",
+        ),
+        proxy_resource_from_yaml(
+            "kind: Proxy\nspec:\n  id: tcp\n  listen_port: 9000\n  backend_scheme: tcp\n",
+        ),
+        proxy_resource_from_yaml(
+            "kind: Proxy\nspec:\n  id: tcps\n  listen_port: 9001\n  backend_scheme: tcps\n",
+        ),
+        proxy_resource_from_yaml("kind: Proxy\nspec:\n  id: schemeless\n  listen_port: 9002\n"),
+    ]);
+
+    for proxy in &config.proxies {
+        assert_eq!(
+            proxy.udp_max_response_amplification_factor, None,
+            "{} is not a UDP proxy",
+            proxy.id
+        );
+    }
+}
+
+#[test]
+fn udp_amplification_normalization_is_idempotent_and_converges_with_the_gateway() {
+    use gitforgeops::config::assembler::normalize_udp_amplification_defaults;
+    use gitforgeops::diff::resource_diff::compute_diff;
+
+    let mut desired = assemble_gateway(vec![proxy_resource_from_yaml(
+        "kind: Proxy\nspec:\n  id: dns\n  backend_scheme: udp\n  backend_host: dns.internal\n  backend_port: 53\n  listen_port: 5353\n",
+    )]);
+    let once = serde_json::to_value(&desired).unwrap();
+    normalize_udp_amplification_defaults(&mut desired);
+    assert_eq!(serde_json::to_value(&desired).unwrap(), once);
+
+    // What GET /backup returns once Edge stored the proxy: the default filled in.
+    let mut live = desired.clone();
+    live.proxies[0].udp_max_response_amplification_factor = Some(8.0);
+    assert!(
+        compute_diff(&desired, &live).unwrap().is_empty(),
+        "a UDP proxy without the field must be in sync with the stored default"
+    );
+
+    // Without the normalization the same row is a Modify on every run.
+    let mut unnormalized = desired.clone();
+    unnormalized.proxies[0].udp_max_response_amplification_factor = None;
+    assert!(!compute_diff(&unnormalized, &live).unwrap().is_empty());
+}
+
 #[test]
 fn normalize_wraps_object_form_credentials_in_a_single_element_array() {
     use gitforgeops::config::assembler::normalize_consumer_credentials;
