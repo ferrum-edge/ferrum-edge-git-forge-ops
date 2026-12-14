@@ -599,6 +599,29 @@ fn an_allowlisted_validator_binary_passes_the_digest_check() {
     assert!(digest.detail.contains("release v1.1.0"), "{digest:?}");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_malformed_allowlist_entry_does_not_approve_the_binary() {
+    // Entries the installer rejects as malformed must not make doctor PASS:
+    // another asset, an extra field, or an uppercase digest.
+    let (dir, env, actual) = repo_with_validator("");
+    for entry in [
+        format!("{actual}  ferrum-edge-linux-arm64  # other platform"),
+        format!("{actual}  ferrum-edge-linux-x86_64 extra"),
+        format!("{}  ferrum-edge-linux-x86_64", actual.to_ascii_uppercase()),
+        actual.clone(),
+    ] {
+        std::fs::write(
+            dir.path().join(".github/ferrum-edge-checksums.txt"),
+            format!("{}  ferrum-edge-linux-x86_64\n{entry}\n", "0".repeat(64)),
+        )
+        .expect("allowlist");
+        let checks = doctor::local::run(dir.path(), Some(&env));
+        let digest = find(&checks, "validator-digest");
+        assert_eq!(digest.status, Status::Warn, "{entry}: {digest:?}");
+    }
+}
+
 #[test]
 fn the_digest_check_does_not_pass_without_a_binary_or_an_allowlist() {
     let dir = repo(&[(

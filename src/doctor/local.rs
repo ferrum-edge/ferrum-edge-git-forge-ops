@@ -548,24 +548,14 @@ fn validator_digest(executable: Option<&str>, allowlist: Option<&str>) -> Check 
         )
         .remedy("Install the validator first (see validator-binary).");
     };
-    let entries: Vec<(&str, &str)> = allowlist
-        .unwrap_or_default()
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .filter_map(|line| {
-            let digest = line.split_whitespace().next()?;
-            let note = line.split_once('#').map_or("", |(_, note)| note.trim());
-            Some((digest, note))
-        })
-        .collect();
+    let entries = allowlisted_validator_builds(allowlist.unwrap_or_default());
     if entries.is_empty() {
         return Check::new(
             "validator-digest",
             VALIDATOR_DIGEST_TITLE,
             Scope::Local,
             Status::Unknown,
-            format!("{VALIDATOR_PIN} allowlists no digest to compare {path} against"),
+            format!("{VALIDATOR_PIN} allowlists no well-formed {VALIDATOR_ASSET} digest to compare {path} against"),
         )
         .remedy("Fix validator-pin first; the binary is compared with that allowlist.");
     }
@@ -582,10 +572,7 @@ fn validator_digest(executable: Option<&str>, allowlist: Option<&str>) -> Check 
             .remedy("Make the validator binary readable by this user, then re-run doctor.");
         }
     };
-    match entries
-        .iter()
-        .find(|(digest, _)| digest.eq_ignore_ascii_case(&actual))
-    {
+    match entries.iter().find(|(digest, _)| *digest == actual) {
         Some((_, note)) => {
             let approved = if note.is_empty() {
                 String::new()
@@ -615,6 +602,33 @@ fn validator_digest(executable: Option<&str>, allowlist: Option<&str>) -> Check 
              .sha256 for your platform.",
         ),
     }
+}
+
+/// The asset every allowlist entry names; `install-ferrum-edge.sh` installs
+/// only this build.
+const VALIDATOR_ASSET: &str = "ferrum-edge-linux-x86_64";
+
+/// `(digest, note)` for each allowlist entry the installer would accept:
+/// exactly `<64 lowercase hex sha256> ferrum-edge-linux-x86_64`, with an
+/// optional trailing `# note`. An entry the installer rejects as malformed
+/// (another asset, extra fields, a short digest) approves nothing here either.
+fn allowlisted_validator_builds(allowlist: &str) -> Vec<(&str, &str)> {
+    allowlist
+        .lines()
+        .filter_map(|line| {
+            let (record, note) = line.split_once('#').unwrap_or((line, ""));
+            let mut fields = record.split_whitespace();
+            let digest = fields.next()?;
+            let asset = fields.next()?;
+            let well_formed = fields.next().is_none()
+                && asset == VALIDATOR_ASSET
+                && digest.len() == 64
+                && digest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+            well_formed.then_some((digest, note.trim()))
+        })
+        .collect()
 }
 
 /// SHA-256 of a file as lowercase hex, read in fixed-size chunks.
