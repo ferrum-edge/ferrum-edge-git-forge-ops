@@ -442,13 +442,19 @@ fn policies(root: &Path) -> Check {
 }
 
 /// The gateway validator is a separate binary and its build is pinned by
-/// content digest, so "is it installed" and "is the pin present" are two
-/// different questions with two different answers.
+/// content digest, so "is it installed", "is the pin present" and "is this
+/// the pinned build" are three different questions with three different
+/// answers.
 fn validator(root: &Path, env: Option<&EnvConfig>) -> Vec<Check> {
     let binary = env
         .map(|env| env.edge_binary_path.clone())
         .unwrap_or_else(|| "ferrum-edge".to_string());
-    let availability = match which_binary(&binary) {
+    let located = which_binary(&binary);
+    let executable = match &located {
+        Located::Executable(path) => Some(path.clone()),
+        _ => None,
+    };
+    let availability = match located {
         Located::Executable(path) => Check::pass(
             "validator-binary",
             "ferrum-edge validator is available",
@@ -482,8 +488,9 @@ fn validator(root: &Path, env: Option<&EnvConfig>) -> Vec<Check> {
     };
 
     let pin_path = root.join(VALIDATOR_PIN);
-    let pin = match std::fs::read_to_string(&pin_path) {
-        Ok(contents)
+    let allowlist = std::fs::read_to_string(&pin_path).ok();
+    let pin = match &allowlist {
+        Some(contents)
             if contents
                 .lines()
                 .any(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#')) =>
@@ -495,7 +502,7 @@ fn validator(root: &Path, env: Option<&EnvConfig>) -> Vec<Check> {
                 format!("{VALIDATOR_PIN} allowlists at least one build"),
             )
         }
-        Ok(_) => Check::new(
+        Some(_) => Check::new(
             "validator-pin",
             "Validator digest allowlist is populated",
             Scope::Local,
@@ -506,7 +513,7 @@ fn validator(root: &Path, env: Option<&EnvConfig>) -> Vec<Check> {
             "Run .github/scripts/refresh-ferrum-edge-pin.sh. CI installs only \
              allowlisted builds, so an empty allowlist fails every validating job.",
         ),
-        Err(_) => Check::new(
+        None => Check::new(
             "validator-pin",
             "Validator digest allowlist is populated",
             Scope::Local,
@@ -516,7 +523,131 @@ fn validator(root: &Path, env: Option<&EnvConfig>) -> Vec<Check> {
         .remedy("Restore it from the template; it is what pins the trusted validator build."),
     };
 
-    vec![availability, pin]
+    let digest = validator_digest(executable.as_deref(), allowlist.as_deref());
+
+    vec![availability, pin, digest]
+}
+
+const VALIDATOR_DIGEST_TITLE: &str = "Validator build is an allowlisted digest";
+
+/// Hash the resolved validator binary and look its SHA-256 up in the digest
+/// allowlist.
+///
+/// A mismatch is a `Warn`, not a `Fail`: the allowlist names the Linux x86_64
+/// build CI installs, and the quickstart has macOS and Linux ARM64 users verify
+/// their own platform's asset against its published checksum, which is never
+/// in it. The finding is that local validation may differ from CI's.
+fn validator_digest(executable: Option<&str>, allowlist: Option<&str>) -> Check {
+    let Some(path) = executable else {
+        return Check::new(
+            "validator-digest",
+            VALIDATOR_DIGEST_TITLE,
+            Scope::Local,
+            Status::Skipped,
+            "no executable validator binary to hash",
+        )
+        .remedy("Install the validator first (see validator-binary).");
+    };
+    let entries = allowlisted_validator_builds(allowlist.unwrap_or_default());
+    if entries.is_empty() {
+        return Check::new(
+            "validator-digest",
+            VALIDATOR_DIGEST_TITLE,
+            Scope::Local,
+            Status::Unknown,
+            format!("{VALIDATOR_PIN} allowlists no well-formed {VALIDATOR_ASSET} digest to compare {path} against"),
+        )
+        .remedy("Fix validator-pin first; the binary is compared with that allowlist.");
+    }
+    let actual = match sha256_file(Path::new(path)) {
+        Ok(digest) => digest,
+        Err(error) => {
+            return Check::new(
+                "validator-digest",
+                VALIDATOR_DIGEST_TITLE,
+                Scope::Local,
+                Status::Unknown,
+                format!("could not read {path} to hash it: {error}"),
+            )
+            .remedy("Make the validator binary readable by this user, then re-run doctor.");
+        }
+    };
+    match entries.iter().find(|(digest, _)| *digest == actual) {
+        Some((_, note)) => {
+            let approved = if note.is_empty() {
+                String::new()
+            } else {
+                format!(" ({note})")
+            };
+            Check::pass(
+                "validator-digest",
+                VALIDATOR_DIGEST_TITLE,
+                Scope::Local,
+                format!("{path} has sha256 {actual}, allowlisted in {VALIDATOR_PIN}{approved}"),
+            )
+        }
+        None => Check::new(
+            "validator-digest",
+            VALIDATOR_DIGEST_TITLE,
+            Scope::Local,
+            Status::Warn,
+            format!("{path} has sha256 {actual}, which {VALIDATOR_PIN} does not allowlist"),
+        )
+        .remedy(
+            "CI validates with an allowlisted build only, so local `validate`/`plan` \
+             results may differ from CI's. On Linux x86_64, install the pinned build \
+             with .github/scripts/install-ferrum-edge.sh. On another platform the \
+             allowlist cannot name your build: confirm it is the release \
+             release/baseline.json pins and that its digest matches the publisher's \
+             .sha256 for your platform.",
+        ),
+    }
+}
+
+/// The asset every allowlist entry names; `install-ferrum-edge.sh` installs
+/// only this build.
+const VALIDATOR_ASSET: &str = "ferrum-edge-linux-x86_64";
+
+/// `(digest, note)` for each allowlist entry the installer would accept:
+/// exactly `<64 lowercase hex sha256> ferrum-edge-linux-x86_64`, with an
+/// optional trailing `# note`. An entry the installer rejects as malformed
+/// (another asset, extra fields, a short digest) approves nothing here either.
+fn allowlisted_validator_builds(allowlist: &str) -> Vec<(&str, &str)> {
+    // Split the way the installer's `read -r` does: on `\n` only (a `\r`
+    // stays in the record and makes it malformed) and on spaces and tabs.
+    allowlist
+        .split('\n')
+        .filter_map(|line| {
+            let (record, note) = line.split_once('#').unwrap_or((line, ""));
+            let mut fields = record.split([' ', '\t']).filter(|field| !field.is_empty());
+            let digest = fields.next()?;
+            let asset = fields.next()?;
+            let well_formed = fields.next().is_none()
+                && asset == VALIDATOR_ASSET
+                && digest.len() == 64
+                && digest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+            well_formed.then_some((digest, note.trim()))
+        })
+        .collect()
+}
+
+/// SHA-256 of a file as lowercase hex, read in fixed-size chunks.
+fn sha256_file(path: &Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hex::encode(hasher.finalize()))
 }
 
 /// Absent deployment credentials mean different things in the two repository

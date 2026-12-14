@@ -1591,7 +1591,11 @@ correctness). A 401 remediation prints the four JWT claim settings to compare.
   `create_dir_all`, then a temp file and rename). Permissions come from
   `faccessat(AT_EACCESS)` via `rustix` (effective ids; `access(2)` only where
   that is unavailable), never by writing. `validator-binary` requires the
-  execute permission on Unix.
+  execute permission on Unix. `validator-digest` hashes that binary and
+  looks the SHA-256 up in `.github/ferrum-edge-checksums.txt`: a miss is
+  `Warn`, never `Fail` (non-Linux-x86_64 builds are never allowlisted);
+  no executable binary is `Skipped`, an empty allowlist or unreadable binary
+  `Unknown`.
 - The gateway scope is `Skipped` when `GITFORGEOPS_TEMPLATE_REPO=true`, on a
   checkout without `config.yaml` and with neither the gateway URL nor the
   signing secret (one alone is an incomplete deployment, reported `Unknown`),
