@@ -28,6 +28,14 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   macOS and Linux ARM64 builds are never in the Linux x86_64 allowlist. Before
   this, any executable passed both validator checks.
 
+- A `udp` or `dtls` proxy that omits `udp_max_response_amplification_factor`
+  now converges (#848). Ferrum Edge stores `8.0` for it on every write, so
+  `plan`, `review` and `diff` showed `MODIFY` (`8.0 -> null`) on every run,
+  `apply` rewrote the proxy each time and `diff --exit-on-drift` always exited
+  2. The assembler now fills in the gateway default, as it already does for an
+  omitted HTTP-family `backend_scheme`; an explicit value, including `0`, is
+  kept.
+
 - `import` no longer reverses overlapping regex routes (#835). Edge serves the
   first matching regex route in configuration order, and the loader assembles
   proxies in filename order, so id-derived filenames could silently send a

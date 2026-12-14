@@ -63,7 +63,9 @@ impl AssembledOutput {
 /// loader warns when an explicit value differs from the directory
 /// ([`super::loader::namespace_mismatch_warning`]). Then canonicalizes consumer credentials via
 /// [`normalize_consumer_credentials`] and proxy backend schemes via
-/// [`normalize_proxy_backend_schemes`], then derives proxy-scoped plugin
+/// [`normalize_proxy_backend_schemes`], fills the gateway's UDP/DTLS
+/// amplification default via [`normalize_udp_amplification_defaults`], then
+/// derives proxy-scoped plugin
 /// associations via [`normalize_proxy_plugin_associations`]. Mesh fragments
 /// are merged by [`merge_mesh_fragments`].
 pub fn assemble(resources: Vec<(String, Resource)>) -> crate::error::Result<AssembledOutput> {
@@ -153,6 +155,7 @@ pub fn assemble_with_namespace_filter(
 
     normalize_consumer_credentials(&mut config);
     normalize_proxy_backend_schemes(&mut config);
+    normalize_udp_amplification_defaults(&mut config);
     normalize_proxy_plugin_associations(&mut config);
 
     Ok(AssembledOutput {
@@ -533,6 +536,38 @@ pub fn normalize_proxy_backend_schemes(config: &mut GatewayConfig) {
     for proxy in config.proxies.iter_mut() {
         if proxy.backend_scheme.is_none() && !crate::plugin_catalog::is_stream_proxy(proxy) {
             proxy.backend_scheme = Some(BackendScheme::Https);
+        }
+    }
+}
+
+/// The response amplification budget ferrum-edge stores for a UDP or DTLS
+/// proxy that names none: `DEFAULT_UDP_AMPLIFICATION_FACTOR` in Edge's
+/// `src/udp_amplification.rs` (8.0 at the pinned v1.1.0 and at v1.1.1).
+pub const EDGE_DEFAULT_UDP_AMPLIFICATION_FACTOR: f32 = 8.0;
+
+/// Give every UDP or DTLS proxy that omits
+/// `udp_max_response_amplification_factor` the value the gateway will store.
+///
+/// ferrum-edge's `Proxy::normalize_fields` (`src/config/types.rs`) runs on every
+/// write and sets the factor to [`EDGE_DEFAULT_UDP_AMPLIFICATION_FACTOR`] when
+/// the proxy's dispatch kind is UDP (`backend_scheme` `udp` or `dtls`) and the
+/// field is unset, so `GET /backup` returns `8.0`. Without mirroring that here,
+/// `compare_fields` sees desired `null` versus live `8.0` and reports a Modify
+/// on every run, `apply` rewrites the proxy every time, and
+/// `diff --exit-on-drift` never exits 0 (#848).
+///
+/// An explicit value, including the `0` "unlimited" sentinel, is kept as
+/// written. Other schemes are untouched: the gateway leaves them `None`.
+/// Idempotent.
+pub fn normalize_udp_amplification_defaults(config: &mut GatewayConfig) {
+    for proxy in config.proxies.iter_mut() {
+        if matches!(
+            proxy.backend_scheme,
+            Some(BackendScheme::Udp) | Some(BackendScheme::Dtls)
+        ) && proxy.udp_max_response_amplification_factor.is_none()
+        {
+            proxy.udp_max_response_amplification_factor =
+                Some(EDGE_DEFAULT_UDP_AMPLIFICATION_FACTOR);
         }
     }
 }
