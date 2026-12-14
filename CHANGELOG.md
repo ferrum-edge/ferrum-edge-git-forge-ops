@@ -5,6 +5,19 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Traffic verification can wait for configuration propagation before its
+  checks (#836). An optional per-environment `readiness:` probe in
+  `.gitforgeops/smoke.yaml` (a `GET`/`HEAD` route, literal headers only, with
+  `within_secs` of at most 600) is polled until it answers its expected
+  status. Then the strict checks run. If the deadline passes first, no check
+  is sent and `verify` reports `NOT READY` (`not_ready`) and exits 4. Before
+  this, a check sent right after `apply` on a control plane / data plane
+  deployment failed on the data plane's `404` although the write was stored,
+  because `attempts` never retry a wrong status. The example and guide now
+  say so.
+
 ### Security
 
 - Cover the Trivy image finding CVE-2026-136270 (HIGH, glibc privilege

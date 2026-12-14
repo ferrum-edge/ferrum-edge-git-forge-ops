@@ -51,8 +51,19 @@
 # `timeout_secs` at most 60, `retry_backoff_ms` at most 30000, at most 50
 # checks per environment, and at most 15 minutes for an environment's checks
 # together when every attempt times out (attempts x timeout_secs, plus the
-# backoff pauses). A file over any bound is refused by validate, plan and
-# apply before anything changes.
+# backoff pauses, plus the readiness probe's `within_secs`). A file over any
+# bound is refused by validate, plan and apply before anything changes.
+#
+# Propagation is not what `attempts` are for. A check retries only an attempt
+# that got no answer (could not connect, or timed out); a wrong status ends it
+# at once, because a route that answers wrongly once verification starts is
+# wrong, not late. On a control plane / data plane deployment the data plane
+# picks a new route up on its next poll (30 s by default), and until then
+# answers 404. Declare `readiness:` for that: one GET or HEAD route, polled
+# until it answers `expect_status` or `within_secs` (at most 600) elapses.
+# Only then are the checks sent. If the deadline passes, no check is sent and
+# verify fails with NOT READY (`not_ready` in JSON), exit 4, which still
+# blocks promotion.
 
 # Version 2: required schema version; a `slot:` names only an allowlisted,
 # labelled probe Consumer's credential.
@@ -60,6 +71,18 @@ version: 2
 
 environments:
   staging:
+    # Wait for the data plane to serve the applied revision. Pick a route
+    # this revision adds or changes. A readiness probe sends no credential
+    # (literal headers only): expecting the 401 of a route behind
+    # authentication proves the route exists. Set `within_secs` above the
+    # control plane's poll interval.
+    readiness:
+      method: GET
+      path: /orders/healthz
+      expect_status: 401
+      within_secs: 90
+      interval_ms: 1000
+      timeout_secs: 5
     checks:
       # Prove the route exists, reaches its upstream, and answers.
       - name: orders route serves authenticated traffic
@@ -72,9 +95,10 @@ environments:
           X-API-Key:
             slot: ferrum/orders-probe/keyauth/key
         expect_status: 200
-        # A freshly applied route can take a moment to become live, so retry —
-        # but boundedly. An unbounded wait is a promotion that hangs rather
-        # than one that is blocked. This check's worst case is
+        # Retries cover an unreachable or timed-out attempt, boundedly: an
+        # unbounded wait is a promotion that hangs rather than one that is
+        # blocked. A wrong status is final; `readiness` above absorbs the
+        # propagation delay. This check's worst case is
         # 5 x 10s + (1+2+3+4) x 0.5s = 55s.
         attempts: 5
         timeout_secs: 10
