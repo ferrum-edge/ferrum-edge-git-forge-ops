@@ -20,6 +20,17 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `import` no longer reverses overlapping regex routes (#835). Edge serves the
+  first matching regex route in configuration order, and the loader assembles
+  proxies in filename order, so id-derived filenames could silently send a
+  request to a different backend after a migration. When a namespace's regex
+  routes would not load in source order, import names them
+  `%7E<position>-<id>.yaml` and prints a notice; `spec.id` is unchanged. The
+  notice also names every namespace with more than one regex route: a
+  database-backed (API mode) gateway orders proxies by id and appends
+  incrementally added ones, so overlapping patterns must not rely on order
+  there.
+
 - The security audit and the `waf_enforcement` policy rule no longer describe
   a `waf` plugin whose `mode` the gateway does not accept (for example
   `detect`, `Monitor` or a non-string) as `mode: enforce` with advice to set
