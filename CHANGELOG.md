@@ -39,6 +39,13 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   incrementally added ones, so overlapping patterns must not rely on order
   there.
 
+- The lifecycle harness no longer seals a result with an empty revision when
+  run outside a git checkout (#842). `tests/lifecycle/run.sh` now resolves the
+  revision (`GITHUB_SHA`, else `git rev-parse HEAD`) before it starts and
+  refuses to run without one; `lifecycle_result.py seal` refuses anything but a
+  full commit SHA; and `verify` reports a result sealed without a revision as
+  such instead of as a cancelled run.
+
 - The security audit and the `waf_enforcement` policy rule no longer describe
   a `waf` plugin whose `mode` the gateway does not accept (for example
   `detect`, `Monitor` or a non-string) as `mode: enforce` with advice to set

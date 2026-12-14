@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -240,7 +241,20 @@ def record(result: dict, scenario: str, status: str, detail: str = "") -> dict:
     return result
 
 
+# A full git object name: SHA-1 (40) or SHA-256 (64) hex, as `git rev-parse
+# HEAD` and `GITHUB_SHA` print it. `verify` compares the recorded revision
+# exactly, so an abbreviated or empty one could never certify anything.
+REVISION_PATTERN = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
 def seal(result: dict, revision: str, gateway_build: str, now: datetime) -> dict:
+    if not REVISION_PATTERN.fullmatch(revision or ""):
+        raise ResultError(
+            "seal needs the full GitForgeOps commit SHA (--revision), got "
+            + (repr(revision) if revision else "none")
+            + ". Run from a git checkout or set GITHUB_SHA; a record sealed "
+            "without its revision cannot certify one."
+        )
     result["gitforgeops_revision"] = revision
     result["gateway_build"] = gateway_build
     result["sealed_at"] = now.replace(microsecond=0).isoformat()
@@ -388,7 +402,13 @@ def blockers(
     reasons: list[str] = []
 
     recorded = result.get("gitforgeops_revision")
-    if not recorded:
+    if not recorded and result.get("sealed_at"):
+        reasons.append(
+            "the result was sealed without a GitForgeOps revision, so it "
+            "cannot certify one. The run finished, but its revision could not "
+            "be determined: run from a git checkout or set GITHUB_SHA."
+        )
+    elif not recorded:
         reasons.append(
             "the result was never sealed, so it describes a run that did not "
             "finish. A cancelled suite leaves exactly this."
@@ -468,10 +488,13 @@ def blockers(
 
 
 def render(result: dict) -> str:
+    revision = result.get("gitforgeops_revision") or (
+        "MISSING (sealed without a revision)" if result.get("sealed_at") else "UNSEALED"
+    )
     lines = [
         "## GitForgeOps lifecycle acceptance",
         "",
-        f"- revision: `{result.get('gitforgeops_revision') or 'UNSEALED'}`",
+        f"- revision: `{revision}`",
         f"- gateway build: `{result.get('gateway_build') or 'unknown'}`",
         f"- sealed at: `{result.get('sealed_at') or 'never'}`",
     ]
