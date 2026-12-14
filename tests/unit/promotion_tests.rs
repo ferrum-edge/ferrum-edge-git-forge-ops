@@ -404,12 +404,17 @@ fn the_shipped_example_fits_its_budget() {
         .expect("the shipped example must load")
         .expect("present");
     let staging = config.for_environment("staging").expect("staging");
-    // 55s for the authenticated check, 31.5s for the 401 check.
-    assert_eq!(staging.worst_case_budget(), Duration::from_millis(86_500));
+    // 90s of readiness, 55s for the authenticated check, 31.5s for the 401
+    // check.
+    assert_eq!(staging.worst_case_budget(), Duration::from_millis(176_500));
     assert_eq!(
         deadline_budget(staging),
-        Duration::from_millis(86_500) + Duration::from_secs(VERIFY_DEADLINE_GRACE_SECS)
+        Duration::from_millis(176_500) + Duration::from_secs(VERIFY_DEADLINE_GRACE_SECS)
     );
+    // The example shows the propagation wait, as a credential-free read.
+    let readiness = staging.readiness.as_ref().expect("readiness");
+    assert!(readiness.headers.is_empty());
+    assert_eq!(readiness.method, "GET");
 }
 
 #[test]
@@ -428,6 +433,7 @@ fn the_runner_deadline_is_capped_even_for_checks_that_skipped_load() {
         replay_safe: false,
     };
     let checks = EnvironmentChecks {
+        readiness: None,
         checks: vec![check],
     };
     assert_eq!(
@@ -695,6 +701,7 @@ fn bundle() -> BTreeMap<String, String> {
 /// load-time half in front of it.
 fn checks_sending(method: &str, slot: &str) -> EnvironmentChecks {
     EnvironmentChecks {
+        readiness: None,
         checks: vec![SmokeCheck {
             name: "probe".to_string(),
             method: method.to_string(),
@@ -910,6 +917,7 @@ fn an_authorized_slot_missing_from_the_bundle_still_fails_its_check() {
 #[test]
 fn checks_that_send_no_credential_need_no_authorization() {
     let checks = EnvironmentChecks {
+        readiness: None,
         checks: vec![SmokeCheck {
             headers: BTreeMap::from([("X-Tenant".to_string(), HeaderValue::literal("acme"))]),
             ..checks_sending("POST", PROBE_SLOT).checks[0].clone()
@@ -965,6 +973,7 @@ fn the_operator_allowlist_names_namespace_qualified_consumers() {
 #[test]
 fn bindings_map_each_slot_to_the_consumer_it_would_spend() {
     let checks = EnvironmentChecks {
+        readiness: None,
         checks: vec![SmokeCheck {
             headers: BTreeMap::from([
                 ("A-Probe".to_string(), HeaderValue::slot(PROBE_SLOT)),
@@ -1382,6 +1391,7 @@ fn the_verify_path_never_accepts_an_invalid_certificate() {
 fn report(outcomes: &[Outcome]) -> VerifyReport {
     VerifyReport {
         environment: "staging".to_string(),
+        readiness: None,
         results: outcomes
             .iter()
             .enumerate()
@@ -1874,4 +1884,277 @@ fn a_redacted_or_placeholder_probe_value_is_refused_naming_the_slot() {
             assert!(!error.contains(value), "the value was echoed: {error}");
         }
     }
+}
+
+// -- readiness before the checks (#836) ---------------------------------------
+
+/// A loopback data plane whose answer depends on the request path and on how
+/// long it has been up, recording every path it was asked for. It stands in
+/// for a DP that serves a route only once it has polled the control plane.
+fn spawn_propagating_endpoint(
+    answer: impl Fn(&str, Duration) -> u16 + Send + Sync + 'static,
+) -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind data plane");
+    let addr = listener.local_addr().expect("data plane addr");
+    let paths = Arc::new(Mutex::new(Vec::new()));
+    let thread_paths = Arc::clone(&paths);
+    let answer = Arc::new(answer);
+    let started = std::time::Instant::now();
+    std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            let paths = Arc::clone(&thread_paths);
+            let answer = Arc::clone(&answer);
+            std::thread::spawn(move || {
+                if stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .is_err()
+                {
+                    return;
+                }
+                let mut raw: Vec<u8> = Vec::new();
+                let mut buf = [0_u8; 1024];
+                while !raw.windows(4).any(|window| window == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => raw.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let head = String::from_utf8_lossy(&raw);
+                let path = head
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or_default()
+                    .to_string();
+                let status = answer(&path, started.elapsed());
+                paths.lock().unwrap_or_else(|e| e.into_inner()).push(path);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} STUB\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                );
+            });
+        }
+    });
+    (format!("http://{addr}"), paths)
+}
+
+/// The route answers `404` until `live_after`, then `200`, like a data plane
+/// that picks the new route up on its next poll.
+fn late_route(live_after: Duration) -> impl Fn(&str, Duration) -> u16 + Send + Sync + 'static {
+    move |_, up| if up < live_after { 404 } else { 200 }
+}
+
+const ISSUE_836_CHECK: &str = "      - name: Orders ready\n        method: GET\n\
+    \n        path: /orders/healthz\n        expect_status: 200\n        attempts: 5\n\
+    \n        timeout_secs: 10\n        retry_backoff_ms: 500\n";
+
+#[tokio::test]
+async fn attempts_alone_do_not_wait_out_configuration_propagation() {
+    // The issue's check: five attempts, against a data plane that serves the
+    // route moments later. A wrong status is final once a check runs, so it
+    // fails on its first 404 — which is why propagation needs its own wait.
+    let (base_url, paths) = spawn_propagating_endpoint(late_route(Duration::from_millis(800)));
+    let config = load_smoke(&format!(
+        "version: 2\nenvironments:\n  staging:\n    checks:\n{ISSUE_836_CHECK}"
+    ))
+    .expect("loads");
+    let staging = config.for_environment("staging").expect("staging");
+    let report = run_within(
+        "staging",
+        &base_url,
+        staging,
+        &ProbeCredentials::none(),
+        None,
+        deadline_budget(staging),
+    )
+    .await;
+    assert_eq!(report.results[0].outcome, Outcome::Unexpected);
+    assert_eq!(report.results[0].actual_status, Some(404));
+    assert_eq!(report.results[0].attempts, 1);
+    assert_eq!(paths.lock().unwrap().len(), 1);
+}
+
+fn readiness_config(readiness: &str) -> SmokeConfig {
+    load_smoke(&format!(
+        "version: 2\nenvironments:\n  staging:\n    readiness:\n{readiness}    checks:\n\
+         {ISSUE_836_CHECK}"
+    ))
+    .expect("loads")
+}
+
+#[tokio::test]
+async fn a_readiness_probe_waits_for_a_late_route_without_a_rewrite() {
+    let (base_url, paths) = spawn_propagating_endpoint(late_route(Duration::from_millis(800)));
+    let config = readiness_config(
+        "      path: /orders/healthz\n      expect_status: 200\n      within_secs: 10\n\
+         \n      interval_ms: 100\n",
+    );
+    let staging = config.for_environment("staging").expect("staging");
+    let report = run_within(
+        "staging",
+        &base_url,
+        staging,
+        &ProbeCredentials::none(),
+        None,
+        deadline_budget(staging),
+    )
+    .await;
+    let readiness = report.readiness.as_ref().expect("readiness ran");
+    assert_eq!(readiness.outcome, Outcome::Passed, "{}", readiness.detail);
+    assert!(readiness.attempts > 1, "{}", readiness.detail);
+    assert_eq!(report.results[0].outcome, Outcome::Passed);
+    assert_eq!(report.results[0].attempts, 1);
+    assert_eq!(report.status(), VerifyStatus::Passed);
+    assert_eq!(report.exit_code(), 0);
+    // The check itself was sent exactly once, after the probe passed.
+    let sent = paths.lock().unwrap().len();
+    assert_eq!(sent, readiness.attempts as usize + 1);
+}
+
+#[tokio::test]
+async fn a_route_that_never_becomes_ready_fails_distinctly_and_sends_no_check() {
+    let (base_url, paths) =
+        spawn_propagating_endpoint(|path, _| if path == "/ready" { 404 } else { 200 });
+    let config = readiness_config(
+        "      path: /ready\n      expect_status: 200\n      within_secs: 1\n\
+         \n      interval_ms: 100\n",
+    );
+    let staging = config.for_environment("staging").expect("staging");
+    let started = std::time::Instant::now();
+    let report = run_within(
+        "staging",
+        &base_url,
+        staging,
+        &ProbeCredentials::none(),
+        None,
+        deadline_budget(staging),
+    )
+    .await;
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let readiness = report.readiness.as_ref().expect("readiness ran");
+    assert_eq!(readiness.outcome, Outcome::NotReady);
+    assert_eq!(readiness.actual_status, Some(404));
+    assert!(
+        readiness.detail.contains("within 1s"),
+        "{}",
+        readiness.detail
+    );
+    assert_eq!(report.results[0].outcome, Outcome::NotReady);
+    assert_eq!(report.results[0].attempts, 0);
+    assert!(paths.lock().unwrap().iter().all(|path| path == "/ready"));
+    assert_eq!(report.status(), VerifyStatus::Failed);
+    assert_eq!(report.exit_code(), VERIFY_FAILED_EXIT_CODE);
+    let json = serde_json::to_value(&report).expect("json");
+    assert_eq!(json["readiness"]["outcome"], "not_ready");
+    assert_eq!(json["results"][0]["outcome"], "not_ready");
+    let text = report.render_text();
+    assert!(text.contains("NOT READY"), "{text}");
+    assert!(text.contains("did not start serving"), "{text}");
+}
+
+#[tokio::test]
+async fn a_route_that_stays_wrong_after_readiness_still_stops_promotion() {
+    // Readiness passes; the declared route answers 500 and keeps answering
+    // it. The strict check is still final on its first wrong status.
+    let (base_url, _) = spawn_propagating_endpoint(|path, up| match path {
+        "/ready" if up >= Duration::from_millis(300) => 200,
+        "/ready" => 404,
+        _ => 500,
+    });
+    let config = readiness_config(
+        "      path: /ready\n      expect_status: 200\n      within_secs: 10\n\
+         \n      interval_ms: 100\n",
+    );
+    let staging = config.for_environment("staging").expect("staging");
+    let report = run_within(
+        "staging",
+        &base_url,
+        staging,
+        &ProbeCredentials::none(),
+        None,
+        deadline_budget(staging),
+    )
+    .await;
+    assert_eq!(
+        report.readiness.as_ref().map(|r| r.outcome),
+        Some(Outcome::Passed)
+    );
+    assert_eq!(report.results[0].outcome, Outcome::Unexpected);
+    assert_eq!(report.results[0].actual_status, Some(500));
+    assert_eq!(report.results[0].attempts, 1);
+    assert_eq!(report.exit_code(), VERIFY_FAILED_EXIT_CODE);
+}
+
+#[test]
+fn a_readiness_probe_is_a_bounded_read_without_credentials() {
+    let refused = |readiness: &str, needle: &str| {
+        let error = load_smoke(&format!(
+            "version: 2\nenvironments:\n  staging:\n    readiness:\n{readiness}    checks:\n\
+             {ISSUE_836_CHECK}"
+        ))
+        .expect_err(readiness);
+        assert!(error.contains(needle), "{readiness}: {error}");
+    };
+    refused(
+        "      method: POST\n      path: /r\n      expect_status: 200\n      within_secs: 5\n",
+        "GET or HEAD",
+    );
+    refused(
+        "      path: /r\n      expect_status: 200\n      within_secs: 5\n      headers:\n\
+         \n        X-API-Key:\n          slot: ferrum/orders-probe/keyauth/key\n",
+        "only be `literal`",
+    );
+    refused(
+        "      path: /r\n      expect_status: 200\n      within_secs: 0\n",
+        "within_secs 0",
+    );
+    refused(
+        "      path: /r\n      expect_status: 200\n      within_secs: 601\n",
+        "within_secs 601",
+    );
+    refused(
+        "      path: /r\n      expect_status: 200\n      within_secs: 5\n      interval_ms: 10\n",
+        "interval_ms 10",
+    );
+    refused(
+        "      path: r\n      expect_status: 200\n      within_secs: 5\n",
+        "path must start with '/'",
+    );
+    refused("      path: /r\n      expect_status: 200\n", "within_secs");
+    refused(
+        "      path: /r\n      expect_status: 200\n      within_secs: 5\n      run: true\n",
+        "unknown field",
+    );
+
+    // A probe gates checks; on its own it verifies nothing.
+    let error = load_smoke(
+        "version: 2\nenvironments:\n  staging:\n    readiness:\n      path: /r\n\
+         \n      expect_status: 200\n      within_secs: 5\n    checks: []\n",
+    )
+    .expect_err("readiness without checks");
+    assert!(error.contains("no checks"), "{error}");
+}
+
+#[test]
+fn the_readiness_wait_counts_toward_the_environment_budget() {
+    let config =
+        readiness_config("      path: /r\n      expect_status: 401\n      within_secs: 120\n");
+    let staging = config.for_environment("staging").expect("staging");
+    assert_eq!(
+        staging.worst_case_budget(),
+        Duration::from_millis(120_000 + 55_000)
+    );
+    assert_eq!(
+        deadline_budget(staging),
+        Duration::from_millis(120_000 + 55_000) + Duration::from_secs(VERIFY_DEADLINE_GRACE_SECS)
+    );
+
+    // 600s of readiness plus a 600s check is over the 15-minute limit.
+    let error = load_smoke(
+        "version: 2\nenvironments:\n  staging:\n    readiness:\n      path: /r\n\
+         \n      expect_status: 200\n      within_secs: 600\n    checks:\n\
+         \n      - name: slow\n        path: /s\n        expect_status: 200\n\
+         \n        attempts: 10\n        timeout_secs: 60\n        retry_backoff_ms: 0\n",
+    )
+    .expect_err("over budget");
+    assert!(error.contains("within_secs"), "{error}");
 }

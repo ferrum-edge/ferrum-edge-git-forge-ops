@@ -92,6 +92,46 @@ environments:
 `version: 2` is required. Files with any other version or with `version`
 omitted are refused.
 
+### Waiting for propagation
+
+`attempts` retry only an attempt that got no answer (could not connect, or
+timed out). A wrong status ends a check at once: once verification starts, a
+route that answers wrongly is wrong, not late. On a control plane / data plane
+deployment the data plane picks a new route up on its next poll (30 s by
+default) and answers `404` until then, so a check sent straight after `apply`
+can fail although the write was stored and there is no drift.
+
+Declare a `readiness` probe per environment for that delay:
+
+```yaml
+environments:
+  staging:
+    readiness:
+      path: /orders/healthz
+      expect_status: 401
+      within_secs: 90
+    checks:
+      - ...
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `method` | `GET` | `GET` or `HEAD` only: the probe is repeated. |
+| `path` | required | Must start with `/`. Pick a route this revision adds or changes. |
+| `headers` | none | `literal:` values only, never a `slot:`; the same reserved headers as a check are refused. |
+| `expect_status` | required | Status that means "serving". `401` from a route behind authentication proves the route exists without a credential. |
+| `within_secs` | required | 1 to 600. Set it above the control plane's poll interval. |
+| `interval_ms` | `1000` | Pause between polls, 100 to 30000. |
+| `timeout_secs` | `5` | Per poll, 1 to 60. |
+
+Every answer other than `expect_status`, and every failed poll, is polled
+again until `within_secs` elapses. Then the checks run with their usual strict
+rules. If the deadline passes first, no check is sent: the probe is reported
+as `NOT READY` (`"outcome": "not_ready"` in `--format json`, under
+`"readiness"`), each check as `NOT READY` with zero attempts, and `verify`
+exits `4`, which still blocks promotion. A probe needs at least one check
+beside it.
+
 There are no hooks or shell commands: the job holds deployment credentials,
 and the closed schema is the whole execution surface. An unknown key such as
 `run:` is a load error. `validate`, `plan` and `apply` load the file too, so a
@@ -112,7 +152,7 @@ every check is bounded and so is the set:
 - at most 15 minutes for an environment's checks together, counting every
   attempt timing out plus every backoff pause
   (`attempts × timeout_secs + retry_backoff_ms × attempts × (attempts − 1) / 2`,
-  summed over the checks).
+  summed over the checks), plus the readiness probe's `within_secs`.
 
 A file over any bound is refused at load, so `validate`, `plan` and `apply`
 refuse it before anything changes. `verify` also holds the run to an outer
@@ -235,7 +275,7 @@ merge is needed. Never list a customer Consumer.
 | `verify` exit | Result | Recorded as | Deployment job |
 |---|---|---|---|
 | `0` | every check passed | `success` | green |
-| `4` | a check ran and failed | `failure` | **failed** |
+| `4` | a check ran and failed, or the readiness probe timed out (`NOT READY`) | `failure` | **failed** |
 | `5` | no checks declared for the environment | `skipped` | green |
 | `1` | could not run (bad `smoke.yaml`, no `FERRUM_VERIFY_BASE_URL`, unreadable bundle, `FERRUM_VERIFY_PROBE_CONSUMERS` unset or malformed while a check sends a slot, a slot that is not a probe credential) | `failure` | **failed** |
 
