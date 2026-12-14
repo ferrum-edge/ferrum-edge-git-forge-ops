@@ -122,6 +122,7 @@ python3 .github/scripts/lifecycle_result.py verify \
 | Variable | Purpose |
 | --- | --- |
 | `LIFECYCLE_RESULT` | where to seal the result (default `./lifecycle-result.json`) |
+| `GITHUB_SHA` | the full commit SHA the result certifies (default `git rev-parse HEAD`). Outside a git checkout (a source archive) set it, or the runner refuses to start |
 | `LIFECYCLE_ONLY` | run one scenario id |
 | `LIFECYCLE_ADMIN_PORT` | admin API port (default `18080`) |
 | `LIFECYCLE_PROXY_PORT` | data-plane port (default `18081`) — a separate listener |

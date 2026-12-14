@@ -37,6 +37,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The revision the sealed result certifies. Resolved before anything runs: a
+# copy that is not a git checkout (a source archive) would otherwise seal an
+# empty revision after the whole suite, which `verify` cannot certify.
+REVISION="${GITHUB_SHA:-}"
+if [ -z "$REVISION" ]; then
+  REVISION="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null)" || REVISION=""
+fi
+[ -n "$REVISION" ] || {
+  echo "::error::Cannot determine the GitForgeOps revision to seal the result" \
+       "for. Run from a git checkout, or set GITHUB_SHA to the full commit SHA" \
+       "of the tree under test." >&2
+  exit 1
+}
+
 command -v "${FERRUM_EDGE_BINARY_PATH:-ferrum-edge}" >/dev/null || {
   echo "::error::The gateway binary is not on PATH. Install it with" \
        ".github/scripts/install-ferrum-edge.sh, which verifies it against the" \
@@ -202,7 +216,7 @@ digest() {
 # and a suite that ran and found problems is a different, louder thing.
 python3 "$ROOT/.github/scripts/lifecycle_result.py" seal \
   --result "$RESULT" \
-  --revision "${GITHUB_SHA:-$(git -C "$ROOT" rev-parse HEAD)}" \
+  --revision "$REVISION" \
   --gateway "$(digest "$(command -v "${FERRUM_EDGE_BINARY_PATH:-ferrum-edge}")")"
 
 exit "$SCENARIO_STATUS"

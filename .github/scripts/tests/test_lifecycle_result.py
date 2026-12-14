@@ -80,6 +80,31 @@ class CertificationTests(unittest.TestCase):
         found = reasons(result)
         self.assertTrue(any("did not finish" in reason for reason in found), found)
 
+    def test_a_result_sealed_without_a_revision_is_not_called_cancelled(self):
+        # #842: a finished run whose revision lookup failed is a different
+        # problem from a cancelled suite, and verify says which.
+        result = passing_result()
+        result["gitforgeops_revision"] = ""
+        found = reasons(result)
+        self.assertTrue(
+            any("sealed without a GitForgeOps revision" in reason for reason in found),
+            found,
+        )
+        self.assertFalse(any("did not finish" in reason for reason in found), found)
+
+    def test_seal_refuses_an_empty_or_abbreviated_revision(self):
+        for revision in ("", "   ", "a" * 7, "A" * 40, "g" * 40, "a" * 41):
+            with self.subTest(revision=revision):
+                result = passing_result()
+                with self.assertRaises(lifecycle_result.ResultError) as raised:
+                    lifecycle_result.seal(result, revision, GATEWAY, NOW)
+                self.assertIn("--revision", str(raised.exception))
+                self.assertEqual(result["gitforgeops_revision"], REVISION)
+        for revision in ("a" * 40, "b" * 64):
+            with self.subTest(revision=revision):
+                sealed = lifecycle_result.seal(passing_result(), revision, GATEWAY, NOW)
+                self.assertEqual(sealed["gitforgeops_revision"], revision)
+
     def test_a_sealed_result_without_sealed_at_certifies_nothing(self):
         # Removing only the timestamp from an otherwise passing, correctly
         # revisioned result must still refuse certification.
@@ -503,6 +528,23 @@ class CliTests(unittest.TestCase):
 
             written = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(written["gitforgeops_revision"], REVISION)
+
+    def test_seal_cli_fails_loudly_without_a_revision(self):
+        # #842: run.sh outside a git checkout used to pass an empty revision,
+        # and seal exited 0 with "sealed for  against ...".
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "result.json"
+            self.assertEqual(self._run("init", "--result", str(path)).returncode, 0)
+            before = path.read_text(encoding="utf-8")
+            sealed = self._run(
+                "seal",
+                "--result", str(path),
+                "--revision", "",
+                "--gateway", GATEWAY,
+            )
+            self.assertNotEqual(sealed.returncode, 0, sealed.stdout)
+            self.assertIn("full GitForgeOps commit SHA", sealed.stdout)
+            self.assertEqual(path.read_text(encoding="utf-8"), before)
 
     def test_verify_cli_accepts_automated_ci_result_by_default_and_enforces_strict_flag(self):
         with tempfile.TemporaryDirectory() as directory:
