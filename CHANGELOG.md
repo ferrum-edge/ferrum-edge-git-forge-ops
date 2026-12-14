@@ -182,6 +182,11 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `import` no longer fails the whole migration when one Edge-valid id is 251
+  to 254 bytes long (#834). `<id>.yaml` would exceed the 255-byte filename
+  limit, so such a resource is written to a deterministic
+  `%23<id prefix>~<sha256 of id>.yaml` file instead; `spec.id` and every
+  reference keep the full id, and ids that fit keep their `<id>.yaml` name.
 - `gitforgeops import --from-file` now rejects redacted `GET /config/export`
   envelopes (`"redaction"` field present) at ingress before credential capture
   or output staging, directing operators to an unredacted `GET /backup` snapshot

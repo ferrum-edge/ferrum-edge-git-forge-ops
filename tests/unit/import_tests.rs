@@ -1551,6 +1551,102 @@ fn import_keeps_encoded_and_literal_ids_distinct() {
     }
 }
 
+/// Proxy ids from an import of `config`, in the order the loader assembles them.
+fn loaded_proxy_ids(root: &std::path::Path) -> Vec<String> {
+    gitforgeops::config::load_resources(root)
+        .unwrap()
+        .iter()
+        .filter_map(|(_, resource)| match resource {
+            Resource::Proxy { spec } => Some(spec.id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn import_keeps_ids_whose_filename_would_exceed_the_component_limit() {
+    // Edge accepts ids up to 254 bytes, but `<id>.yaml` is over the common
+    // 255-byte filename limit from 251 bytes on. One such id used to fail the
+    // whole import with ENAMETOOLONG (issue #834). Ids that fit keep their
+    // readable name; longer ones get a short deterministic name, and identity
+    // still comes from `spec.id`.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut config = make_test_config();
+    let template = config.proxies[0].clone();
+    config.proxies.clear();
+    let mut expected = Vec::new();
+    for (index, id) in [
+        "a".repeat(250),
+        "a".repeat(251),
+        "a".repeat(254),
+        format!("{}-one", "b".repeat(248)),
+        format!("{}-two", "b".repeat(248)),
+        format!("_{}", "c".repeat(253)),
+        format!("%{}", "d".repeat(253)),
+        format!("{}é", "e".repeat(250)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut proxy = template.clone();
+        proxy.id = id.clone();
+        proxy.listen_path = Some(format!("/long-{index}"));
+        config.proxies.push(proxy);
+        expected.push(id);
+    }
+
+    split_config(&config, tmp.path()).expect("a long Edge-valid id must not fail the import");
+
+    let dir = tmp.path().join("ferrum/proxies");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), expected.len(), "{names:?}");
+    for name in &names {
+        assert!(name.len() <= 255, "{} bytes: {name}", name.len());
+        assert!(name.ends_with(".yaml"), "{name}");
+        assert!(!name.starts_with('_'), "{name}");
+    }
+    // An id that fits keeps the readable `<id>.yaml` name.
+    assert!(
+        names.contains(&format!("{}.yaml", "a".repeat(250))),
+        "{names:?}"
+    );
+
+    let mut loaded = loaded_proxy_ids(tmp.path());
+    loaded.sort();
+    expected.sort();
+    assert_eq!(loaded, expected);
+
+    // Deterministic: a second import picks the same names.
+    let again = tempfile::tempdir().unwrap();
+    split_config(&config, again.path()).unwrap();
+    let mut second: Vec<String> = std::fs::read_dir(again.path().join("ferrum/proxies"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    second.sort();
+    assert_eq!(names, second);
+}
+
+#[test]
+fn a_long_id_does_not_drop_unrelated_resources_from_the_import() {
+    // The issue's reproduction: one 254-byte id beside a short one.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut config = make_test_config();
+    let mut long = config.proxies[0].clone();
+    long.id = "a".repeat(254);
+    long.listen_path = Some("/orders".to_string());
+    config.proxies.push(long);
+
+    split_config(&config, tmp.path()).unwrap();
+    let mut loaded = loaded_proxy_ids(tmp.path());
+    loaded.sort();
+    assert_eq!(loaded, vec!["a".repeat(254), "proxy-test".to_string()]);
+}
+
 #[test]
 fn import_reports_backup_sections_it_cannot_represent() {
     // `Resource` models four kinds. API specs and gateway trust bundles are
