@@ -91,6 +91,103 @@ fn write_overlay(root: &std::path::Path, relative: &str, text: &str) {
     std::fs::write(&path, text).unwrap();
 }
 
+const BACKOFF_BASE: &str = "kind: Proxy\nspec:\n  id: orders\n  listen_path: /orders\n  backend_scheme: http\n  backend_host: orders.example.com\n  backend_port: 8080\n";
+
+/// Overlay `overlay` onto the `orders` proxy (`BACKOFF_BASE` plus `retry`) and
+/// return the assembled `retry` as JSON, or the overlay error.
+fn overlay_retry(retry: &str, overlay: &str) -> Result<serde_json::Value, String> {
+    let temp = tempfile::tempdir().unwrap();
+    write_overlay(temp.path(), "ferrum/proxies/orders.yaml", overlay);
+    let mut resources = vec![proxy_resource_from_yaml(&format!("{BACKOFF_BASE}{retry}"))];
+    apply_overlay(&mut resources, temp.path()).map_err(|error| error.to_string())?;
+    let config = assemble_gateway(resources);
+    let retry = config.proxies[0].retry.as_ref().expect("retry is set");
+    Ok(serde_json::json!({
+        "max_retries": retry.max_retries,
+        "backoff": serde_json::to_value(&retry.backoff).unwrap(),
+    }))
+}
+
+/// An overlay may switch a proxy's retry backoff between the mutually
+/// exclusive `fixed` and `exponential` variants, even when the base only has
+/// the serde default `fixed` (#845).
+#[test]
+fn overlay_switches_retry_backoff_variant() {
+    let exponential = serde_json::json!({"exponential": {"base_ms": 125, "max_ms": 2000}});
+    let cases = [
+        (
+            "default fixed to exponential (map form)",
+            "  retry: {max_retries: 2}\n",
+            "kind: Proxy\nspec:\n  id: orders\n  retry:\n    backoff: {exponential: {base_ms: 125, max_ms: 2000}}\n",
+            serde_json::json!({"max_retries": 2, "backoff": exponential.clone()}),
+        ),
+        (
+            "default fixed to exponential (tag form)",
+            "  retry: {max_retries: 2}\n",
+            "kind: Proxy\nspec:\n  id: orders\n  retry:\n    backoff: !exponential {base_ms: 125, max_ms: 2000}\n",
+            serde_json::json!({"max_retries": 2, "backoff": exponential.clone()}),
+        ),
+        (
+            "explicit fixed to exponential",
+            "  retry:\n    max_retries: 2\n    backoff: {fixed: {delay_ms: 250}}\n",
+            "kind: Proxy\nspec:\n  id: orders\n  retry:\n    backoff: {exponential: {base_ms: 125, max_ms: 2000}}\n",
+            serde_json::json!({"max_retries": 2, "backoff": exponential.clone()}),
+        ),
+        (
+            "exponential to fixed",
+            "  retry:\n    max_retries: 2\n    backoff: {exponential: {base_ms: 125, max_ms: 2000}}\n",
+            "kind: Proxy\nspec:\n  id: orders\n  retry:\n    backoff: {fixed: {delay_ms: 50}}\n",
+            serde_json::json!({"max_retries": 2, "backoff": {"fixed": {"delay_ms": 50}}}),
+        ),
+    ];
+    for (label, retry, overlay, expected) in cases {
+        assert_eq!(overlay_retry(retry, overlay), Ok(expected), "{label}");
+    }
+}
+
+/// The variant switch is the only replacement: within one variant the overlay
+/// still deep-merges, a base without `retry` takes the overlay's, and an
+/// overlay naming both variants is still refused.
+#[test]
+fn overlay_retry_backoff_controls() {
+    assert_eq!(
+        overlay_retry(
+            "  retry:\n    max_retries: 2\n    backoff: {fixed: {delay_ms: 250}}\n",
+            "kind: Proxy\nspec:\n  id: orders\n  retry:\n    backoff: {fixed: {delay_ms: 50}}\n",
+        ),
+        Ok(serde_json::json!({"max_retries": 2, "backoff": {"fixed": {"delay_ms": 50}}})),
+        "a delay within fixed"
+    );
+    assert_eq!(
+        overlay_retry(
+            "  retry:\n    max_retries: 2\n    backoff: {exponential: {base_ms: 125, max_ms: 2000}}\n",
+            "kind: Proxy\nspec:\n  id: orders\n  retry:\n    backoff: {exponential: {max_ms: 4000}}\n",
+        ),
+        Ok(serde_json::json!({
+            "max_retries": 2,
+            "backoff": {"exponential": {"base_ms": 125, "max_ms": 4000}},
+        })),
+        "a partial override within exponential keeps base_ms"
+    );
+    assert_eq!(
+        overlay_retry(
+            "",
+            "kind: Proxy\nspec:\n  id: orders\n  retry:\n    backoff: {exponential: {base_ms: 125, max_ms: 2000}}\n",
+        ),
+        Ok(serde_json::json!({
+            "max_retries": 3,
+            "backoff": {"exponential": {"base_ms": 125, "max_ms": 2000}},
+        })),
+        "a base without retry"
+    );
+    let error = overlay_retry(
+        "  retry: {max_retries: 2}\n",
+        "kind: Proxy\nspec:\n  id: orders\n  retry:\n    backoff:\n      fixed: {delay_ms: 50}\n      exponential: {base_ms: 125, max_ms: 2000}\n",
+    )
+    .expect_err("an overlay naming both variants must be refused");
+    assert!(error.contains("orders.yaml"), "{error}");
+}
+
 #[test]
 fn overlay_rejects_legacy_backend_protocol_field() {
     use gitforgeops::config::schema::BackendScheme;

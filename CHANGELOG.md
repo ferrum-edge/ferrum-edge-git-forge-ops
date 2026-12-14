@@ -36,6 +36,14 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   omitted HTTP-family `backend_scheme`; an explicit value, including `0`, is
   kept.
 
+- A Proxy overlay can switch `spec.retry.backoff` between `fixed` and
+  `exponential` (#845). The base was merged after serde defaults, so even a
+  base that set only `retry.max_retries` carried `fixed`, and an overlay
+  naming `exponential` (map or `!exponential` tag form) kept both variants;
+  the merged resource was refused with `invalid resource spec`. An overlay
+  that names the other variant now replaces the backoff; one that names the
+  same variant still deep-merges, and one that names both is still refused.
+
 - `import` no longer reverses overlapping regex routes (#835). Edge serves the
   first matching regex route in configuration order, and the loader assembles
   proxies in filename order, so id-derived filenames could silently send a

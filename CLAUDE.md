@@ -218,7 +218,9 @@ resources/<ns>/{proxies,consumers,upstreams,plugins,mesh}/*.yaml
 identity: Proxy `spec.plugins` (`plugin_config_id`), Upstream `spec.targets`
 (`host:port:path`), MeshConfig `spec.workloads` (`spiffe_id`) and
 `spec.services` (`(name, namespace)`). Every other array, including all other
-mesh policy lists, replaces.
+mesh policy lists, replaces. A Proxy `spec.retry.backoff` overlay naming the
+other variant (`fixed`/`exponential`) replaces the base's backoff instead of
+merging into it (`switches_backoff_variant`).
 
 ### Validator hand-off
 

@@ -112,6 +112,12 @@ exceptions merge by item identity; a same-named array on any other kind
 | mesh `spec.workloads` | `spiffe_id` |
 | mesh `spec.services` | `name` + `namespace` |
 
+A Proxy's `spec.retry.backoff` holds exactly one of `fixed` or `exponential`.
+An overlay that names the other variant replaces the base's backoff (including
+the default `fixed: {delay_ms: 100}` of a base that sets only other retry
+fields); one that names the base's own variant deep-merges into it, so it can
+change a single delay. Naming both variants is an error.
+
 ## Plugin configs and proxy associations
 
 A `PluginConfig` with `scope: proxy` and a `proxy_id` automatically adds
