@@ -8,7 +8,7 @@ use std::process::{Command, Output};
 
 use gitforgeops::config::GatewayConfig;
 use gitforgeops::validate::{
-    format_result, run_validation, run_validation_with_report, OutputFormat,
+    format_result, run_mesh_validation, run_validation, run_validation_with_report, OutputFormat,
 };
 use tempfile::TempDir;
 
@@ -20,8 +20,18 @@ fail() { echo 'error: validator child contract violated' >&2; exit 1; }
 root=$(dirname "$0")
 printf '%s:%s\n' "$3" "${FERRUM_NAMESPACE-unset}" >> "$root/calls"
 if [ "$3" = mesh ]; then
-    [ "${FERRUM_NAMESPACE-unset}" = unset ] || fail
     [ "${FERRUM_MESH_ALLOW_NO_CA-unset}" = true ] || fail
+    if [ "${FERRUM_NAMESPACE+set}" = set ]; then
+        # A namespaced mesh pass names a namespace the document's resources use.
+        grep -Fq "namespace: $FERRUM_NAMESPACE" "$7" || fail
+        echo "mesh checked $FERRUM_NAMESPACE"
+        if [ -f "$root/invalid-mesh-namespace" ] &&
+           [ "$FERRUM_NAMESPACE" = "$(cat "$root/invalid-mesh-namespace")" ]; then
+            echo 'error: mesh slice rejected' >&2
+            exit 1
+        fi
+        exit 0
+    fi
     echo 'mesh checked'
     exit 0
 fi
@@ -448,6 +458,158 @@ fn multiple_gateway_namespaces_leave_mesh_second_pass_intact() {
     assert_eq!(report["mesh"]["stdout"], "mesh checked\n");
 }
 
+/// A mesh fragment in the shape of `tests/fixtures/mesh-minimal`, with every
+/// resource in `namespace` (#847).
+fn mesh_fragment(namespace: &str) -> String {
+    format!(
+        r#"kind: MeshConfig
+spec:
+  workloads:
+    - spiffe_id: spiffe://cluster.local/ns/{namespace}/sa/api
+      selector:
+        labels:
+          app: api
+      service_name: api
+      addresses: ["10.0.0.5"]
+      ports:
+        - port: 8080
+          protocol: http
+      trust_domain: cluster.local
+      namespace: {namespace}
+  services:
+    - name: api
+      namespace: {namespace}
+      ports:
+        - port: 80
+          protocol: http
+      workloads:
+        - spiffe_id: spiffe://cluster.local/ns/{namespace}/sa/api
+"#
+    )
+}
+
+fn mesh_calls(repo: &Repo) -> Vec<String> {
+    std::fs::read_to_string(repo.dir.path().join("calls"))
+        .unwrap()
+        .lines()
+        .filter(|line| line.starts_with("mesh:"))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Edge's mesh validator keeps only the active namespace's slice and fails an
+/// empty one, so a mesh whose resources all name another namespace than
+/// `ferrum` must be validated under that namespace (#847).
+#[test]
+fn mesh_validation_runs_under_the_namespace_its_resources_name() {
+    let repo = Repo::new(&["alpha"], None, None);
+    repo.write(
+        "resources/payments/mesh/core.yaml",
+        &mesh_fragment("payments"),
+    );
+    for args in [
+        vec!["validate", "--format", "json"],
+        vec!["plan", "--format", "json"],
+        vec!["apply", "--auto-approve"],
+    ] {
+        let output = repo.run(&args, &[]);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            output_text(&output)
+        );
+        assert_eq!(mesh_calls(&repo), ["mesh:payments"], "{args:?}");
+        if args[0] == "validate" {
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(report["mesh"]["stdout"], "mesh checked payments\n");
+        }
+    }
+}
+
+#[test]
+fn every_mesh_namespace_gets_a_labelled_pass_and_any_failure_fails() {
+    let repo = Repo::new(&["alpha"], None, None);
+    repo.write("resources/team-a/mesh/core.yaml", &mesh_fragment("team-a"));
+    repo.write("resources/ferrum/mesh/core.yaml", &mesh_fragment("ferrum"));
+
+    let output = repo.run(&["validate", "--format", "json"], &[]);
+    assert!(output.status.success(), "{}", output_text(&output));
+    assert_eq!(mesh_calls(&repo), ["mesh:ferrum", "mesh:team-a"]);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["mesh"]["stdout"],
+        "[namespace \"ferrum\"] mesh checked ferrum\n[namespace \"team-a\"] mesh checked team-a\n"
+    );
+
+    repo.write("invalid-mesh-namespace", "team-a");
+    let output = repo.run(&["validate", "--format", "json"], &[]);
+    let text = output_text(&output);
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert_eq!(mesh_calls(&repo), ["mesh:ferrum", "mesh:team-a"]);
+    assert!(
+        text.contains("[namespace \\\"team-a\\\"] error: mesh slice rejected")
+            || text.contains("[namespace \"team-a\"] error: mesh slice rejected"),
+        "{text}"
+    );
+}
+
+/// The namespaces come from the lists Edge's `MeshValidateInventory` counts;
+/// an empty namespace and the lists it does not count add no pass, and a
+/// document without a namespaced resource keeps its single default pass.
+#[test]
+fn mesh_runner_passes_one_namespace_per_counted_resource_list() {
+    let repo = Repo::new(&[], None, None);
+    let binary = repo.validator.to_str().unwrap();
+    let lists = [
+        "workloads",
+        "services",
+        "service_entries",
+        "mesh_policies",
+        "peer_authentications",
+        "request_authentications",
+        "telemetry_resources",
+        "destination_rules",
+        "virtual_service_cors_policies",
+        "proxy_configs",
+    ];
+    let mut spec = serde_json::Map::new();
+    for list in lists {
+        spec.insert(
+            list.to_string(),
+            serde_json::json!([{"name": list, "namespace": format!("ns-{}", list.replace('_', "-"))}]),
+        );
+    }
+    spec.insert(
+        "sidecars".to_string(),
+        serde_json::json!([{"name": "s", "namespace": "not-counted"}]),
+    );
+    spec.insert(
+        "workloads".to_string(),
+        serde_json::json!([
+            {"name": "w", "namespace": "ns-workloads"},
+            {"name": "w2", "namespace": "ns-workloads"},
+            {"name": "w3", "namespace": ""}
+        ]),
+    );
+    let mesh: gitforgeops::config::MeshConfigSpec =
+        serde_json::from_value(serde_json::Value::Object(spec)).unwrap();
+    repo.write("calls", "");
+    let result = run_mesh_validation(&mesh, binary).unwrap();
+    assert!(result.success, "{result:?}");
+    let mut expected: Vec<String> = lists
+        .iter()
+        .map(|list| format!("mesh:ns-{}", list.replace('_', "-")))
+        .collect();
+    expected.sort();
+    assert_eq!(mesh_calls(&repo), expected);
+
+    repo.write("calls", "");
+    let result = run_mesh_validation(&Default::default(), binary).unwrap();
+    assert!(result.success, "{result:?}");
+    assert_eq!(mesh_calls(&repo), ["mesh:unset"]);
+    assert_eq!(result.stdout, "mesh checked\n");
+}
+
 #[test]
 fn every_resource_kind_supplies_its_effective_namespace_to_both_runner_apis() {
     let repo = Repo::new(&[], None, None);
@@ -677,6 +839,50 @@ fn real_edge_multiple_namespaces_excluding_ferrum() {
     for invalid in [None, Some("alpha"), Some("zeta")] {
         assert_command_contract(&["zeta", "alpha"], invalid, Some(&binary));
     }
+}
+
+/// A mesh whose resources all live in a namespace other than `ferrum`
+/// validates on every shared command against the real Edge, and the same
+/// tree with an invalid workload still fails (#847).
+#[test]
+fn real_edge_validates_a_mesh_in_a_custom_namespace() {
+    let Some(binary) = real_validator() else {
+        return;
+    };
+    let repo = Repo::new(&["payments"], None, Some(&binary));
+    repo.write(
+        "resources/payments/mesh/core.yaml",
+        &mesh_fragment("payments"),
+    );
+    for args in [
+        vec!["validate", "--format", "json"],
+        vec!["plan", "--format", "json"],
+        vec!["apply", "--auto-approve"],
+    ] {
+        let output = repo.run(&args, &[]);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            output_text(&output)
+        );
+    }
+    let output = repo.run(&["validate", "--format", "json"], &[]);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let stdout = report["mesh"]["stdout"].as_str().unwrap();
+    assert!(stdout.contains("Namespace: payments"), "{stdout}");
+    assert!(stdout.contains("Workloads: 1"), "{stdout}");
+
+    // A workload whose trust domain differs from its SPIFFE ID's.
+    repo.write(
+        "resources/payments/mesh/core.yaml",
+        &mesh_fragment("payments").replacen(
+            "trust_domain: cluster.local",
+            "trust_domain: other.local",
+            1,
+        ),
+    );
+    let output = repo.run(&["validate", "--format", "json"], &[]);
+    assert_eq!(output.status.code(), Some(1), "{}", output_text(&output));
 }
 
 /// A Proxy `retry` block reaches the real gateway in the form its YAML loader

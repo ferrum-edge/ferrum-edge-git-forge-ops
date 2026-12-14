@@ -573,6 +573,11 @@ fn run_gateway_validation(
 /// entry: `-m mesh` refuses on the absence of a workload identity before it
 /// reads the document, and a CI runner is not a mesh node. See
 /// [`MESH_ALLOW_NO_CA_ENV`].
+///
+/// Like the gateway document, the mesh document is validated once per
+/// namespace its resources name ([`mesh_document_namespaces`]), with that
+/// namespace as `FERRUM_NAMESPACE`; a document with no namespaced resource
+/// gets one pass under Edge's default.
 pub fn run_mesh_validation(
     mesh: &crate::config::MeshConfigSpec,
     binary_path: &str,
@@ -583,15 +588,80 @@ pub fn run_mesh_validation(
     // neither exists in a mesh slice — so there is nothing to redact and
     // every diagnostic is printed verbatim.
     let prepared = prepare_validation(&yaml, binary_path)?;
-    run_validate_pass(
-        &prepared,
-        MESH_VALIDATE_MODE,
-        binary_path,
-        &SecretScrubber::default(),
-        None,
-        false,
-        None,
-    )
+    let namespaces = mesh_document_namespaces(mesh);
+    if namespaces.is_empty() {
+        // No namespaced resource: nothing for Edge's namespace filter to
+        // mismatch, so one pass under its default namespace.
+        return run_validate_pass(
+            &prepared,
+            MESH_VALIDATE_MODE,
+            binary_path,
+            &SecretScrubber::default(),
+            None,
+            false,
+            None,
+        );
+    }
+    // Edge's mesh validator keeps only the active namespace's slice and fails
+    // an empty one ("namespace filter mismatch"), so a document whose
+    // resources all name another namespace than Edge's default `ferrum` could
+    // never pass (#847). As for the gateway document, every namespace the
+    // document names gets its own pass over the full document; the parent's
+    // filter is never forwarded and `--allow-empty-namespace` is never used.
+    let annotate_namespace = namespaces.len() > 1;
+    let mut combined = ValidationResult {
+        success: true,
+        stdout: String::new(),
+        stderr: String::new(),
+        exit_code: 0,
+    };
+    for namespace in namespaces {
+        let result = run_validate_pass(
+            &prepared,
+            MESH_VALIDATE_MODE,
+            binary_path,
+            &SecretScrubber::default(),
+            Some(&namespace),
+            annotate_namespace,
+            None,
+        )?;
+        if !result.success {
+            combined.success = false;
+            combined.exit_code = result.exit_code;
+        }
+        combined.stdout.push_str(&result.stdout);
+        combined.stderr.push_str(&result.stderr);
+    }
+    Ok(combined)
+}
+
+/// The non-empty `namespace` values of the mesh resources Edge's mesh
+/// validator filters by namespace, sorted and de-duplicated. The lists are
+/// the ones `MeshValidateInventory::from_mesh_config`
+/// (`src/modes/mesh/validate.rs` in Edge v1.1.0) counts; an empty namespace is
+/// not counted there either.
+fn mesh_document_namespaces(mesh: &crate::config::MeshConfigSpec) -> Vec<String> {
+    let lists: [&Vec<serde_json::Value>; 10] = [
+        &mesh.workloads,
+        &mesh.services,
+        &mesh.service_entries,
+        &mesh.mesh_policies,
+        &mesh.peer_authentications,
+        &mesh.request_authentications,
+        &mesh.telemetry_resources,
+        &mesh.destination_rules,
+        &mesh.virtual_service_cors_policies,
+        &mesh.proxy_configs,
+    ];
+    lists
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.get("namespace").and_then(serde_json::Value::as_str))
+        .filter(|namespace| !namespace.is_empty())
+        .map(str::to_string)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 /// The located validator binary and the private temp files that every pass

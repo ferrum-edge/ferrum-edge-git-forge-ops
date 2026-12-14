@@ -237,6 +237,9 @@ distinct effective resource namespace, in lexical order.
 - Mesh has its own `-m mesh` pass with a validation-only identity context
   (`FERRUM_MESH_ALLOW_NO_CA=true`, because `-m mesh` refuses a missing workload
   identity before reading the document and a CI runner is not a mesh node).
+  Like the gateway document, it runs once per namespace its resources name
+  (`FERRUM_NAMESPACE` per pass, labelled diagnostics when more than one); a
+  mesh document with no namespaced resource gets one default pass (#847).
 - `plan` / `review` treat validator execution failure as `ERROR` and exit
   nonzero, never as passed or skipped.
 
