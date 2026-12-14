@@ -574,10 +574,12 @@ fn run_gateway_validation(
 /// reads the document, and a CI runner is not a mesh node. See
 /// [`MESH_ALLOW_NO_CA_ENV`].
 ///
-/// Like the gateway document, the mesh document is validated once per
-/// namespace in which one of its resources is visible
-/// ([`mesh_document_namespaces`]), with that namespace as `FERRUM_NAMESPACE`;
-/// a document with no namespaced resource gets one pass under Edge's default.
+/// Edge's mesh validator keeps only the active namespace's slice and fails an
+/// empty one, but everything else it checks is independent of the namespace.
+/// The document is therefore tried under each namespace a node could run it in
+/// ([`mesh_document_namespaces`], then Edge's default), stopping at the first
+/// that accepts it; it fails only when none does, with every pass's labelled
+/// diagnostics.
 pub fn run_mesh_validation(
     mesh: &crate::config::MeshConfigSpec,
     binary_path: &str,
@@ -588,119 +590,115 @@ pub fn run_mesh_validation(
     // neither exists in a mesh slice — so there is nothing to redact and
     // every diagnostic is printed verbatim.
     let prepared = prepare_validation(&yaml, binary_path)?;
-    let namespaces = mesh_document_namespaces(mesh);
-    if namespaces.is_empty() {
-        // No namespaced resource: nothing for Edge's namespace filter to
-        // mismatch, so one pass under its default namespace.
-        return run_validate_pass(
-            &prepared,
-            MESH_VALIDATE_MODE,
-            binary_path,
-            &SecretScrubber::default(),
-            None,
-            false,
-            None,
-        );
-    }
     // Edge's mesh validator keeps only the active namespace's slice and fails
     // an empty one ("namespace filter mismatch"), so a document whose
     // resources all name another namespace than Edge's default `ferrum` could
-    // never pass (#847). As for the gateway document, every namespace the
-    // document names gets its own pass over the full document; the parent's
-    // filter is never forwarded and `--allow-empty-namespace` is never used.
-    let annotate_namespace = namespaces.len() > 1;
+    // never pass under that default alone (#847). Which namespaces a resource
+    // reaches depends on Edge's slice rules (`export_to`, policy scopes,
+    // DestinationRule host lookup), which are not mirrored here: a candidate
+    // that leaves an empty slice is simply not the one that accepts the
+    // document. Edge's default is always a candidate (the last, unless the
+    // document names it), so a document that passed under it alone still
+    // passes. The parent's filter is never forwarded and
+    // `--allow-empty-namespace` is never used.
+    let mut candidates: Vec<Option<String>> = mesh_document_namespaces(mesh)
+        .into_iter()
+        .map(Some)
+        .collect();
+    if candidates.is_empty() {
+        // No namespaced resource: nothing for Edge's namespace filter to
+        // mismatch, so one unlabelled pass under its default.
+        candidates.push(None);
+    } else if !candidates
+        .iter()
+        .any(|namespace| namespace.as_deref() == Some(EDGE_DEFAULT_NAMESPACE))
+    {
+        // Named explicitly so its diagnostics are labelled like the others.
+        candidates.push(Some(EDGE_DEFAULT_NAMESPACE.to_string()));
+    }
+    let annotate_namespace = candidates.len() > 1;
     let mut combined = ValidationResult {
-        success: true,
+        success: false,
         stdout: String::new(),
         stderr: String::new(),
-        exit_code: 0,
+        exit_code: 1,
     };
-    for namespace in namespaces {
+    for namespace in &candidates {
         let result = run_validate_pass(
             &prepared,
             MESH_VALIDATE_MODE,
             binary_path,
             &SecretScrubber::default(),
-            Some(&namespace),
+            namespace.as_deref(),
             annotate_namespace,
             None,
         )?;
-        if !result.success {
-            combined.success = false;
-            combined.exit_code = result.exit_code;
+        if result.success {
+            // A namespace that left an empty slice is not an error in the
+            // document, so only the accepting pass is reported.
+            return Ok(result);
         }
+        combined.exit_code = result.exit_code;
         combined.stdout.push_str(&result.stdout);
         combined.stderr.push_str(&result.stderr);
     }
     Ok(combined)
 }
 
-/// The namespaces in which at least one resource of the mesh document is
-/// visible, sorted and de-duplicated: the namespaces Edge's mesh validator can
-/// run under without its empty-filter check failing. The lists are the ones
+/// Edge's namespace when `FERRUM_NAMESPACE` is unset.
+const EDGE_DEFAULT_NAMESPACE: &str = "ferrum";
+
+/// The namespaces a mesh document's resources name, sorted and de-duplicated:
+/// the `namespace` of every item in the lists
 /// `MeshValidateInventory::from_mesh_config` (`src/modes/mesh/validate.rs` in
-/// Edge v1.1.0) counts, and an empty namespace is not counted there either.
-///
-/// A resource is visible in its own namespace, except that a ServiceEntry,
-/// DestinationRule or VirtualService CORS policy follows `export_to` exactly as
-/// Edge's `export_visibility_admits` does: an empty list is namespace-local, `.`
-/// is the declaring namespace, `*` admits every namespace (its own included),
-/// and any other entry admits that namespace. So an entry declared in `shared`
-/// and exported only to `ferrum` gets a `ferrum` pass and no `shared` pass,
-/// where Edge would filter it out. A namespace written as an unquoted YAML
-/// number or boolean is read by Edge as its string form, and is here too.
+/// Edge v1.1.0) counts, the namespace a policy's `scope` names, and every
+/// concrete `export_to` target (not `.` or `*`). Values are trimmed, as Edge
+/// canonicalizes them, and an empty one is skipped, as Edge does not count it.
+/// A namespace written as an unquoted YAML number or boolean is read by Edge as
+/// its string form, and is here too.
 fn mesh_document_namespaces(mesh: &crate::config::MeshConfigSpec) -> Vec<String> {
-    let local: [&Vec<serde_json::Value>; 7] = [
+    let lists: [&Vec<serde_json::Value>; 10] = [
         &mesh.workloads,
         &mesh.services,
+        &mesh.service_entries,
         &mesh.mesh_policies,
         &mesh.peer_authentications,
         &mesh.request_authentications,
         &mesh.telemetry_resources,
-        &mesh.proxy_configs,
-    ];
-    let exported: [&Vec<serde_json::Value>; 3] = [
-        &mesh.service_entries,
         &mesh.destination_rules,
         &mesh.virtual_service_cors_policies,
+        &mesh.proxy_configs,
     ];
     let mut namespaces = std::collections::BTreeSet::new();
-    for item in local.into_iter().flatten() {
-        if let Some(namespace) = item.get("namespace").and_then(scalar_namespace) {
-            namespaces.insert(namespace);
-        }
-    }
-    for item in exported.into_iter().flatten() {
-        let Some(namespace) = item.get("namespace").and_then(scalar_namespace) else {
-            continue;
-        };
-        let targets: Vec<String> = item
+    for item in lists.into_iter().flatten() {
+        let named = [
+            item.get("namespace"),
+            item.get("scope").and_then(|scope| scope.get("namespace")),
+        ];
+        let targets = item
             .get("export_to")
             .and_then(serde_json::Value::as_array)
-            .map(|targets| targets.iter().filter_map(scalar_namespace).collect())
-            .unwrap_or_default();
-        if targets.is_empty()
-            || targets
-                .iter()
-                .any(|target| target == "." || target == "*" || *target == namespace)
-        {
-            namespaces.insert(namespace.clone());
-        }
+            .into_iter()
+            .flatten()
+            .map(Some);
         namespaces.extend(
-            targets
+            named
                 .into_iter()
-                .filter(|target| target != "." && target != "*"),
+                .chain(targets)
+                .flatten()
+                .filter_map(scalar_namespace)
+                .filter(|namespace| namespace != "." && namespace != "*"),
         );
     }
     namespaces.into_iter().collect()
 }
 
-/// A namespace-like YAML scalar as Edge reads it into a `String`: a string, or
-/// the text of an unquoted number or boolean. Empty strings and anything else
-/// yield `None`.
+/// A namespace-like YAML scalar as Edge reads it into a `String`, trimmed: a
+/// string, or the text of an unquoted number or boolean. A blank string and
+/// anything else yield `None`.
 fn scalar_namespace(value: &serde_json::Value) -> Option<String> {
     let text = match value {
-        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::String(text) => text.trim().to_string(),
         serde_json::Value::Number(number) => number.to_string(),
         serde_json::Value::Bool(flag) => flag.to_string(),
         _ => return None,

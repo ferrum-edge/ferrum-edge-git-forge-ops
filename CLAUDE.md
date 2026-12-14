@@ -237,11 +237,11 @@ distinct effective resource namespace, in lexical order.
 - Mesh has its own `-m mesh` pass with a validation-only identity context
   (`FERRUM_MESH_ALLOW_NO_CA=true`, because `-m mesh` refuses a missing workload
   identity before reading the document and a CI runner is not a mesh node).
-  Like the gateway document, it runs once per namespace in which one of its
-  resources is visible (own namespace, or `export_to` for ServiceEntries,
-  DestinationRules and VirtualService CORS policies; `FERRUM_NAMESPACE` per
-  pass, labelled diagnostics when more than one); a mesh document with no
-  namespaced resource gets one default pass (#847).
+  Edge rejects an empty namespace slice, so the document is tried under each
+  namespace it names (resource, policy scope and `export_to` namespaces), then
+  `ferrum`, and passes in the first Edge accepts; it fails only when all
+  reject it (labelled diagnostics). A mesh document with no namespaced
+  resource gets one default pass (#847).
 - `plan` / `review` treat validator execution failure as `ERROR` and exit
   nonzero, never as passed or skipped.
 
