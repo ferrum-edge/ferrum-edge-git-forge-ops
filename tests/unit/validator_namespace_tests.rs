@@ -22,8 +22,9 @@ printf '%s:%s\n' "$3" "${FERRUM_NAMESPACE-unset}" >> "$root/calls"
 if [ "$3" = mesh ]; then
     [ "${FERRUM_MESH_ALLOW_NO_CA-unset}" = true ] || fail
     if [ "${FERRUM_NAMESPACE+set}" = set ]; then
-        # A namespaced mesh pass names a namespace the document's resources use.
-        grep -Fq "namespace: $FERRUM_NAMESPACE" "$7" || fail
+        # A namespaced mesh pass names a namespace the document mentions, as a
+        # resource namespace or an export_to target.
+        grep -Fq "$FERRUM_NAMESPACE" "$7" || fail
         echo "mesh checked $FERRUM_NAMESPACE"
         if [ -f "$root/invalid-mesh-namespace" ] &&
            [ "$FERRUM_NAMESPACE" = "$(cat "$root/invalid-mesh-namespace")" ]; then
@@ -610,6 +611,62 @@ fn mesh_runner_passes_one_namespace_per_counted_resource_list() {
     assert_eq!(result.stdout, "mesh checked\n");
 }
 
+/// A ServiceEntry, DestinationRule or VirtualService CORS policy is visible
+/// where its `export_to` says, as in Edge's `export_visibility_admits`: no
+/// pass runs in a namespace whose slice would be empty, and every export target
+/// gets one. A namespace written as an unquoted number or boolean is passed in
+/// its string form, the way Edge reads it.
+#[test]
+fn mesh_runner_follows_export_to_and_reads_scalar_namespaces() {
+    let repo = Repo::new(&[], None, None);
+    let binary = repo.validator.to_str().unwrap();
+    let mesh: gitforgeops::config::MeshConfigSpec = serde_json::from_value(serde_json::json!({
+        "service_entries": [
+            {"name": "exported-away", "namespace": "shared", "export_to": ["ferrum"]},
+            {"name": "local", "namespace": "local-ns"},
+            {"name": "self", "namespace": "self-ns", "export_to": ["self-ns"]}
+        ],
+        "destination_rules": [
+            {"name": "dot", "namespace": "dr-ns", "export_to": ["."]}
+        ],
+        "virtual_service_cors_policies": [
+            {"name": "star", "namespace": "cors-ns", "export_to": ["*", "team-x"]}
+        ],
+        "workloads": [{"name": "numeric", "namespace": 123}],
+        "peer_authentications": [{"name": "boolean", "namespace": true}]
+    }))
+    .unwrap();
+    repo.write("calls", "");
+    let result = run_mesh_validation(&mesh, binary).unwrap();
+    assert!(result.success, "{result:?}");
+    assert_eq!(
+        mesh_calls(&repo),
+        [
+            "mesh:123",
+            "mesh:cors-ns",
+            "mesh:dr-ns",
+            "mesh:ferrum",
+            "mesh:local-ns",
+            "mesh:self-ns",
+            "mesh:team-x",
+            "mesh:true",
+        ]
+    );
+
+    // An entry exported only elsewhere adds no pass in its own namespace.
+    let mesh: gitforgeops::config::MeshConfigSpec = serde_json::from_value(serde_json::json!({
+        "service_entries": [
+            {"name": "exported-away", "namespace": "shared", "export_to": ["ferrum"]}
+        ]
+    }))
+    .unwrap();
+    repo.write("calls", "");
+    let result = run_mesh_validation(&mesh, binary).unwrap();
+    assert!(result.success, "{result:?}");
+    assert_eq!(mesh_calls(&repo), ["mesh:ferrum"]);
+    assert_eq!(result.stdout, "mesh checked ferrum\n");
+}
+
 #[test]
 fn every_resource_kind_supplies_its_effective_namespace_to_both_runner_apis() {
     let repo = Repo::new(&[], None, None);
@@ -883,6 +940,34 @@ fn real_edge_validates_a_mesh_in_a_custom_namespace() {
     );
     let output = repo.run(&["validate", "--format", "json"], &[]);
     assert_eq!(output.status.code(), Some(1), "{}", output_text(&output));
+}
+
+/// A mesh whose only resource is a ServiceEntry declared in `shared` and
+/// exported to `ferrum` validates against the real Edge: its pass runs where
+/// the entry is visible, not in `shared`, where Edge filters it out.
+#[test]
+fn real_edge_validates_a_mesh_exported_to_another_namespace() {
+    let Some(binary) = real_validator() else {
+        return;
+    };
+    let repo = Repo::new(&["shared"], None, Some(&binary));
+    repo.write(
+        "resources/shared/mesh/entry.yaml",
+        r#"kind: MeshConfig
+spec:
+  service_entries:
+    - name: external-billing
+      namespace: shared
+      hosts: ["billing.partner.test"]
+      resolution: DNS
+      export_to: ["ferrum"]
+"#,
+    );
+    let output = repo.run(&["validate", "--format", "json"], &[]);
+    assert!(output.status.success(), "{}", output_text(&output));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let stdout = report["mesh"]["stdout"].as_str().unwrap();
+    assert!(stdout.contains("Services: 1"), "{stdout}");
 }
 
 /// A Proxy `retry` block reaches the real gateway in the form its YAML loader

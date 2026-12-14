@@ -446,10 +446,14 @@ pass alone sets `FERRUM_MESH_ALLOW_NO_CA=true`, the gateway's validation-only
 opt-out from its workload-identity check, because a CI runner is not a mesh
 node. It is not passed through from the caller and never reaches a running mesh
 node or the published document. Like the gateway document, the mesh document is
-validated once per namespace its resources name (workloads, services, service
-entries and the namespaced policy lists), each pass with that namespace as
-`FERRUM_NAMESPACE`, so a mesh whose resources all live outside `ferrum`
-validates. A mesh document with no namespaced resource gets one pass.
+validated once per namespace in which one of its resources (workloads, services,
+service entries and the namespaced policy lists) is visible, each pass with that
+namespace as `FERRUM_NAMESPACE`, so a mesh whose resources all live outside
+`ferrum` validates. A resource is visible in its own namespace; a ServiceEntry,
+DestinationRule or VirtualService CORS policy follows `export_to` as Edge does
+(empty: its own namespace only; `.`: its own namespace; `*`: every namespace;
+a name: that namespace). A mesh document with no namespaced resource gets one
+pass.
 
 The real-binary namespace tests in `tests/unit/validator_namespace_tests.rs`
 run only when `GITFORGEOPS_TEST_EDGE_BINARY` points at a `ferrum-edge` binary;

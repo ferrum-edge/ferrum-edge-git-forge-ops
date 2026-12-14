@@ -28,15 +28,18 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   macOS and Linux ARM64 builds are never in the Linux x86_64 allowlist. Before
   this, any executable passed both validator checks.
 
-- Mesh validation runs under the namespaces the mesh document's resources
-  name (#847). It always ran under Edge's default namespace `ferrum`, and
+- Mesh validation runs under the namespaces in which the mesh document's
+  resources are visible (#847). It always ran under Edge's default namespace `ferrum`, and
   Edge's mesh validator fails a document whose resources all fall outside the
   active namespace, so a mesh kept only in another namespace (or an
   environment whose `namespace_filter` selects one) could never pass
   `validate`, `plan`, `review` or `apply`. As for the gateway document, each
   namespace now gets its own pass, with labelled diagnostics when there is
-  more than one; a mesh document without a namespaced resource keeps its one
-  default pass.
+  more than one. A ServiceEntry, DestinationRule or VirtualService CORS policy
+  counts where its `export_to` makes it visible, as in Edge, so an entry
+  exported only to another namespace is validated there; a namespace written
+  as an unquoted number or boolean is read as text, as Edge reads it. A mesh
+  document without a namespaced resource keeps its one default pass.
 
 - `import` no longer reverses overlapping regex routes (#835). Edge serves the
   first matching regex route in configuration order, and the loader assembles
