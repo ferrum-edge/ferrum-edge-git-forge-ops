@@ -196,6 +196,8 @@ resources/<ns>/{proxies,consumers,upstreams,plugins,mesh}/*.yaml
                               merge_mesh_fragments;
                               normalize_proxy_backend_schemes (omitted scheme
                               → https on non-stream proxies, as Edge stores it);
+                              normalize_udp_amplification_defaults (omitted
+                              factor → 8.0 on udp/dtls proxies, as Edge stores it);
                               normalize_consumer_credentials (object → array);
                               normalize_proxy_plugin_associations (scoped
                               attachments after namespace inference)
@@ -216,7 +218,9 @@ resources/<ns>/{proxies,consumers,upstreams,plugins,mesh}/*.yaml
 identity: Proxy `spec.plugins` (`plugin_config_id`), Upstream `spec.targets`
 (`host:port:path`), MeshConfig `spec.workloads` (`spiffe_id`) and
 `spec.services` (`(name, namespace)`). Every other array, including all other
-mesh policy lists, replaces.
+mesh policy lists, replaces. A Proxy `spec.retry.backoff` overlay naming the
+other variant (`fixed`/`exponential`) replaces the base's backoff instead of
+merging into it (`switches_backoff_variant`).
 
 ### Validator hand-off
 

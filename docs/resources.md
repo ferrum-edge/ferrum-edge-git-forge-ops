@@ -112,6 +112,12 @@ exceptions merge by item identity; a same-named array on any other kind
 | mesh `spec.workloads` | `spiffe_id` |
 | mesh `spec.services` | `name` + `namespace` |
 
+A Proxy's `spec.retry.backoff` holds exactly one of `fixed` or `exponential`.
+An overlay that names the other variant replaces the base's backoff (including
+the default `fixed: {delay_ms: 100}` of a base that sets only other retry
+fields); one that names the base's own variant deep-merges into it, so it can
+change a single delay. Naming both variants is an error.
+
 ## Plugin configs and proxy associations
 
 A `PluginConfig` with `scope: proxy` and a `proxy_id` automatically adds
@@ -305,6 +311,12 @@ A proxy with no `backend_scheme` and no `listen_port` is assembled as `https`,
 matching how the gateway stores it; otherwise it would show as modified on
 every diff. Stream proxies (`listen_port` set) are not defaulted: the gateway
 rejects a stream proxy with no scheme, and guessing would hide that error.
+
+A `udp` or `dtls` proxy with no `udp_max_response_amplification_factor` is
+assembled with `8.0`, the bound the gateway stores for it (Edge's
+`DEFAULT_UDP_AMPLIFICATION_FACTOR`); otherwise it would show as modified on
+every diff. An explicit value, including `0` (unlimited), is kept as written.
+Other schemes leave the field unset.
 
 HTTP-family proxies may set `allow_path_parameters: true` to accept RFC 3986
 `;` path parameters (matrix parameters) in request paths. The default is

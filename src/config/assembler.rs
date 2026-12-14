@@ -63,7 +63,9 @@ impl AssembledOutput {
 /// loader warns when an explicit value differs from the directory
 /// ([`super::loader::namespace_mismatch_warning`]). Then canonicalizes consumer credentials via
 /// [`normalize_consumer_credentials`] and proxy backend schemes via
-/// [`normalize_proxy_backend_schemes`], then derives proxy-scoped plugin
+/// [`normalize_proxy_backend_schemes`], fills the gateway's UDP/DTLS
+/// amplification default via [`normalize_udp_amplification_defaults`], then
+/// derives proxy-scoped plugin
 /// associations via [`normalize_proxy_plugin_associations`]. Mesh fragments
 /// are merged by [`merge_mesh_fragments`].
 pub fn assemble(resources: Vec<(String, Resource)>) -> crate::error::Result<AssembledOutput> {
@@ -153,6 +155,7 @@ pub fn assemble_with_namespace_filter(
 
     normalize_consumer_credentials(&mut config);
     normalize_proxy_backend_schemes(&mut config);
+    normalize_udp_amplification_defaults(&mut config);
     normalize_proxy_plugin_associations(&mut config);
 
     Ok(AssembledOutput {
@@ -533,6 +536,38 @@ pub fn normalize_proxy_backend_schemes(config: &mut GatewayConfig) {
     for proxy in config.proxies.iter_mut() {
         if proxy.backend_scheme.is_none() && !crate::plugin_catalog::is_stream_proxy(proxy) {
             proxy.backend_scheme = Some(BackendScheme::Https);
+        }
+    }
+}
+
+/// The response amplification budget ferrum-edge stores for a UDP or DTLS
+/// proxy that names none: `DEFAULT_UDP_AMPLIFICATION_FACTOR` in Edge's
+/// `src/udp_amplification.rs` (8.0 at the pinned v1.1.0 and at v1.1.1).
+pub const EDGE_DEFAULT_UDP_AMPLIFICATION_FACTOR: f32 = 8.0;
+
+/// Give every UDP or DTLS proxy that omits
+/// `udp_max_response_amplification_factor` the value the gateway will store.
+///
+/// ferrum-edge's `Proxy::normalize_fields` (`src/config/types.rs`) runs on every
+/// write and sets the factor to [`EDGE_DEFAULT_UDP_AMPLIFICATION_FACTOR`] when
+/// the proxy's dispatch kind is UDP (`backend_scheme` `udp` or `dtls`) and the
+/// field is unset, so `GET /backup` returns `8.0`. Without mirroring that here,
+/// `compare_fields` sees desired `null` versus live `8.0` and reports a Modify
+/// on every run, `apply` rewrites the proxy every time, and
+/// `diff --exit-on-drift` never exits 0 (#848).
+///
+/// An explicit value, including the `0` "unlimited" sentinel, is kept as
+/// written. Other schemes are untouched: the gateway leaves them `None`.
+/// Idempotent.
+pub fn normalize_udp_amplification_defaults(config: &mut GatewayConfig) {
+    for proxy in config.proxies.iter_mut() {
+        if matches!(
+            proxy.backend_scheme,
+            Some(BackendScheme::Udp) | Some(BackendScheme::Dtls)
+        ) && proxy.udp_max_response_amplification_factor.is_none()
+        {
+            proxy.udp_max_response_amplification_factor =
+                Some(EDGE_DEFAULT_UDP_AMPLIFICATION_FACTOR);
         }
     }
 }
@@ -967,6 +1002,11 @@ fn deep_merge_values(
     use serde_json::Value;
 
     match (base, overlay) {
+        (Value::Object(base_map), Value::Object(overlay_map))
+            if switches_backoff_variant(path, kind, &base_map, &overlay_map) =>
+        {
+            Value::Object(overlay_map)
+        }
         (Value::Object(mut base_map), Value::Object(overlay_map)) => {
             for (key, overlay_val) in overlay_map {
                 path.push(key.clone());
@@ -987,6 +1027,42 @@ fn deep_merge_values(
             }
         }
         (_, overlay) => overlay,
+    }
+}
+
+/// The variants of a Proxy's `spec.retry.backoff` ([`super::schema::BackoffStrategy`]),
+/// as the one-key map JSON and repository files carry (the YAML tag form loads
+/// as the same map).
+const BACKOFF_VARIANTS: [&str; 2] = ["fixed", "exponential"];
+
+/// Whether an overlay's Proxy `spec.retry.backoff` selects the other variant
+/// than the base, in which case it replaces the base value instead of
+/// deep-merging into it (#845).
+///
+/// The variants are mutually exclusive keys. The base is serialized after
+/// serde defaults, so even a base that only sets `retry.max_retries` carries
+/// `{"fixed": {"delay_ms": 100}}`; merging `{"exponential": {...}}` into that
+/// kept both keys and the strict reload refused the merged resource. An
+/// overlay that names the base's own variant still deep-merges (so it can
+/// change one delay), and one that names both variants is left to the strict
+/// reload to refuse.
+fn switches_backoff_variant(
+    path: &[String],
+    kind: &'static str,
+    base: &serde_json::Map<String, serde_json::Value>,
+    overlay: &serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    if kind != "Proxy"
+        || !matches!(path, [spec, retry, backoff] if spec == "spec" && retry == "retry" && backoff == "backoff")
+    {
+        return false;
+    }
+    let mut keys = overlay.keys();
+    match (keys.next(), keys.next()) {
+        (Some(variant), None) => {
+            BACKOFF_VARIANTS.contains(&variant.as_str()) && !base.contains_key(variant)
+        }
+        _ => false,
     }
 }
 

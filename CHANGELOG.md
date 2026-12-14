@@ -28,6 +28,22 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   macOS and Linux ARM64 builds are never in the Linux x86_64 allowlist. Before
   this, any executable passed both validator checks.
 
+- A `udp` or `dtls` proxy that omits `udp_max_response_amplification_factor`
+  now converges (#848). Ferrum Edge stores `8.0` for it on every write, so
+  `plan`, `review` and `diff` showed `MODIFY` (`8.0 -> null`) on every run,
+  `apply` rewrote the proxy each time and `diff --exit-on-drift` always exited
+  2. The assembler now fills in the gateway default, as it already does for an
+  omitted HTTP-family `backend_scheme`; an explicit value, including `0`, is
+  kept.
+
+- A Proxy overlay can switch `spec.retry.backoff` between `fixed` and
+  `exponential` (#845). The base was merged after serde defaults, so even a
+  base that set only `retry.max_retries` carried `fixed`, and an overlay
+  naming `exponential` (map or `!exponential` tag form) kept both variants;
+  the merged resource was refused with `invalid resource spec`. An overlay
+  that names the other variant now replaces the backoff; one that names the
+  same variant still deep-merges, and one that names both is still refused.
+
 - Mesh validation no longer runs only under Edge's default namespace `ferrum`
   (#847). Edge's mesh validator fails a document whose resources all fall
   outside the active namespace, so a mesh kept only in another namespace (or
