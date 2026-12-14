@@ -1030,29 +1030,33 @@ class RunbookTests(unittest.TestCase):
         import shutil
         import subprocess
 
-        with tempfile.TemporaryDirectory() as directory:
-            copy = Path(directory) / "archive"
-            (copy / "tests/lifecycle").mkdir(parents=True)
-            shutil.copy(ROOT / "tests/lifecycle/run.sh", copy / "tests/lifecycle/run.sh")
-            env = {
-                key: value
-                for key, value in os.environ.items()
-                if key not in ("GITHUB_SHA", "GIT_DIR", "GIT_WORK_TREE")
-            }
-            env["GIT_CEILING_DIRECTORIES"] = directory
-            env["FERRUM_EDGE_BINARY_PATH"] = str(Path(directory) / "no-such-gateway")
-            finished = subprocess.run(
-                ["bash", str(copy / "tests/lifecycle/run.sh")],
-                env=env,
-                cwd=directory,
-                check=False,
-                text=True,
-                capture_output=True,
-                timeout=60,
-            )
-        self.assertNotEqual(finished.returncode, 0)
-        self.assertIn("Cannot determine the GitForgeOps revision", finished.stderr)
-        self.assertNotIn("gateway binary is not on PATH", finished.stderr)
+        # A GITHUB_SHA that seal would refuse (abbreviated) stops it too.
+        for github_sha in (None, "abc1234"):
+            with self.subTest(github_sha=github_sha), tempfile.TemporaryDirectory() as directory:
+                copy = Path(directory) / "archive"
+                (copy / "tests/lifecycle").mkdir(parents=True)
+                shutil.copy(ROOT / "tests/lifecycle/run.sh", copy / "tests/lifecycle/run.sh")
+                env = {
+                    key: value
+                    for key, value in os.environ.items()
+                    if key not in ("GITHUB_SHA", "GIT_DIR", "GIT_WORK_TREE")
+                }
+                if github_sha is not None:
+                    env["GITHUB_SHA"] = github_sha
+                env["GIT_CEILING_DIRECTORIES"] = directory
+                env["FERRUM_EDGE_BINARY_PATH"] = str(Path(directory) / "no-such-gateway")
+                finished = subprocess.run(
+                    ["bash", str(copy / "tests/lifecycle/run.sh")],
+                    env=env,
+                    cwd=directory,
+                    check=False,
+                    text=True,
+                    capture_output=True,
+                    timeout=60,
+                )
+                self.assertNotEqual(finished.returncode, 0)
+                self.assertIn("Cannot determine the GitForgeOps revision", finished.stderr)
+                self.assertNotIn("gateway binary is not on PATH", finished.stderr)
 
     def test_the_runner_redacts_the_gateway_log_before_printing_it(self):
         runner = (ROOT / "tests/lifecycle/run.sh").read_text(encoding="utf-8")

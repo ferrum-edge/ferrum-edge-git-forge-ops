@@ -488,10 +488,13 @@ def blockers(
 
 
 def render(result: dict) -> str:
+    revision = result.get("gitforgeops_revision") or (
+        "MISSING (sealed without a revision)" if result.get("sealed_at") else "UNSEALED"
+    )
     lines = [
         "## GitForgeOps lifecycle acceptance",
         "",
-        f"- revision: `{result.get('gitforgeops_revision') or 'UNSEALED'}`",
+        f"- revision: `{revision}`",
         f"- gateway build: `{result.get('gateway_build') or 'unknown'}`",
         f"- sealed at: `{result.get('sealed_at') or 'never'}`",
     ]

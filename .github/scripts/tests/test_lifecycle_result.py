@@ -91,6 +91,9 @@ class CertificationTests(unittest.TestCase):
             found,
         )
         self.assertFalse(any("did not finish" in reason for reason in found), found)
+        rendered = lifecycle_result.render(result)
+        self.assertIn("sealed without a revision", rendered)
+        self.assertNotIn("UNSEALED", rendered)
 
     def test_seal_refuses_an_empty_or_abbreviated_revision(self):
         for revision in ("", "   ", "a" * 7, "A" * 40, "g" * 40, "a" * 41):

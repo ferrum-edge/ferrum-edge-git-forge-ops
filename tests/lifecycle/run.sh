@@ -44,7 +44,10 @@ REVISION="${GITHUB_SHA:-}"
 if [ -z "$REVISION" ]; then
   REVISION="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null)" || REVISION=""
 fi
-[ -n "$REVISION" ] || {
+# The same shape `lifecycle_result.py seal` accepts (a full SHA-1 or SHA-256
+# object name), checked here so a bad GITHUB_SHA stops the run before it starts
+# rather than after the whole suite.
+[[ "$REVISION" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || {
   echo "::error::Cannot determine the GitForgeOps revision to seal the result" \
        "for. Run from a git checkout, or set GITHUB_SHA to the full commit SHA" \
        "of the tree under test." >&2
