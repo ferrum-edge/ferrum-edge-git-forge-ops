@@ -35,6 +35,7 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   2. The assembler now fills in the gateway default, as it already does for an
   omitted HTTP-family `backend_scheme`; an explicit value, including `0`, is
   kept.
+
 - A Proxy overlay can switch `spec.retry.backoff` between `fixed` and
   `exponential` (#845). The base was merged after serde defaults, so even a
   base that set only `retry.max_retries` carried `fixed`, and an overlay
