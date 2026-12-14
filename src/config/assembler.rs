@@ -57,8 +57,11 @@ impl AssembledOutput {
 /// mesh document.
 ///
 /// Sets each gateway resource's `namespace` field to the directory-inferred
-/// namespace, unless the spec already has a non-default namespace explicitly
-/// set, then canonicalizes consumer credentials via
+/// namespace when the spec's value is `ferrum`, which is both the serde
+/// default for an omitted field and what an explicit `namespace: ferrum`
+/// reads as. Any other explicit `namespace` wins over the directory. The
+/// loader warns when an explicit value differs from the directory
+/// ([`super::loader::namespace_mismatch_warning`]). Then canonicalizes consumer credentials via
 /// [`normalize_consumer_credentials`] and proxy backend schemes via
 /// [`normalize_proxy_backend_schemes`], then derives proxy-scoped plugin
 /// associations via [`normalize_proxy_plugin_associations`]. Mesh fragments
