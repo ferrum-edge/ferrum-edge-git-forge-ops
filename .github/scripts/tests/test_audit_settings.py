@@ -1745,6 +1745,49 @@ class TemplateRepositoryAuditTests(unittest.TestCase):
         self.assertIn("at least one bypass actor", rendered)
         self.assertIn("missing required status checks", rendered)
 
+    def test_template_mode_still_rejects_an_always_on_bypass_that_is_not_an_app(self):
+        # #843: template mode skipped the whole bypass block, so an
+        # OrganizationAdmin, user, team or role always-bypass passed.
+        for actor in (
+            {"actor_type": "OrganizationAdmin", "actor_id": None, "bypass_mode": "always"},
+            {"actor_type": "User", "actor_id": 1, "bypass_mode": "always"},
+            {"actor_type": "Team", "actor_id": 2, "bypass_mode": "always"},
+            {"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always"},
+            {"actor_type": "User", "actor_id": 1, "bypass_mode": "exempt"},
+        ):
+            with self.subTest(actor=actor):
+                responses = self.template_responses()
+                for ruleset in ("7", "9"):
+                    responses[f"repos/acme/repo/rulesets/{ruleset}"]["bypass_actors"] = [
+                        {"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "pull_request"},
+                        actor,
+                    ]
+                audit = self.run_audit(responses, template_repo=True)
+                self.assertTrue(
+                    any("always-on bypass" in item for item in audit.violations),
+                    audit.violations,
+                )
+
+    def test_template_mode_accepts_an_app_or_pull_request_mode_bypass(self):
+        responses = self.template_responses()
+        for ruleset in ("7", "9"):
+            responses[f"repos/acme/repo/rulesets/{ruleset}"]["bypass_actors"] = [
+                {"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "pull_request"},
+                {"actor_type": "Team", "actor_id": 2, "bypass_mode": "pull_request"},
+                {"actor_type": "Integration", "actor_id": 99, "bypass_mode": "always"},
+            ]
+        audit = self.run_audit(responses, template_repo=True)
+        self.assertEqual(audit.violations, [])
+
+    def test_template_mode_refuses_unreadable_bypass_actors(self):
+        responses = self.template_responses()
+        responses["repos/acme/repo/rulesets/7"]["bypass_actors"] = "not a list"
+        audit = self.run_audit(responses, template_repo=True)
+        self.assertTrue(
+            any("bypass actors are unreadable" in item for item in audit.violations),
+            audit.violations,
+        )
+
     def test_template_mode_still_audits_a_listed_environment(self):
         responses = self.template_responses()
         responses["repos/acme/repo/environments?per_page=100"] = [

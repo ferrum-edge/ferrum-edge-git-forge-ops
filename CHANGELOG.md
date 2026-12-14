@@ -38,6 +38,14 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   gateway accepts only `enforce`, `monitor` or `disabled` (case-sensitive),
   and point at `config.mode`.
 
+- The settings audit in template mode (`--template-repo` /
+  `GITFORGEOPS_TEMPLATE_REPO=true`) checks the `main` ruleset's bypass list
+  again (#843). It skipped the whole check, so an always-on bypass for a user,
+  team, role or `OrganizationAdmin` passed although the launch-controls guide
+  says any always-on bypass that is not an App fails. Template mode now drops
+  only the requirement that the bypass be the state-writer App;
+  pull-request-mode actors (the template's admin role) are still allowed.
+
 ### Security
 
 - Cover the Trivy image finding CVE-2026-136270 (HIGH, glibc privilege

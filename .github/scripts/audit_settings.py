@@ -173,7 +173,8 @@ MONITORING_MAX_AGE_HOURS = 48
 # audited there; everything else is, including any environment that is listed.
 TEMPLATE_SKIPPED_CONTROLS = (
     "template repository mode: state-writer App bypass on the default-branch "
-    "ruleset is not audited (a template never commits an ownership ledger)",
+    "ruleset is not audited (a template never commits an ownership ledger); "
+    "an always-on bypass that is not an App still fails",
     "template repository mode: the at-least-one-protected-environment "
     "requirement is not audited (a template has no deployment target)",
     "template repository mode: unattended drift monitoring coverage (a recent "
@@ -373,7 +374,34 @@ def audit_main_ruleset(
                 f"(integration_id {GITHUB_ACTIONS_APP_ID})"
             )
 
-    if not template_repo:
+    if template_repo:
+        # Template mode drops only the requirement that the bypass be the
+        # state-writer App. An always-on bypass that is not an App is still a
+        # violation (docs/github-launch-controls.md §5): it can push to `main`
+        # past every required check. Pull-request-mode actors (the template's
+        # admin role) stay allowed; any other mode is treated as always-on.
+        bypasses = ruleset.get("bypass_actors", [])
+        readable = isinstance(bypasses, list) and all(
+            isinstance(bypass, dict) for bypass in bypasses
+        )
+        audit.require(
+            readable,
+            "main ruleset bypass actors are unreadable",
+            f"bypass actors: {bypasses!r}",
+        )
+        if readable:
+            standing = sorted(
+                (str(bypass.get("actor_type")), str(bypass.get("actor_id")), str(bypass.get("bypass_mode")))
+                for bypass in bypasses
+                if bypass.get("bypass_mode") != "pull_request"
+                and bypass.get("actor_type") != "Integration"
+            )
+            audit.require(
+                not standing,
+                "main ruleset must not grant an always-on bypass to anything but "
+                f"an App, even in template mode: {standing}",
+            )
+    else:
         bypasses = ruleset.get("bypass_actors", [])
         audit.require(
             len(bypasses) == 1,
