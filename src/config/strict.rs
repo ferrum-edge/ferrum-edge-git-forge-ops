@@ -223,25 +223,15 @@ pub(crate) fn yaml_file_value(
     })
 }
 
-/// Parse one YAML resource without letting Serde's internally-tagged enum
-/// buffering hide ignored fields.
+/// Strictly deserialize a complete resource wrapper (one YAML resource file
+/// parsed by [`yaml_file_value`], or a fully merged overlay document) without
+/// letting Serde's internally-tagged enum buffering hide ignored fields.
 ///
 /// We validate the small wrapper (`kind`, `spec`, optional mesh `id`)
 /// ourselves, then deserialize `spec` directly into its concrete type through
 /// `serde_ignored`. Direct concrete deserialization is important:
 /// `#[serde(tag = "kind")]` buffers enum contents before the ignored-field
 /// adapter sees them, which would recreate the original silent-drop bug.
-pub(crate) fn resource_from_yaml(
-    contents: &str,
-    path: &Path,
-    options: LoadOptions,
-) -> crate::error::Result<Resource> {
-    let value = yaml_file_value(contents, path)?;
-    resource_from_json_value(value, path, options)
-}
-
-/// Strictly deserialize a complete resource wrapper, including a fully merged
-/// overlay document.
 pub(crate) fn resource_from_json_value(
     value: serde_json::Value,
     source_path: &Path,

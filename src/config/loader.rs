@@ -5,6 +5,7 @@ use walkdir::WalkDir;
 
 use super::schema::Resource;
 use super::strict::{self, LoadOptions};
+use crate::diagnostics::{safe_line, safe_path};
 
 /// Walk `resources/<namespace>/` directories and parse each `.yaml`/`.yml` file
 /// as a `Resource`. Returns `(namespace, Resource)` pairs.
@@ -31,6 +32,13 @@ use super::strict::{self, LoadOptions};
 /// entry. A mesh fragment with no explicit `id` is named after its file stem
 /// so overlays have something stable to target, and two fragments with the
 /// same name in one namespace are rejected, naming both files.
+///
+/// A Proxy, Consumer, Upstream or PluginConfig may also state
+/// `spec.namespace`. [`super::assemble`] keeps any value except `ferrum` and
+/// replaces `ferrum`, which is also what an omitted field deserializes to,
+/// with the directory namespace. When the file states a namespace that
+/// differs from its directory, the loader warns on stderr and says which one
+/// wins (#844); placement itself is unchanged.
 pub fn load_resources(resources_dir: &Path) -> crate::error::Result<Vec<(String, Resource)>> {
     load_resources_with_options(resources_dir, LoadOptions::STRICT)
 }
@@ -185,13 +193,31 @@ pub fn load_resources_with_options(
             for path in paths {
                 let contents = super::repo_file::read_tree_file(&path)?;
 
-                let mut resource = strict::resource_from_yaml(&contents, &path, options)?;
+                // Read the stated namespace from the YAML itself: after
+                // deserialization an explicit `ferrum` and an omitted field
+                // are the same string.
+                let value = strict::yaml_file_value(&contents, &path)?;
+                let stated_namespace = value
+                    .get("spec")
+                    .and_then(|spec| spec.get("namespace"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string);
+                let mut resource = strict::resource_from_json_value(value, &path, options)?;
                 let declared_kind = strict::resource_kind(&resource);
                 if declared_kind != expected_kind {
                     return Err(crate::error::Error::Config(format!(
                         "resource file {} declares kind {declared_kind:?} but is under {subdir}/ ({expected_kind})",
                         path.display()
                     )));
+                }
+
+                if !matches!(resource, Resource::MeshConfig { .. }) {
+                    if let Some(stated) = stated_namespace.as_deref() {
+                        if let Some(warning) = namespace_mismatch_warning(&namespace, stated) {
+                            // stderr, never stdout: `export` writes YAML there.
+                            crate::eoutln!("Warning: {}: {}", safe_path(&path), safe_line(warning));
+                        }
+                    }
                 }
 
                 // Mesh fragments have no id inside the mesh schema, so an
@@ -240,4 +266,32 @@ pub fn load_resources_with_options(
     }
 
     Ok(results)
+}
+
+/// The warning for a gateway resource whose explicit `spec.namespace` differs
+/// from the namespace its directory implies, naming the namespace it is
+/// deployed to. `None` when they agree.
+///
+/// Mirrors [`super::assemble`]: an explicit `ferrum` is indistinguishable
+/// from an omitted field there, so the directory wins; any other explicit
+/// value wins over the directory.
+pub fn namespace_mismatch_warning(directory: &str, stated: &str) -> Option<String> {
+    if stated == directory {
+        return None;
+    }
+    Some(if stated == "ferrum" {
+        format!(
+            "spec.namespace is 'ferrum' but the file is under resources/{directory}/; the \
+             directory wins and the resource is deployed to namespace '{directory}', because an \
+             explicit 'ferrum' is treated like an omitted field. Move the file to \
+             resources/ferrum/ to deploy it there, or remove spec.namespace."
+        )
+    } else {
+        format!(
+            "spec.namespace '{stated}' differs from the directory resources/{directory}/; the \
+             explicit namespace wins and the resource is deployed to namespace '{stated}', not \
+             '{directory}'. Move the file to resources/{stated}/, or remove spec.namespace to \
+             deploy it to '{directory}'."
+        )
+    })
 }

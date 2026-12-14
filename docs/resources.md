@@ -34,9 +34,26 @@ assembled/                       # file-mode output, written by CI
   staging.json
 ```
 
-The directory under `resources/` is the resource's namespace. One pull request
-may add, change or delete any number of resources across any number of
-namespaces and kinds. Apply groups the work by namespace: each namespace gets
+The directory under `resources/` is the resource's namespace, unless the spec
+states a different one. A Proxy, Consumer, Upstream or PluginConfig may set
+`spec.namespace`; leave it out, or make it equal the directory name:
+
+- Omitted, or equal to the directory: the resource is in the directory's
+  namespace.
+- `namespace: ferrum` under another directory: the **directory wins**. An
+  explicit `ferrum` reads the same as an omitted field, so the resource is
+  deployed to the directory's namespace.
+- Any other value that differs from the directory: the **explicit value wins**,
+  and the resource is deployed to that namespace, not the directory's. Review
+  routing by directory (for example per-namespace CODEOWNERS) does not see
+  that.
+
+Both mismatches print a `Warning:` on stderr naming the file and the namespace
+the resource is deployed to. Move the file to `resources/<namespace>/` to make
+the two agree.
+
+One pull request may add, change or delete any number of resources across any
+number of namespaces and kinds. Apply groups the work by namespace: each namespace gets
 its own `X-Ferrum-Namespace` header, and a failure in `team-alpha` does not
 block `team-beta`.
 

@@ -61,6 +61,14 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   only the requirement that the bypass be the state-writer App;
   pull-request-mode actors (the template's admin role) are still allowed.
 
+- A gateway resource whose explicit `spec.namespace` differs from its
+  `resources/<namespace>/` directory now gets a `Warning:` on stderr naming
+  the file and the namespace it is deployed to (#844). Placement is
+  unchanged: an explicit `namespace: ferrum` is still re-homed to the
+  directory, because it reads the same as an omitted field, while any other
+  explicit value still wins over the directory. Before, both cases were
+  silent, and `docs/resources.md` said the directory always decides.
+
 ### Security
 
 - Cover the Trivy image finding CVE-2026-136270 (HIGH, glibc privilege

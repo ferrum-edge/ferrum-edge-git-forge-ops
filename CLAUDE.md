@@ -188,7 +188,12 @@ resources/<ns>/{proxies,consumers,upstreams,plugins,mesh}/*.yaml
   → loader::load_resources    kind-tagged Resource enum, incl. MeshConfig
   → overlays/<env>/...        apply_overlay object deep-merge (see Overlays)
   → assembler::assemble       AssembledOutput { gateway, mesh }; namespace
-                              inference; merge_mesh_fragments;
+                              inference (spec.namespace `ferrum`, the serde
+                              default, → directory; any other explicit value
+                              wins; the loader warns on stderr when an
+                              explicit value differs from the directory,
+                              read from the raw YAML, #844);
+                              merge_mesh_fragments;
                               normalize_proxy_backend_schemes (omitted scheme
                               → https on non-stream proxies, as Edge stores it);
                               normalize_consumer_credentials (object → array);
