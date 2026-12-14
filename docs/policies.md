@@ -189,7 +189,9 @@ name the plugin, never its configuration.
 
 Flags a `waf` plugin that is attached but not blocking: `mode` other than
 `enforce`, a rule pack left entirely at `monitor`, or
-`on_body_too_large: skip`. A custom rule's effective action follows the
+`on_body_too_large: skip`. A `mode` the gateway does not accept (anything but
+exactly `enforce`, `monitor` or `disabled`) is reported as unrecognised, with
+the configured value, rather than as `enforce`. A custom rule's effective action follows the
 gateway: an omitted action defaults to the plugin `mode`, then
 `rule_overrides.<id>.action` and `rule_modes.<id>` replace it; a rule that ends
 up `disabled`, or above `paranoia_level` without `rule_modes.<id>: enforce`,

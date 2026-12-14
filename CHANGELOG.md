@@ -31,6 +31,13 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   incrementally added ones, so overlapping patterns must not rely on order
   there.
 
+- The security audit and the `waf_enforcement` policy rule no longer describe
+  a `waf` plugin whose `mode` the gateway does not accept (for example
+  `detect`, `Monitor` or a non-string) as `mode: enforce` with advice to set
+  `default_rule_action` (#840). They now name the configured value, say the
+  gateway accepts only `enforce`, `monitor` or `disabled` (case-sensitive),
+  and point at `config.mode`.
+
 ### Security
 
 - Cover the Trivy image finding CVE-2026-136270 (HIGH, glibc privilege
