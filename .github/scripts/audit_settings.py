@@ -380,7 +380,9 @@ def audit_main_ruleset(
         # violation (docs/github-launch-controls.md §5): it can push to `main`
         # past every required check. Pull-request-mode actors (the template's
         # admin role) stay allowed; any other mode is treated as always-on.
-        bypasses = ruleset.get("bypass_actors", [])
+        # GitHub omits `bypass_actors` for a token that may not see them, so
+        # an absent field is unreadable, never an empty list.
+        bypasses = ruleset.get("bypass_actors")
         readable = isinstance(bypasses, list) and all(
             isinstance(bypass, dict) for bypass in bypasses
         )

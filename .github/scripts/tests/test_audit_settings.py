@@ -1780,13 +1780,19 @@ class TemplateRepositoryAuditTests(unittest.TestCase):
         self.assertEqual(audit.violations, [])
 
     def test_template_mode_refuses_unreadable_bypass_actors(self):
-        responses = self.template_responses()
-        responses["repos/acme/repo/rulesets/7"]["bypass_actors"] = "not a list"
-        audit = self.run_audit(responses, template_repo=True)
-        self.assertTrue(
-            any("bypass actors are unreadable" in item for item in audit.violations),
-            audit.violations,
-        )
+        # GitHub omits the field for a token that cannot see it.
+        for broken in ("not a list", [None], "missing"):
+            with self.subTest(bypass_actors=broken):
+                responses = self.template_responses()
+                if broken == "missing":
+                    del responses["repos/acme/repo/rulesets/7"]["bypass_actors"]
+                else:
+                    responses["repos/acme/repo/rulesets/7"]["bypass_actors"] = broken
+                audit = self.run_audit(responses, template_repo=True)
+                self.assertTrue(
+                    any("bypass actors are unreadable" in item for item in audit.violations),
+                    audit.violations,
+                )
 
     def test_template_mode_still_audits_a_listed_environment(self):
         responses = self.template_responses()
