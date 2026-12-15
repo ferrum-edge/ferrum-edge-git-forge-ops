@@ -891,7 +891,7 @@ fn edge_database_unavailable_refusal_is_replayed_and_stops_every_mutation_kind()
 
 /// Answer exactly one request, then stop listening before replying, so every
 /// later attempt fails to connect and sends nothing.
-fn serve_one_then_refuse(status: u16, body: &'static str) -> String {
+fn serve_one_then_refuse(status: u16, body: &'static [u8]) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     std::thread::spawn(move || {
@@ -916,10 +916,11 @@ fn serve_one_then_refuse(status: u16, body: &'static str) -> String {
         write!(
             stream,
             "HTTP/1.1 {status} STUB\r\ncontent-type: application/json\r\nconnection: close\r\n\
-             retry-after: 0\r\ncontent-length: {}\r\n\r\n{body}",
+             retry-after: 0\r\ncontent-length: {}\r\n\r\n",
             body.len()
         )
         .unwrap();
+        stream.write_all(body).unwrap();
     });
     format!("http://{addr}")
 }
@@ -930,7 +931,10 @@ async fn a_refused_create_whose_retries_cannot_connect_is_still_a_refusal() {
     // nothing, so the create is still known not to have been written. It is
     // the run-stopping refusal, not an ambiguous transport failure.
     let mut env = base_env();
-    env.gateway_url = Some(serve_one_then_refuse(503, DATABASE_UNAVAILABLE_GATE));
+    env.gateway_url = Some(serve_one_then_refuse(
+        503,
+        DATABASE_UNAVAILABLE_GATE.as_bytes(),
+    ));
     env.gateway_request_timeout_secs = 5;
     env.gateway_max_retries = 2;
     let client = AdminClient::new_scoped(&env, TEST_NAMESPACES).unwrap();
@@ -949,7 +953,7 @@ async fn a_refused_create_whose_retries_cannot_connect_is_still_a_refusal() {
 
     // Any other answer before the connect failures proves nothing.
     let mut env = base_env();
-    env.gateway_url = Some(serve_one_then_refuse(503, r#"{"error":"response lost"}"#));
+    env.gateway_url = Some(serve_one_then_refuse(503, br#"{"error":"response lost"}"#));
     env.gateway_request_timeout_secs = 5;
     env.gateway_max_retries = 2;
     let client = AdminClient::new_scoped(&env, TEST_NAMESPACES).unwrap();
@@ -957,6 +961,26 @@ async fn a_refused_create_whose_retries_cannot_connect_is_still_a_refusal() {
         client.create_upstream(&upstream, "team-alpha").await,
         Err(gitforgeops::error::Error::ApiError { status: 503, .. })
     ));
+
+    // Bytes that are not valid UTF-8 decode lossily into the refusal's shape,
+    // but cannot prove it: the create is not replayed (a replay would meet
+    // the closed listener and end in a transport error) and is not called
+    // unwritten.
+    let mut env = base_env();
+    env.gateway_url = Some(serve_one_then_refuse(
+        503,
+        b"{\"error\":\"\xff\",\"failure_class\":\"connectivity\"}",
+    ));
+    env.gateway_request_timeout_secs = 5;
+    env.gateway_max_retries = 2;
+    let client = AdminClient::new_scoped(&env, TEST_NAMESPACES).unwrap();
+    match client.create_upstream(&upstream, "team-alpha").await {
+        Err(gitforgeops::error::Error::ApiError {
+            status: 503,
+            message,
+        }) => assert!(!message.contains("nothing was written"), "{message}"),
+        other => panic!("expected ApiError 503, got {other:?}"),
+    }
 }
 
 #[test]

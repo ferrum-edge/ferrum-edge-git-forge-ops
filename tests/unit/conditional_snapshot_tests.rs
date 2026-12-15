@@ -1758,6 +1758,39 @@ async fn a_write_refused_after_another_answer_is_not_called_unwritten() {
         "{error:?}"
     );
     assert_eq!(requests.lock().unwrap().len(), 2);
+
+    // A 412 after the gate's refusal answers this run's only write attempt,
+    // so it is not a refusal caused by our own earlier commit. After a 502 it
+    // may be.
+    for (first, after_retry) in [(503, false), (502, true)] {
+        let refusal = gate.clone();
+        let (client, _) = gateway(move |_, position| {
+            if position == 0 {
+                let body = if first == 503 {
+                    refusal.clone()
+                } else {
+                    json!({"error": "response lost"}).to_string()
+                };
+                (first, body, retry_now())
+            } else {
+                (
+                    412,
+                    json!({"error": "precondition failed"}).to_string(),
+                    vec![],
+                )
+            }
+        });
+        match client
+            .update_if_match("Consumer", "c1", &consumer(), NS, ROW_TAG, None)
+            .await
+            .unwrap()
+        {
+            gitforgeops::http_client::ConditionalUpdate::Refused(refusal) => {
+                assert_eq!(refusal.after_retry, after_retry, "first={first}");
+            }
+            other => panic!("first={first}: expected a 412 refusal, got {other:?}"),
+        }
+    }
 }
 
 #[tokio::test]

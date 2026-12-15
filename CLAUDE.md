@@ -573,8 +573,9 @@ namespace payload is built before the first mutation.
   later connect failures keep it as the outcome. If it outlasts the retries, a
   create, batch, PUT or DELETE is the run-stopping `GatewayReadOnly`
   (`DATABASE_UNAVAILABLE_REFUSAL`), never ambiguous, unless an earlier attempt
-  got another answer (`RawResponse::earlier_answer_may_have_written`; then an
-  ordinary per-resource `ApiError`). A restore keeps its per-namespace mapping. Any other ambiguous outcome
+  got another answer or the body was not valid UTF-8 (then an ordinary
+  `ApiError`). A precommit refusal never marks a response `retried`, so a later
+  `412` is not credited to this run's own write. A restore keeps its per-namespace mapping. Any other ambiguous outcome
   is checked against an authoritative (non-cached) backup (`LiveMatch`):
   - **exact** row live → an idempotent PUT declares repository ownership and the
     create is recorded (conditional on a tagged read taken before the backup);

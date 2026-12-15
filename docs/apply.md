@@ -64,8 +64,8 @@ Retried:
 - HTTP 503 with Ferrum Edge's precommit `failure_class: connectivity` and no
   other field besides `error` (no `applied`, `reason`, `rollback`,
   `restore_errors`, `api_specs_at_risk`, `confirmation_required`, or any field
-  this build does not model), on **every** mutation, creates and
-  `POST /batch` included. Edge's admin write gate returns this
+  this build does not model) and a valid UTF-8 body, on **every** mutation,
+  creates and `POST /batch` included. Edge's admin write gate returns this
   body, before any handler runs, to every config-database mutation for as long
   as the database is marked unavailable after a failed poll, and `/restore`
   returns it for its own pre-delete aborts, so nothing was written. The

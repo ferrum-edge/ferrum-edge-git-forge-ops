@@ -619,11 +619,9 @@ impl AdminClient {
         let max_attempts = self.max_retries.saturating_add(1);
         // Set once an attempt got an HTTP response and was retried anyway: the
         // gateway saw that attempt, which may have committed a write. A retry
-        // after a connect error does not count; nothing was sent.
+        // after a connect error does not count, nor does one after Edge's
+        // precommit refusal: neither wrote anything.
         let mut answered_before = false;
-        // Set once a retried attempt got an answer other than Edge's
-        // precommit refusal: that attempt may have been applied.
-        let mut earlier_answer_may_have_written = false;
         // The most recent HTTP answer, kept for health reads and for Edge's
         // precommit refusal. A health read reports it if every later attempt
         // fails in transport, so "something answered" is not erased by a
@@ -682,7 +680,6 @@ impl AdminClient {
                         content_type,
                         evidence_headers_valid,
                         retried: answered_before,
-                        earlier_answer_may_have_written,
                     };
 
                     if is_success_status(status) {
@@ -705,6 +702,15 @@ impl AdminClient {
                             )
                         }
                         RetryPolicy::Standard => match ApiErrorBody::parse_mutation(&raw.body) {
+                            // Lossily decoded bytes cannot prove the gateway's
+                            // precommit refusal, so they cannot authorize
+                            // replaying a create.
+                            Ok(parsed)
+                                if !raw.body_utf8
+                                    && is_precommit_connectivity_refusal(status, &parsed) =>
+                            {
+                                (kind == RequestKind::Read, false)
+                            }
                             Ok(parsed) => (
                                 classify_retry(status, &parsed, kind) == RetryDecision::Retry,
                                 is_precommit_connectivity_refusal(status, &parsed),
@@ -721,9 +727,8 @@ impl AdminClient {
                         },
                     };
                     if retryable && attempt < max_attempts {
-                        answered_before = true;
                         if !precommit_refusal {
-                            earlier_answer_may_have_written = true;
+                            answered_before = true;
                         }
                         last_answer =
                             (policy == RetryPolicy::Health || precommit_refusal).then_some(raw);
@@ -772,8 +777,9 @@ impl AdminClient {
             resp.location.as_deref(),
             Some(self.gateway_url.as_str()),
         );
-        // "Nothing was written" holds only if no attempt got another answer.
-        if resp.earlier_answer_may_have_written
+        // "Nothing was written" holds only if no attempt got another answer
+        // and the refusal's bytes were read exactly.
+        if (resp.retried || !resp.body_utf8)
             && matches!(
                 &error,
                 crate::error::Error::GatewayReadOnly(reason)
@@ -782,7 +788,7 @@ impl AdminClient {
         {
             return Err(crate::error::Error::ApiError {
                 status: resp.status,
-                message: DATABASE_UNAVAILABLE_AFTER_EARLIER_ANSWER.to_string(),
+                message: DATABASE_UNAVAILABLE_UNPROVEN.to_string(),
             });
         }
         Err(error)
@@ -2047,15 +2053,14 @@ struct RawResponse {
     /// health document ([`not_ready_health`]).
     content_type: Option<String>,
     evidence_headers_valid: bool,
-    /// An earlier attempt got an HTTP response and was retried. A conditional
-    /// write answered `412` after that may have been refused because its own
-    /// earlier attempt committed.
+    /// An earlier attempt got an HTTP response that may have been applied and
+    /// was retried. A conditional write answered `412` after that may have
+    /// been refused because its own earlier attempt committed, and a later
+    /// precommit refusal cannot say nothing was written. Retries after connect
+    /// errors and after Edge's precommit refusal
+    /// ([`is_precommit_connectivity_refusal`]) leave it unset: those attempts
+    /// wrote nothing.
     retried: bool,
-    /// An earlier attempt got an HTTP answer other than Edge's precommit
-    /// refusal ([`is_precommit_connectivity_refusal`]), so it may have been
-    /// applied. Retries after connect errors and after that refusal leave it
-    /// unset: nothing was written by them.
-    earlier_answer_may_have_written: bool,
 }
 
 /// What kind of call is being made, for retry/error classification. `/restore`
@@ -2107,7 +2112,7 @@ pub struct ApiErrorBody {
     /// precommit refusal carries none, so a body that adds one (a `created`
     /// count, say) is not that refusal ([`is_precommit_connectivity_refusal`]).
     #[serde(flatten)]
-    pub(crate) unmodeled_fields: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+    pub unmodeled_fields: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
 }
 
 impl ApiErrorBody {
@@ -2240,12 +2245,13 @@ pub(crate) const DATABASE_UNAVAILABLE_REFUSAL: &str = "the gateway refused a con
      connectivity), so nothing was written. No further resources were attempted; re-run apply \
      once the gateway's database is reachable again.";
 /// The same refusal on a `PUT` or `DELETE` whose earlier attempt got another
-/// retryable answer (a `502`, say), which may have been applied. Not
-/// "nothing was written", so it stays an ordinary per-resource error.
-const DATABASE_UNAVAILABLE_AFTER_EARLIER_ANSWER: &str = "the gateway refused this config \
-     mutation because its config database is unavailable (HTTP 503, failure_class: \
-     connectivity), but an earlier attempt got another answer and may have been applied. The \
-     next run re-reads the gateway and reconciles it.";
+/// retryable answer (a `502`, say), which may have been applied, or whose
+/// bytes were not valid UTF-8. Not "nothing was written", so it stays an
+/// ordinary error (for a create, the ambiguous-outcome reconciliation).
+const DATABASE_UNAVAILABLE_UNPROVEN: &str = "the gateway answered HTTP 503 with failure_class: \
+     connectivity (its config database is unavailable), but an earlier attempt got another \
+     answer or the response was not valid UTF-8, so the write may have been applied. The next \
+     run re-reads the gateway and reconciles it.";
 
 /// `rollback` values after which the namespace may be partly cleared or
 /// partly restored. Edge 1.0 adds the two `503` values: another writer took
