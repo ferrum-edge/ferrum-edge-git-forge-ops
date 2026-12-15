@@ -2196,17 +2196,128 @@ fn rollback_left_prior_state(rollback: Option<&str>) -> bool {
 
 // GitForgeOps' own next step for the four `/restore` failures that have one.
 // `post_restore` withholds the gateway's text but keeps these
-// (`conditional::withhold_restore_error`); none carries response data.
+// (`conditional::withhold_restore_error`). None carries response data except
+// the data-integrity remedy's row identity, which is shown only in Edge's
+// checked form (`restore_integrity_row`).
 const API_SPECS_AT_RISK_REMEDY: &str = "API specs are managed through the admin API, not this \
      repo. Use incremental apply to keep them, or re-run `gitforgeops apply \
      --confirm-api-spec-deletion` to delete the complete ownership graph deliberately.";
 const RESTORE_MANUAL_RECOVERY_REMEDY: &str = "the namespace may hold a partially restored \
      configuration. Do NOT re-run apply — inspect the gateway with `gitforgeops diff`, restore \
      from a known backup if needed, then reconcile.";
-const RESTORE_DATA_INTEGRITY_REMEDY: &str = "the gateway aborted the restore before deleting \
-     anything, so the namespace's prior configuration is intact. A stored row in the namespace \
-     could not be decoded; re-running apply fails the same way until that row is repaired on the \
-     gateway. The gateway names it in the response's `restore_errors`, which is withheld here.";
+const RESTORE_DATA_INTEGRITY_INTACT: &str = "the gateway aborted the restore before deleting \
+     anything, so the namespace's prior configuration is intact.";
+const RESTORE_DATA_INTEGRITY_REPAIR: &str = "Re-running apply fails the same way until that row \
+     is repaired on the gateway.";
+
+/// The opening of Ferrum Edge's `SnapshotDataIntegrityError` text, the one
+/// `restore_errors` entry of a data-integrity restore abort
+/// (ferrum-edge `src/config/db_backend.rs`): `data-integrity failure decoding
+/// <type> resource "<id>"`, or `… <type> resource (id unavailable)`. The type
+/// is one of Edge's own static labels and the id is Rust `{:?}` quoting.
+const RESTORE_INTEGRITY_PREFIX: &str = "data-integrity failure decoding ";
+const RESTORE_INTEGRITY_ID_UNAVAILABLE: &str = " resource (id unavailable)";
+const RESTORE_INTEGRITY_ID_OPEN: &str = " resource \"";
+/// Edge's resource type labels (`proxy`, `plugin_config`, `api_spec`, …) are
+/// short lowercase identifiers; anything else is not shown.
+const MAX_RESTORE_INTEGRITY_TYPE_LEN: usize = 32;
+
+/// What a data-integrity restore abort's `restore_errors` safely says about
+/// the row Edge could not decode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestoreIntegrityRow<'a> {
+    /// Nothing in Edge's documented form: free text is never shown.
+    Unidentified,
+    /// The resource type, with Edge reporting that the id is unavailable.
+    TypeOnly(&'a str),
+    /// The resource type, with an id outside Edge's resource-id grammar,
+    /// which is withheld.
+    TypeWithheldId(&'a str),
+    /// The resource type and an id that passes Edge's resource-id grammar.
+    Row { kind: &'a str, id: &'a str },
+}
+
+/// Read the undecodable row's identity from a data-integrity abort's
+/// `restore_errors`, accepting only Edge's exact `SnapshotDataIntegrityError`
+/// form in a one-entry array. The type must be a short lowercase identifier
+/// and the id must pass Edge's own resource-id grammar
+/// (`validate_resource_id`: 1–254 characters, an ASCII letter or digit, then
+/// ASCII letters, digits, `.`, `_` or `-`). Such an id contains nothing Rust's
+/// `{:?}` would escape, so the quoted text is the id itself. Anything else is
+/// withheld rather than partly shown.
+pub fn restore_integrity_row(
+    restore_errors: Option<&[serde_json::Value]>,
+) -> RestoreIntegrityRow<'_> {
+    let Some([serde_json::Value::String(entry)]) = restore_errors else {
+        return RestoreIntegrityRow::Unidentified;
+    };
+    let Some(rest) = entry.strip_prefix(RESTORE_INTEGRITY_PREFIX) else {
+        return RestoreIntegrityRow::Unidentified;
+    };
+    let Some(type_len) = rest.find(' ') else {
+        return RestoreIntegrityRow::Unidentified;
+    };
+    let (kind, tail) = rest.split_at(type_len);
+    if !is_restore_integrity_type(kind) {
+        return RestoreIntegrityRow::Unidentified;
+    }
+    if tail == RESTORE_INTEGRITY_ID_UNAVAILABLE {
+        return RestoreIntegrityRow::TypeOnly(kind);
+    }
+    match tail
+        .strip_prefix(RESTORE_INTEGRITY_ID_OPEN)
+        .and_then(|quoted| quoted.strip_suffix('"'))
+    {
+        Some(id) if is_edge_resource_id(id) => RestoreIntegrityRow::Row { kind, id },
+        // The documented quoting around an id that fails the grammar (or
+        // holds an escape): the type is still Edge's label, the id is not shown.
+        Some(_) => RestoreIntegrityRow::TypeWithheldId(kind),
+        None => RestoreIntegrityRow::Unidentified,
+    }
+}
+
+fn is_restore_integrity_type(kind: &str) -> bool {
+    let mut bytes = kind.bytes();
+    kind.len() <= MAX_RESTORE_INTEGRITY_TYPE_LEN
+        && bytes.next().is_some_and(|first| first.is_ascii_lowercase())
+        && bytes.all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+}
+
+/// Ferrum Edge's `validate_resource_id` grammar
+/// (`^[A-Za-z0-9][A-Za-z0-9._-]*$`, at most 254 characters).
+fn is_edge_resource_id(id: &str) -> bool {
+    let mut bytes = id.bytes();
+    id.len() <= MAX_RESOURCE_ID_LEN
+        && bytes
+            .next()
+            .is_some_and(|first| first.is_ascii_alphanumeric())
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+/// GitForgeOps' remedy for a data-integrity restore abort, naming the row
+/// when [`restore_integrity_row`] can show it. It carries nothing else from
+/// the response, so `post_restore` keeps it whole while withholding the rest.
+fn restore_data_integrity_remedy(row: RestoreIntegrityRow<'_>) -> String {
+    let row = match row {
+        RestoreIntegrityRow::Row { kind, id } => {
+            format!("The gateway could not decode the stored {kind} \"{id}\" in this namespace.")
+        }
+        RestoreIntegrityRow::TypeOnly(kind) => format!(
+            "The gateway could not decode a stored {kind} in this namespace and did not report \
+             its id."
+        ),
+        RestoreIntegrityRow::TypeWithheldId(kind) => format!(
+            "The gateway could not decode a stored {kind} in this namespace; its id is withheld \
+             because it is not a valid resource id."
+        ),
+        RestoreIntegrityRow::Unidentified => "A stored row in the namespace could not be \
+             decoded, and the gateway's `restore_errors` did not identify it in a form safe to \
+             show."
+            .to_string(),
+    };
+    format!("{RESTORE_DATA_INTEGRITY_INTACT} {row} {RESTORE_DATA_INTEGRITY_REPAIR}")
+}
+
 const RESTORE_BODY_LIMIT_ADVICE: &str = "payload exceeds the gateway's restore body limit \
      (FERRUM_ADMIN_RESTORE_MAX_BODY_SIZE_MIB, default 100 MiB). Split the namespace or switch to \
      the incremental apply strategy.";
@@ -2459,8 +2570,11 @@ pub fn map_api_error_with_redirect_base(
         && parsed.rollback.is_none()
         && parsed.applied.is_none()
     {
-        return crate::error::Error::RestoreDataIntegrity(format!(
-            "{RESTORE_DATA_INTEGRITY_REMEDY} Gateway said: {message}"
+        // Only `post_restore` sends this kind, and it withholds the gateway's
+        // text, so the variant carries the tool's own remedy alone, with the
+        // row identity only in Edge's checked form.
+        return crate::error::Error::RestoreDataIntegrity(restore_data_integrity_remedy(
+            restore_integrity_row(parsed.restore_errors.as_deref()),
         ));
     }
 

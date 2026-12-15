@@ -107,8 +107,14 @@ Never retried:
   no `rollback` is `RestoreDataIntegrity`: the gateway aborted before deleting
   anything, so the prior configuration is intact, but a stored row in the
   namespace cannot be decoded and every retry fails the same way until it is
-  repaired on the gateway. Other namespaces are still reconciled. Restore
-  errors withhold everything the gateway
+  repaired on the gateway. Other namespaces are still reconciled. The error
+  names the row (for example `the stored proxy "orders"`) when Ferrum Edge
+  identifies it in `restore_errors` in its documented form, `data-integrity
+  failure decoding <type> resource "<id>"`, and the id passes Edge's
+  resource-id grammar (an ASCII letter or digit, then letters, digits, `.`,
+  `_` or `-`; at most 254 characters). With `(id unavailable)`, or an id
+  outside that grammar, only the type is named; any other `restore_errors`
+  text names nothing. Restore errors otherwise withhold everything the gateway
   sent (its message, the at-risk spec names, the rollback details) and keep
   only GitForgeOps' own remedy.
 - **Request timeouts.** The outcome is unknown; the next run re-diffs.
