@@ -17,11 +17,11 @@ live operations.
 Shared contracts live in [ferrum-contracts](https://github.com/ferrum-edge/ferrum-contracts); see
 [README.md's Contracts section](README.md#contracts) for the vendored pin and update rule.
 
-The 17 adopted files are pinned to signed, published `contracts-edge-1.1.0`
-(tag object `37ca1518e7c19a93bae4d25915c9cfcbf2f4c4a8`, commit
-`d773575ae688a5c66f5a0b36949c52700d8a871c`), with Edge v1.1.0 provenance at
-`2835498fa6b0f270ea3e1110553fed55e2fc3c0c`. Adoption covers only the GitForgeOps
-resource-envelope schema (closed since 0.9.21), its 13 fixtures, and the
+The 18 adopted files are pinned to signed, published `contracts-edge-1.1.1`
+(tag object `711900cdedf00c5b8b5616d733854bf36f64ddc4`, commit
+`10dd907b8051372b69cac1e699ba6bada4ac8688`), with Edge v1.1.1 provenance at
+`ff9cd8e0fc4a1456505d378d922773e9b3fbdb13`. Adoption covers only the GitForgeOps
+resource-envelope schema (closed since 0.9.21), its 14 fixtures, and the
 plugin-catalog, plugin-config-sensitivity and `provisioned-by` vocabularies. Retain upstream preparation prose verbatim; the
 [contracts guide](docs/contracts.md) distinguishes actual publication from metadata
 and the separate hosted qualification and first-release acceptance gates. The
@@ -332,7 +332,7 @@ the message; `plan` and `review` keep their validation-blocker verdicts; file
 apply refuses before publication. Mesh and other schema errors are unchanged.
 
 The minimum supported Ferrum Edge is the pinned release (`validator.version`
-in `release/baseline.json`, v1.1.0). There is no per-environment Edge version
+in `release/baseline.json`, v1.1.1). There is no per-environment Edge version
 selection: fields an older Edge accepted and the pinned release removed (for
 example `Proxy.pool_max_requests_per_connection`, removed in v0.9.21) are not
 modeled, so the strict loader refuses them.

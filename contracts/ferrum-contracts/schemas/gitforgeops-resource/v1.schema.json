@@ -8,12 +8,13 @@
     "version": 1,
     "status": "implemented",
     "owner": "ferrum-edge/ferrum-edge-git-forge-ops",
-    "source_version": "gitforgeops 0.1.0 (Cargo.toml) at main 36206d8de8929884f62c65a040f3a08d35bd5863; src/config/schema.rs last changed in 12dcdf6abb9927079f625891ba79494fad6b3cd8 (#403). GitForgeOps has no release tags yet.",
+    "source_version": "gitforgeops 1.1.0 (Cargo.toml) at released tag v1.1.0 (ca9ed735b8c15b1101657cdd08bff8fff7613f47); unchanged on main at 448ca00b532673c9ad95c64a092fa11e29d06070.",
     "provenance": [
       {
         "repo": "ferrum-edge/ferrum-edge-git-forge-ops",
-        "ref": "main",
-        "commit": "36206d8de8929884f62c65a040f3a08d35bd5863",
+        "ref": "v1.1.0",
+        "commit": "ca9ed735b8c15b1101657cdd08bff8fff7613f47",
+        "availability": "released",
         "path": "src/config/schema.rs",
         "symbols": [
           "Resource",
@@ -24,18 +25,19 @@
           "PluginScope",
           "MeshConfigSpec"
         ],
-        "note": "Resource is a serde internally tagged enum (tag = \"kind\") without deny_unknown_fields, but GitForgeOps does not load resource files through serde's lenient path: the strict loader (next entry) rejects unknown wrapper keys. Required spec keys are the struct fields with no serde default. Option<T> fields accept null (serde maps it to None); Vec fields do not."
+        "note": "Resource is a serde internally tagged enum (tag = \"kind\") without deny_unknown_fields, but GitForgeOps does not load resource files through serde's lenient path: the strict loader (next entry) rejects unknown wrapper keys. Required spec keys are the struct fields with no serde default. Option<T> fields accept null (serde maps it to None); Vec fields do not. MeshConfigSpec added optional virtual_service_http_routes (Vec<serde_json::Value>) in 0637773df6a075ccf3e2f56dfc1d6309477b5319 (#749, before contracts-edge-1.0.0); GitForgeOps refused non-array values for it at and before contracts-edge-1.0.0 and ever since."
       },
       {
         "repo": "ferrum-edge/ferrum-edge-git-forge-ops",
-        "ref": "main",
-        "commit": "e1766731c428517a64040cc8af36042dc56449a1",
+        "ref": "v1.1.0",
+        "commit": "ca9ed735b8c15b1101657cdd08bff8fff7613f47",
+        "availability": "released",
         "path": "src/config/strict.rs",
         "symbols": [
           "resource_from_json_value",
           "resource_from_yaml"
         ],
-        "note": "The loader every GitForgeOps command uses (src/config/loader.rs calls strict::resource_from_yaml). resource_from_json_value accepts only the wrapper keys kind and spec, plus id when kind is MeshConfig, and refuses any other key, a null id on another kind included, with `unknown configuration field(s) ... .<key>`. A MeshConfig id must be a string or null. The rule is unchanged since 3805d1e875be2623db6af09d4933e81af505f790; src/config/strict.rs last changed in 7648ba531c1e17ab30da09633fb30c4320c89639. The envelope is closed to match (ferrum-contracts#73)."
+        "note": "The loader every GitForgeOps command uses (src/config/loader.rs calls strict::resource_from_yaml). resource_from_json_value accepts only the wrapper keys kind and spec, plus id when kind is MeshConfig, and refuses any other key, a null id on another kind included, with `unknown configuration field(s) ... .<key>`. A MeshConfig id must be a string or null. The envelope rule is unchanged since 3805d1e875be2623db6af09d4933e81af505f790 through v1.1.0 (ca9ed735b8c15b1101657cdd08bff8fff7613f47) and main (448ca00b532673c9ad95c64a092fa11e29d06070). The envelope is closed to match (ferrum-contracts#73)."
       }
     ]
   },
@@ -230,6 +232,9 @@
                 "type": "array"
               },
               "virtual_service_cors_policies": {
+                "type": "array"
+              },
+              "virtual_service_http_routes": {
                 "type": "array"
               },
               "proxy_configs": {

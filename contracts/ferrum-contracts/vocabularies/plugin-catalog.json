@@ -2,13 +2,13 @@
   "$schema": "https://github.com/ferrum-edge/ferrum-contracts/schemas/vocabulary-plugin-catalog/v1.schema.json",
   "vocabulary": "plugin-catalog",
   "version": 1,
-  "edge_release": "v1.1.0",
-  "description": "Index of every built-in Ferrum Edge plugin at v1.1.0: name, registration failure policy, documented priority, phases and protocol surface, and a pointer to the plugin's config schema in Edge's published openapi.yaml. Build-time custom plugins are not listed.",
+  "edge_release": "v1.1.1",
+  "description": "Index of every built-in Ferrum Edge plugin at v1.1.1: name, registration failure policy, documented priority, phases and protocol surface, and a pointer to the plugin's config schema in Edge's published openapi.yaml. Build-time custom plugins are not listed.",
   "provenance": [
     {
       "repo": "ferrum-edge/ferrum-edge",
-      "ref": "v1.1.0",
-      "commit": "2835498fa6b0f270ea3e1110553fed55e2fc3c0c",
+      "ref": "v1.1.1",
+      "commit": "ff9cd8e0fc4a1456505d378d922773e9b3fbdb13",
       "path": "src/plugins/mod.rs",
       "symbols": [
         "BUILTIN_PLUGIN_REGISTRATIONS",
@@ -23,8 +23,8 @@
     },
     {
       "repo": "ferrum-edge/ferrum-edge",
-      "ref": "v1.1.0",
-      "commit": "2835498fa6b0f270ea3e1110553fed55e2fc3c0c",
+      "ref": "v1.1.1",
+      "commit": "ff9cd8e0fc4a1456505d378d922773e9b3fbdb13",
       "path": "src/plugins/builtin_parity.rs",
       "symbols": [
         "BUILTIN_PLUGIN_PARITY_META",
@@ -43,8 +43,8 @@
     },
     {
       "repo": "ferrum-edge/ferrum-edge",
-      "ref": "v1.1.0",
-      "commit": "2835498fa6b0f270ea3e1110553fed55e2fc3c0c",
+      "ref": "v1.1.1",
+      "commit": "ff9cd8e0fc4a1456505d378d922773e9b3fbdb13",
       "path": "openapi.yaml",
       "symbols": [
         "components.schemas.PluginConfigBase"
@@ -52,15 +52,15 @@
       "fields": [
         "config_schema"
       ],
-      "note": "v1.0.0 retains the 82 registered types, two removed names, registration failure policies, parity metadata, protocols, response-body producer and WebSocket framing membership, and every PluginConfigBase pointer, config_required_when_enabled and scope_constraint conditional from v0.9.21. PluginConfigBase adds additionalProperties: false (matching runtime behavior; Edge #7524), MeshAuthzConfig adds optional read-only node_waypoint_route_destination_workloads and node_waypoint_route_destination_policies (Edge #7499), MeshRouteDispatchConfig adds optional fault.secondary_abort (with its own optional body) and explicit fault.allOf rules (Edge #7538), and AiSemanticCacheConfig updates description text only (Edge #7531). See docs/plugin-config-admission.md for v1.0.0 admission rules. Re-read at v1.0.1: unchanged from v1.0.0 (only openapi.yaml info.version and example version strings bump 1.0.0 to 1.0.1). Re-read at v1.1.0: BUILTIN_PLUGIN_REGISTRATIONS, REMOVED_PLUGIN_REGISTRATIONS, ProxyProtocol, src/plugins/builtin_parity.rs and every PluginConfigBase pointer and conditional are unchanged from v1.0.1; openapi.yaml changes only description text (AiRateLimiterConfig, AiFederationConfig providers[].base_url, Proxy backend_path, ConsumerCredentialsInput, KeyAuthCredential key), info.version and example version strings (1.0.1 to 1.1.0)."
+      "note": "v1.0.0 retains the 82 registered types, two removed names, registration failure policies, parity metadata, protocols, response-body producer and WebSocket framing membership, and every PluginConfigBase pointer, config_required_when_enabled and scope_constraint conditional from v0.9.21. PluginConfigBase adds additionalProperties: false (matching runtime behavior; Edge #7524), MeshAuthzConfig adds optional read-only node_waypoint_route_destination_workloads and node_waypoint_route_destination_policies (Edge #7499), MeshRouteDispatchConfig adds optional fault.secondary_abort (with its own optional body) and explicit fault.allOf rules (Edge #7538), and AiSemanticCacheConfig updates description text only (Edge #7531). See docs/plugin-config-admission.md for v1.0.0 admission rules. Re-read at v1.0.1: unchanged from v1.0.0 (only openapi.yaml info.version and example version strings bump 1.0.0 to 1.0.1). Re-read at v1.1.0: BUILTIN_PLUGIN_REGISTRATIONS, REMOVED_PLUGIN_REGISTRATIONS, ProxyProtocol, src/plugins/builtin_parity.rs and every PluginConfigBase pointer and conditional are unchanged from v1.0.1; openapi.yaml changes only description text (AiRateLimiterConfig, AiFederationConfig providers[].base_url, Proxy backend_path, ConsumerCredentialsInput, KeyAuthCredential key), info.version and example version strings (1.0.1 to 1.1.0). Re-read at v1.1.1: BUILTIN_PLUGIN_REGISTRATIONS, REMOVED_PLUGIN_REGISTRATIONS, ProxyProtocol, src/plugins/builtin_parity.rs and every PluginConfigBase pointer and conditional are unchanged from v1.1.0; openapi.yaml bumps only info.version and five example version strings (1.1.0 to 1.1.1)."
     }
   ],
   "config_schema_document": {
     "repo": "ferrum-edge/ferrum-edge",
-    "ref": "v1.1.0",
-    "commit": "2835498fa6b0f270ea3e1110553fed55e2fc3c0c",
+    "ref": "v1.1.1",
+    "commit": "ff9cd8e0fc4a1456505d378d922773e9b3fbdb13",
     "path": "openapi.yaml",
-    "sha256": "91352fd2cd92ed8bc0158ae6f2d8700466e2e1332537212e4f0824b79de5b754",
+    "sha256": "b14909f8f08ba870604110248db9fc1561e7db624b9198c3fe2318d4dfac0c4b",
     "openapi": "3.1.0",
     "note": "Each config_schema.pointer is a JSON Pointer into this exact file. The schemas are OpenAPI 3.1 (JSON Schema 2020-12 dialect) and may $ref other components in the same document. They apply to `config` only when the plugin config is enabled. ci/plugin_config_schemas.py also publishes each pointer's schema, with every component it references, as a standalone JSON Schema 2020-12 document in plugin-config-schemas/<plugin>.schema.json, generated from this exact file; CI checks the generated files against it."
   },
@@ -1999,7 +1999,7 @@
   "main_branch_delta": {
     "repo": "ferrum-edge/ferrum-edge",
     "ref": "main",
-    "commit": "2835498fa6b0f270ea3e1110553fed55e2fc3c0c",
-    "summary": "No contract-visible changes beyond v1.1.0 (2835498fa6b0f270ea3e1110553fed55e2fc3c0c) at Edge main 2835498fa6b0f270ea3e1110553fed55e2fc3c0c."
+    "commit": "ab8e260f3028450d6dbb025235ab663b8df7e603",
+    "summary": "No built-in plugin registration, removed plugin, failure policy, parity metadata or PluginConfigBase conditional changes beyond v1.1.1 (ff9cd8e0fc4a1456505d378d922773e9b3fbdb13) at Edge main ab8e260f3028450d6dbb025235ab663b8df7e603 (BUILTIN_PLUGIN_REGISTRATIONS, REMOVED_PLUGIN_REGISTRATIONS, src/plugins/builtin_parity.rs and PluginConfigBase are unchanged). Edge main openapi.yaml SHA-256 is 9bc263570bf0073bdd5a885e4e8b06af36b18f93ecff0a0651eb6948d8adf8f7. Unreleased schema, sensitivity, admission and protocol changes on Edge main: PR #7613 (3dd0c031f) adds native pagerduty (ProxyAlertsPagerDutyChannel) and opsgenie (ProxyAlertsOpsgenieChannel) channel variants to ProxyAlertsConfig in openapi.yaml (with ProxyAlertsNativeHttpUrl and ProxyAlertsBaseHttpUrl), adds three proxy_alerts rules to PLUGIN_SENSITIVITY_SCHEMAS (channels.*.api_url as EndpointUrl; channels.*.routing_key and channels.*.api_key as Secret), and registers channels.*.{api_key,api_key_env,routing_key,routing_key_env} in REVIEWED_NON_MATERIAL_FIELDS; PR #7609 (d558f8ea5) adds optional Istio outlierDetection fields (min_health_percent, consecutive_gateway_errors, consecutive_local_origin_failures, split_external_local_origin_errors) to PassiveHealthCheck in openapi.yaml (UpstreamCreate) and MeshOutlierDetection / mesh diagnostics, and caps MeshOutlierDetection.consecutive_errors (and the new consecutive thresholds) at 16777215 (refusing higher values that v1.1.1 accepted); PR #7620 (828977621) updates Proxy hosts and listen_port descriptions for Gateway API TLSRoute Terminate SNI groups (frontend_tls: true, passthrough: false) and bumps CONFIG_SYNC_PROTOCOL_REVISION from 10 to 11 (GatewayConfig.stream_tls_alpn_disabled_ports); PR #7618 (ac53f3075) implements ServiceEntry.workloadSelector endpoint selection, caps Workload.weight at 65535 (retaining 0 as drained), adds optional MeshEndpoint.weight (same 65535 cap) and locality, and rejects mismatched workloadSelector.namespace or duplicate nonempty port keys when workloadSelector is used without explicit endpoints[]; PR #7605 (1eddd44c3) runs reject-path after_proxy decorators and response_committed observers (releasing pre-wire request_deduplication in-flight ownership on the two pre-wire H3 plain-bridge gRPC-Web upload terminals)."
   }
 }
