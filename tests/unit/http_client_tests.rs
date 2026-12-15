@@ -793,6 +793,263 @@ fn restore_503_connectivity_is_retryable() {
     );
 }
 
+/// Ferrum Edge's admin write gate while its config database is unavailable.
+const DATABASE_UNAVAILABLE_GATE: &str = r#"{"error":"Database is currently unavailable — admin API is temporarily read-only","failure_class":"connectivity"}"#;
+
+#[test]
+fn edge_database_unavailable_refusal_is_replayed_and_stops_every_mutation_kind() {
+    // #862: the gate refuses every config-database mutation before running
+    // it, so even a create or batch create may be re-sent, and the refusal
+    // that outlasts the retries is not an ambiguous mutation.
+    let gate = body(DATABASE_UNAVAILABLE_GATE);
+    for kind in [
+        RequestKind::Mutation,
+        RequestKind::NonIdempotentMutation,
+        RequestKind::Restore,
+    ] {
+        assert_eq!(classify_retry(503, &gate, kind), RetryDecision::Retry);
+    }
+    for kind in [RequestKind::Mutation, RequestKind::NonIdempotentMutation] {
+        match map_api_error(503, DATABASE_UNAVAILABLE_GATE, kind) {
+            gitforgeops::error::Error::GatewayReadOnly(message) => {
+                assert!(message.contains("nothing was written"), "{message}");
+                assert!(
+                    message.contains("config database is unavailable"),
+                    "{message}"
+                );
+                assert!(!message.contains("temporarily read-only"), "{message}");
+            }
+            other => panic!("expected GatewayReadOnly, got {other:?}"),
+        }
+    }
+    // A restore keeps its own per-namespace mapping.
+    assert!(matches!(
+        map_api_error(503, DATABASE_UNAVAILABLE_GATE, RequestKind::Restore),
+        gitforgeops::error::Error::ApiError { status: 503, .. }
+    ));
+
+    // Only the bare refusal proves nothing was written.
+    for raw in [
+        r#"{"error":"x","failure_class":"connectivity","applied":true}"#,
+        r#"{"error":"x","failure_class":"connectivity","reason":"sequence_unavailable"}"#,
+        r#"{"error":"x","failure_class":"connectivity","rollback":"completed"}"#,
+        r#"{"error":"x","failure_class":"connectivity","restore_errors":["x"]}"#,
+        r#"{"error":"x","failure_class":"connectivity","api_specs_at_risk":["s"]}"#,
+        r#"{"error":"x","failure_class":"connectivity","confirmation_required":"x"}"#,
+        // Fields this build does not model are not part of the gate's refusal.
+        r#"{"error":"x","failure_class":"connectivity","created":{"upstreams":1}}"#,
+        r#"{"error":"x","failure_class":"connectivity","audit_unavailable_reason":"spool_unavailable"}"#,
+        r#"{"error":"x","failure_class":"connectivity","detail":null}"#,
+        r#"{"error":"x","failure_class":"data_integrity"}"#,
+        r#"{"error":"x","failure_class":"Connectivity"}"#,
+        r#"{"error":"x"}"#,
+    ] {
+        assert_eq!(
+            classify_retry(503, &body(raw), RequestKind::NonIdempotentMutation),
+            RetryDecision::NoRetry,
+            "{raw}"
+        );
+        assert!(
+            !matches!(
+                map_api_error(503, raw, RequestKind::NonIdempotentMutation),
+                gitforgeops::error::Error::GatewayReadOnly(_)
+            ),
+            "{raw}"
+        );
+    }
+    // A committed-but-not-live write keeps its own meaning.
+    assert!(matches!(
+        map_api_error(
+            503,
+            r#"{"error":"x","failure_class":"connectivity","applied":false,"reason":"reload_timeout"}"#,
+            RequestKind::NonIdempotentMutation,
+        ),
+        gitforgeops::error::Error::CommittedNotLive { .. }
+    ));
+    // The marker on another status proves nothing.
+    for status in [500, 502, 504] {
+        assert_eq!(
+            classify_retry(status, &gate, RequestKind::NonIdempotentMutation),
+            RetryDecision::NoRetry
+        );
+        assert!(matches!(
+            map_api_error(
+                status,
+                DATABASE_UNAVAILABLE_GATE,
+                RequestKind::NonIdempotentMutation
+            ),
+            gitforgeops::error::Error::ApiError { .. }
+        ));
+    }
+    // A malformed envelope never authorizes a replay.
+    let duplicated = r#"{"failure_class":"connectivity","failure_class":"connectivity"}"#;
+    assert!(matches!(
+        map_api_error(503, duplicated, RequestKind::NonIdempotentMutation),
+        gitforgeops::error::Error::AmbiguousMutation(_)
+    ));
+}
+
+/// Answer exactly one request, then stop listening before replying, so every
+/// later attempt fails to connect and sends nothing.
+fn serve_one_then_refuse(status: u16, body: &'static [u8]) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut bytes = Vec::new();
+        let mut byte = [0_u8];
+        while !bytes.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).unwrap();
+            bytes.push(byte[0]);
+        }
+        let length = String::from_utf8_lossy(&bytes)
+            .lines()
+            .find_map(|line| {
+                line.to_ascii_lowercase()
+                    .strip_prefix("content-length: ")
+                    .and_then(|length| length.parse::<usize>().ok())
+            })
+            .unwrap_or(0);
+        let mut request_body = vec![0_u8; length];
+        stream.read_exact(&mut request_body).unwrap();
+        drop(listener);
+        write!(
+            stream,
+            "HTTP/1.1 {status} STUB\r\ncontent-type: application/json\r\nconnection: close\r\n\
+             retry-after: 0\r\ncontent-length: {}\r\n\r\n",
+            body.len()
+        )
+        .unwrap();
+        stream.write_all(body).unwrap();
+    });
+    format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn a_refused_create_whose_retries_cannot_connect_is_still_a_refusal() {
+    // #862: after the gate's refusal, retries that fail to connect send
+    // nothing, so the create is still known not to have been written. It is
+    // the run-stopping refusal, not an ambiguous transport failure.
+    let mut env = base_env();
+    env.gateway_url = Some(serve_one_then_refuse(
+        503,
+        DATABASE_UNAVAILABLE_GATE.as_bytes(),
+    ));
+    env.gateway_request_timeout_secs = 5;
+    env.gateway_max_retries = 2;
+    let client = AdminClient::new_scoped(&env, TEST_NAMESPACES).unwrap();
+    let upstream: Upstream = serde_json::from_value(serde_json::json!({
+        "id": "u1",
+        "namespace": "team-alpha",
+        "targets": [{"host": "10.0.0.1", "port": 8080}],
+    }))
+    .unwrap();
+    match client.create_upstream(&upstream, "team-alpha").await {
+        Err(gitforgeops::error::Error::GatewayReadOnly(message)) => {
+            assert!(message.contains("nothing was written"), "{message}");
+        }
+        other => panic!("expected GatewayReadOnly, got {other:?}"),
+    }
+
+    // Any other answer before the connect failures proves nothing.
+    let mut env = base_env();
+    env.gateway_url = Some(serve_one_then_refuse(503, br#"{"error":"response lost"}"#));
+    env.gateway_request_timeout_secs = 5;
+    env.gateway_max_retries = 2;
+    let client = AdminClient::new_scoped(&env, TEST_NAMESPACES).unwrap();
+    assert!(matches!(
+        client.create_upstream(&upstream, "team-alpha").await,
+        Err(gitforgeops::error::Error::ApiError { status: 503, .. })
+    ));
+}
+
+/// Answer every request with the same raw bytes, counting the requests.
+fn serve_bytes_counting(status: u16, body: &'static [u8]) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let served = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&served);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut bytes = Vec::new();
+            let mut byte = [0_u8];
+            while !bytes.ends_with(b"\r\n\r\n") {
+                if stream.read_exact(&mut byte).is_err() {
+                    break;
+                }
+                bytes.push(byte[0]);
+            }
+            let length = String::from_utf8_lossy(&bytes)
+                .lines()
+                .find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .strip_prefix("content-length: ")
+                        .and_then(|length| length.parse::<usize>().ok())
+                })
+                .unwrap_or(0);
+            let mut request_body = vec![0_u8; length];
+            let _ = stream.read_exact(&mut request_body);
+            counter.fetch_add(1, Ordering::SeqCst);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status} STUB\r\ncontent-type: application/json\r\n\
+                 connection: close\r\nretry-after: 0\r\ncontent-length: {}\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(body);
+        }
+    });
+    (format!("http://{addr}"), served)
+}
+
+#[tokio::test]
+async fn a_refusal_that_is_not_valid_utf8_never_replays_a_create() {
+    // #862: bytes that are not valid UTF-8 decode lossily into the refusal's
+    // shape but cannot prove it. The create reaches a gateway that keeps
+    // answering, is sent exactly once, and is not called unwritten.
+    let upstream: Upstream = serde_json::from_value(serde_json::json!({
+        "id": "u1",
+        "namespace": "team-alpha",
+        "targets": [{"host": "10.0.0.1", "port": 8080}],
+    }))
+    .unwrap();
+    let mut probes = vec![(
+        b"{\"error\":\"\xff\",\"failure_class\":\"connectivity\"}".as_slice(),
+        1,
+    )];
+    // The same gateway with valid bytes: the refusal is replayed, which
+    // proves the count above is not just a stub that answers once.
+    probes.push((DATABASE_UNAVAILABLE_GATE.as_bytes(), 3));
+    for (body, expected) in probes {
+        let (url, served) = serve_bytes_counting(503, body);
+        let mut env = base_env();
+        env.gateway_url = Some(url);
+        env.gateway_request_timeout_secs = 5;
+        env.gateway_max_retries = 2;
+        let client = AdminClient::new_scoped(&env, TEST_NAMESPACES).unwrap();
+        let error = client
+            .create_upstream(&upstream, "team-alpha")
+            .await
+            .unwrap_err();
+        assert_eq!(served.load(Ordering::SeqCst), expected, "{error:?}");
+        if expected == 1 {
+            match error {
+                gitforgeops::error::Error::ApiError {
+                    status: 503,
+                    message,
+                } => assert!(!message.contains("nothing was written"), "{message}"),
+                other => panic!("expected ApiError 503, got {other:?}"),
+            }
+        } else {
+            assert!(
+                matches!(error, gitforgeops::error::Error::GatewayReadOnly(_)),
+                "{error:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn restore_500_data_integrity_abort_is_distinct_and_never_retried() {
     // Edge aborts before deleting anything when the rollback snapshot meets

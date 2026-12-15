@@ -1293,6 +1293,87 @@ async fn ambiguous_create_is_sent_once_and_recovered_from_authoritative_backup()
     );
 }
 
+/// Ferrum Edge's admin write gate while its config database is unavailable.
+const DATABASE_UNAVAILABLE_GATE: &str = r#"{"error":"Database is currently unavailable — admin API is temporarily read-only","failure_class":"connectivity"}"#;
+
+#[tokio::test]
+async fn database_unavailable_create_and_batch_stop_the_run_without_ambiguity() {
+    // #862: a create or batch create refused by Edge's database-unavailable
+    // gate was never started. It is re-sent with backoff, and a refusal that
+    // outlasts the retries stops the run as "nothing was written": no
+    // verification backup, no individual-create fallback, no
+    // ambiguous-mutation stop.
+    let desired = GatewayConfig {
+        upstreams: vec![upstream("u1", "team-alpha"), upstream("u2", "team-alpha")],
+        ..Default::default()
+    };
+    let retry_now = vec![("Retry-After".to_string(), "0".to_string())];
+    for (batch_status, post) in [(503, "POST /batch"), (501, "POST /upstreams")] {
+        let batch_body = if batch_status == 503 {
+            DATABASE_UNAVAILABLE_GATE.to_string()
+        } else {
+            "{}".to_string()
+        };
+        let routes = vec![
+            ("GET /health".into(), 200, HEALTHY.into(), vec![]),
+            (
+                "POST /batch".into(),
+                batch_status,
+                batch_body,
+                retry_now.clone(),
+            ),
+            (
+                "POST /upstreams".into(),
+                503,
+                DATABASE_UNAVAILABLE_GATE.into(),
+                retry_now.clone(),
+            ),
+        ];
+        let (url, requests) = spawn_recording_gateway(routes);
+        let client = stub_client_with_retries(url, 3);
+
+        let planned_actuals = empty_actuals(&["team-alpha"]);
+        let result = apply_api(
+            &desired,
+            &client,
+            &["team-alpha".to_string()],
+            OwnershipScope::Exclusive,
+            Some(&planned_actuals),
+            Some(&no_extras(&planned_actuals)),
+            &ApplyOptions::default(),
+        )
+        .await
+        .expect("the refusal is reported on the result");
+
+        let fatal = result.fatal_error.as_deref().unwrap_or_default();
+        assert!(fatal.contains("nothing was written"), "{post}: {fatal}");
+        assert!(!fatal.contains("ambiguous"), "{post}: {fatal}");
+        assert_eq!(result.created, 0);
+        assert!(result.applied_incremental.is_empty());
+        let requests = requests.lock().unwrap();
+        // Retried (1 + 3 attempts), then the run stops at the first refused
+        // write: the second upstream is never attempted.
+        assert_eq!(
+            requests.iter().filter(|r| r.starts_with(post)).count(),
+            4,
+            "{post}"
+        );
+        let first_post = requests.iter().position(|r| r.starts_with(post)).unwrap();
+        assert!(
+            !requests[first_post..]
+                .iter()
+                .any(|r| r.starts_with("GET /backup") || r.starts_with("GET /upstreams/")),
+            "{post}: a refusal that proves nothing was written needs no verification read"
+        );
+        if batch_status == 503 {
+            assert!(
+                !requests.iter().any(|r| r.starts_with("POST /upstreams")),
+                "the batch's refusal must not fall back to individual creates"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn pending_exact_row_gets_an_idempotent_ownership_assertion() {
     let desired = GatewayConfig {

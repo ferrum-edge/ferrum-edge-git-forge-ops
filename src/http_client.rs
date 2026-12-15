@@ -619,11 +619,15 @@ impl AdminClient {
         let max_attempts = self.max_retries.saturating_add(1);
         // Set once an attempt got an HTTP response and was retried anyway: the
         // gateway saw that attempt, which may have committed a write. A retry
-        // after a connect error does not count; nothing was sent.
+        // after a connect error does not count, nor does one after Edge's
+        // precommit refusal: neither wrote anything.
         let mut answered_before = false;
-        // Health reads only: the most recent HTTP answer, reported if every
-        // later attempt fails in transport, so "something answered" is not
-        // erased by a listener that closed between attempts.
+        // The most recent HTTP answer, kept for health reads and for Edge's
+        // precommit refusal. A health read reports it if every later attempt
+        // fails in transport, so "something answered" is not erased by a
+        // listener that closed between attempts. A refusal is reported if
+        // every later attempt fails to connect, which sends nothing, so the
+        // write is still known not to have happened.
         let mut last_answer: Option<RawResponse> = None;
 
         // Every iteration returns, or retries only while `attempt <
@@ -682,7 +686,7 @@ impl AdminClient {
                         return Ok(raw);
                     }
 
-                    let retryable = match policy {
+                    let (retryable, precommit_refusal) = match policy {
                         RetryPolicy::Health => {
                             // Edge's not-ready document is the answer itself.
                             if not_ready_health(&raw).is_some() {
@@ -691,28 +695,43 @@ impl AdminClient {
                             // A GET changes nothing, so a body's mutation
                             // markers (`applied: false`, rollback state) say
                             // nothing about retrying it: the status decides.
-                            classify_retry(status, &ApiErrorBody::default(), kind)
-                                == RetryDecision::Retry
+                            (
+                                classify_retry(status, &ApiErrorBody::default(), kind)
+                                    == RetryDecision::Retry,
+                                false,
+                            )
                         }
                         RetryPolicy::Standard => match ApiErrorBody::parse_mutation(&raw.body) {
-                            Ok(parsed) => {
-                                classify_retry(status, &parsed, kind) == RetryDecision::Retry
+                            // Lossily decoded bytes cannot prove the gateway's
+                            // precommit refusal, so they cannot authorize
+                            // replaying a create.
+                            Ok(parsed)
+                                if !raw.body_utf8
+                                    && is_precommit_connectivity_refusal(status, &parsed) =>
+                            {
+                                (kind == RequestKind::Read, false)
                             }
-                            Err(_) if kind == RequestKind::Read => {
+                            Ok(parsed) => (
+                                classify_retry(status, &parsed, kind) == RetryDecision::Retry,
+                                is_precommit_connectivity_refusal(status, &parsed),
+                            ),
+                            Err(_) if kind == RequestKind::Read => (
                                 classify_retry(status, &ApiErrorBody::default(), kind)
-                                    == RetryDecision::Retry
-                            }
+                                    == RetryDecision::Retry,
+                                false,
+                            ),
                             // A malformed envelope may conceal applied:false or
                             // an incomplete rollback. It cannot authorize
                             // another write.
-                            Err(_) => false,
+                            Err(_) => (false, false),
                         },
                     };
                     if retryable && attempt < max_attempts {
-                        answered_before = true;
-                        if policy == RetryPolicy::Health {
-                            last_answer = Some(raw);
+                        if !precommit_refusal {
+                            answered_before = true;
                         }
+                        last_answer =
+                            (policy == RetryPolicy::Health || precommit_refusal).then_some(raw);
                         match retry_after {
                             Some(delay) => tokio::time::sleep(delay).await,
                             None => backoff_sleep(attempt).await,
@@ -726,7 +745,12 @@ impl AdminClient {
                 }
                 Err(e) => {
                     if let Some(answer) = last_answer {
-                        return Ok(answer);
+                        // A refusal is still the outcome only when this
+                        // attempt sent nothing either; after a timeout or a
+                        // reset the request may have reached the gateway.
+                        if policy == RetryPolicy::Health || e.is_connect() {
+                            return Ok(answer);
+                        }
                     }
                     let message = transport_error("request to the gateway failed", e);
                     return Err(crate::error::Error::HttpClient(message));
@@ -746,13 +770,28 @@ impl AdminClient {
                 return Ok(());
             }
         }
-        Err(map_api_error_with_redirect_base(
+        let error = map_api_error_with_redirect_base(
             resp.status,
             &resp.body,
             kind,
             resp.location.as_deref(),
             Some(self.gateway_url.as_str()),
-        ))
+        );
+        // "Nothing was written" holds only if no attempt got another answer
+        // and the refusal's bytes were read exactly.
+        if (resp.retried || !resp.body_utf8)
+            && matches!(
+                &error,
+                crate::error::Error::GatewayReadOnly(reason)
+                    if reason == DATABASE_UNAVAILABLE_REFUSAL
+            )
+        {
+            return Err(crate::error::Error::ApiError {
+                status: resp.status,
+                message: DATABASE_UNAVAILABLE_UNPROVEN.to_string(),
+            });
+        }
+        Err(error)
     }
 
     /// [`AdminClient::check`] for config mutations, with one extra step: an
@@ -2014,9 +2053,13 @@ struct RawResponse {
     /// health document ([`not_ready_health`]).
     content_type: Option<String>,
     evidence_headers_valid: bool,
-    /// An earlier attempt got an HTTP response and was retried. A conditional
-    /// write answered `412` after that may have been refused because its own
-    /// earlier attempt committed.
+    /// An earlier attempt got an HTTP response that may have been applied and
+    /// was retried. A conditional write answered `412` after that may have
+    /// been refused because its own earlier attempt committed, and a later
+    /// precommit refusal cannot say nothing was written. Retries after connect
+    /// errors and after Edge's precommit refusal
+    /// ([`is_precommit_connectivity_refusal`]) leave it unset: those attempts
+    /// wrote nothing.
     retried: bool,
 }
 
@@ -2054,7 +2097,8 @@ pub struct ApiErrorBody {
     /// `connectivity` | `data_integrity`. Edge sets it on restore's own aborts
     /// (503 `connectivity`, 500 `data_integrity`) and on the 503 its admin
     /// write gate returns for every config-database write while the database
-    /// is marked unavailable; GitForgeOps decides on it for `/restore` only.
+    /// is marked unavailable. GitForgeOps honours `connectivity` on every
+    /// mutation through [`is_precommit_connectivity_refusal`].
     #[serde(default)]
     pub failure_class: Option<String>,
     #[serde(default)]
@@ -2064,6 +2108,11 @@ pub struct ApiErrorBody {
     pub api_specs_at_risk: Option<serde_json::Value>,
     #[serde(default)]
     pub confirmation_required: Option<String>,
+    /// Names of every other top-level field, values discarded. Edge's
+    /// precommit refusal carries none, so a body that adds one (a `created`
+    /// count, say) is not that refusal ([`is_precommit_connectivity_refusal`]).
+    #[serde(flatten)]
+    pub unmodeled_fields: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
 }
 
 impl ApiErrorBody {
@@ -2128,8 +2177,10 @@ pub enum RetryDecision {
 /// - `/restore` 500 or 503 with `rollback: incomplete | unknown_outcome |
 ///   skipped_after_intervening_write | unknown_clear_outcome` ⇒ the namespace
 ///   may be half-restored; a retry re-runs a destructive replace.
-/// - `/restore` 503 with `failure_class: connectivity` ⇒ nothing was written,
-///   safe to retry.
+/// - 503 with `failure_class: connectivity` and no other marker
+///   ([`is_precommit_connectivity_refusal`]) ⇒ Ferrum Edge refused the
+///   mutation before running it, so nothing was written: safe to retry on
+///   every request kind, including a create, a batch create and `/restore`.
 /// - `/restore` 500 with `failure_class: data_integrity` ⇒ nothing was
 ///   deleted, but the same stored data fails every retry: never retried.
 pub fn classify_retry(status: u16, body: &ApiErrorBody, kind: RequestKind) -> RetryDecision {
@@ -2139,25 +2190,18 @@ pub fn classify_retry(status: u16, body: &ApiErrorBody, kind: RequestKind) -> Re
     if body.applied == Some(false) {
         return RetryDecision::NoRetry;
     }
+    // The one answer that proves a create, a batch create or a restore was
+    // never started, so replaying it cannot duplicate a committed write.
+    if is_precommit_connectivity_refusal(status, body) {
+        return RetryDecision::Retry;
+    }
     if kind == RequestKind::NonIdempotentMutation {
         return RetryDecision::NoRetry;
     }
     if kind == RequestKind::Restore {
-        if rollback_needs_manual_recovery(body.rollback.as_deref()) {
-            return RetryDecision::NoRetry;
-        }
-        if status == 503
-            && body.failure_class.as_deref() == Some("connectivity")
-            && body.applied.is_none()
-            && body.rollback.is_none()
-            && body.reason.is_none()
-            && body.restore_errors.is_none()
-        {
-            return RetryDecision::Retry;
-        }
         // A restore is destructive and not generally idempotent. Only the
-        // gateway's explicit pre-commit connectivity marker proves replay is
-        // safe; every other response requires reconciliation instead.
+        // gateway's explicit pre-commit connectivity marker (above) proves
+        // replay is safe; every other response requires reconciliation.
         return RetryDecision::NoRetry;
     }
     match status {
@@ -2168,6 +2212,46 @@ pub fn classify_retry(status: u16, body: &ApiErrorBody, kind: RequestKind) -> Re
         _ => RetryDecision::NoRetry,
     }
 }
+
+/// Ferrum Edge's refusal of a mutation it never started: `503` whose body
+/// holds `failure_class: connectivity`, at most an `error` message, and no
+/// other field. Edge's admin write gate answers exactly this, before any
+/// handler runs, to every config-database mutation (CRUD, batch, specs,
+/// restore) while the database is marked unavailable, and `/restore` answers
+/// it for its own pre-delete aborts. Any other field beside it (`applied`,
+/// `reason`, `rollback`, `restore_errors`, the API-spec guard's fields, or one
+/// this build does not model, such as a `created` count) means the response is
+/// not that refusal alone, so it proves nothing.
+pub fn is_precommit_connectivity_refusal(status: u16, body: &ApiErrorBody) -> bool {
+    status == 503
+        && body.failure_class.as_deref() == Some("connectivity")
+        && body.applied.is_none()
+        && body.rollback.is_none()
+        && body.reason.is_none()
+        && body.restore_errors.is_none()
+        && body.api_specs_at_risk.is_none()
+        && body.confirmation_required.is_none()
+        && body.unmodeled_fields.is_empty()
+}
+
+/// A create, batch create, `PUT` or `DELETE` that Ferrum Edge still refused
+/// with [`is_precommit_connectivity_refusal`] after every retry, when no
+/// attempt got any other answer. Nothing was written, and every later write
+/// would be refused the same way, so the run stops as
+/// [`crate::error::Error::GatewayReadOnly`]. GitForgeOps' own text:
+/// `conditional::withhold_error` keeps it.
+pub(crate) const DATABASE_UNAVAILABLE_REFUSAL: &str = "the gateway refused a config mutation \
+     before running it because its config database is unavailable (HTTP 503, failure_class: \
+     connectivity), so nothing was written. No further resources were attempted; re-run apply \
+     once the gateway's database is reachable again.";
+/// The same refusal on a `PUT` or `DELETE` whose earlier attempt got another
+/// retryable answer (a `502`, say), which may have been applied, or whose
+/// bytes were not valid UTF-8. Not "nothing was written", so it stays an
+/// ordinary error (for a create, the ambiguous-outcome reconciliation).
+const DATABASE_UNAVAILABLE_UNPROVEN: &str = "the gateway answered HTTP 503 with failure_class: \
+     connectivity (its config database is unavailable), but an earlier attempt got another \
+     answer or the response was not valid UTF-8, so the write may have been applied. The next \
+     run re-reads the gateway and reconciles it.";
 
 /// `rollback` values after which the namespace may be partly cleared or
 /// partly restored. Edge 1.0 adds the two `503` values: another writer took
@@ -2566,6 +2650,19 @@ pub fn map_api_error_with_redirect_base(
             }
             Err(error) => return error,
         }
+    }
+
+    // Edge refused the write before starting it, and refuses every other
+    // write the same way while its database is down: not an ambiguous
+    // mutation, and continuing would only collect the same refusal. A restore
+    // keeps its own mapping below: its pre-delete aborts carry this marker
+    // for one namespace's admission too, not only for a plane-wide outage.
+    if matches!(
+        kind,
+        RequestKind::Mutation | RequestKind::NonIdempotentMutation
+    ) && is_precommit_connectivity_refusal(status, &parsed)
+    {
+        return crate::error::Error::GatewayReadOnly(DATABASE_UNAVAILABLE_REFUSAL.to_string());
     }
 
     if status == 409 && parsed.api_specs_at_risk.is_some() {

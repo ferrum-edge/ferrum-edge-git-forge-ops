@@ -28,6 +28,17 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   macOS and Linux ARM64 builds are never in the Linux x86_64 allowlist. Before
   this, any executable passed both validator checks.
 
+- A create or `POST /batch` that Ferrum Edge refuses because its config
+  database is unavailable (`503` with `failure_class: connectivity` and no
+  other marker, from its admin write gate) is no longer an ambiguous mutation
+  (#862). The gate refuses before running anything, so the identical request
+  is re-sent with backoff, as `/restore` already was. If every attempt is
+  refused, the run stops as `GatewayReadOnly` saying nothing was written. The
+  same applies to `PUT` and `DELETE`. Before this, the create ran a
+  verification backup read, which usually failed or came back cached during
+  the same outage, and the run stopped as an ambiguous mutation asking for
+  `gitforgeops diff`.
+
 - A `full_replace` restore that Ferrum Edge aborts over undecodable stored
   data now names the row to repair (#861). When Edge's `restore_errors` holds
   its documented `data-integrity failure decoding <type> resource "<id>"`
