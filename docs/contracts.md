@@ -4,7 +4,7 @@ GitForgeOps pins the shared Ferrum contracts release in
 [`contracts/ferrum-contracts/PIN`](../contracts/ferrum-contracts/PIN). The vendored plugin
 catalog, plugin-config sensitivity vocabulary, `provisioned-by` vocabulary, GitForgeOps
 resource-envelope fixtures, and the GitForgeOps-owned resource schema are byte-for-byte copies
-from `contracts-edge-1.1.0`. The contract test verifies every file's SHA-256, checks that the
+from `contracts-edge-1.1.1`. The contract test verifies every file's SHA-256, checks that the
 pinned Edge version maps to the contracts tag and appears in the validator checksum allowlist,
 compares plugin names and priorities plus retired and reserved names with the local catalog,
 compares every built-in plugin's sensitivity rules and `KAFKA_SAFE_PROPERTIES` with
@@ -16,7 +16,7 @@ invalid one with the strict production loader (`load_resources`, the same path `
 in [`release/baseline.json`](../release/baseline.json).
 
 The loader accepts only `kind` and `spec` (plus `id` on a MeshConfig) and refuses any other
-wrapper key. The `contracts-edge-1.1.0` envelope schema retains the closure introduced in
+wrapper key. The `contracts-edge-1.1.1` envelope schema retains the closure introduced in
 `contracts-edge-0.9.21`: it is closed (`additionalProperties: false`) and admits `id` only on
 a MeshConfig, resolving
 [ferrum-contracts#73](https://github.com/ferrum-edge/ferrum-contracts/issues/73). Three invalid
@@ -24,38 +24,43 @@ fixtures pin the closure (`proxy-unknown-wrapper-key`, `proxy-with-id`, `upstrea
 strict loader refuses each of them. The contract test fails on a re-pin to any release whose
 envelope is open again.
 
-The published [contracts-edge-1.1.0 release](https://github.com/ferrum-edge/ferrum-contracts/releases/tag/contracts-edge-1.1.0)
-is a signed annotated tag (`37ca1518e7c19a93bae4d25915c9cfcbf2f4c4a8`) that resolves to commit
-`d773575ae688a5c66f5a0b36949c52700d8a871c`. Its Edge vocabulary provenance identifies published
-Edge v1.1.0 at `2835498fa6b0f270ea3e1110553fed55e2fc3c0c`; the plugin catalog
+The published [contracts-edge-1.1.1 release](https://github.com/ferrum-edge/ferrum-contracts/releases/tag/contracts-edge-1.1.1)
+is a signed annotated tag (`711900cdedf00c5b8b5616d733854bf36f64ddc4`) that resolves to commit
+`10dd907b8051372b69cac1e699ba6bada4ac8688`. Its Edge vocabulary provenance identifies published
+Edge v1.1.1 at `ff9cd8e0fc4a1456505d378d922773e9b3fbdb13`; the plugin catalog
 pins that source's `openapi.yaml` SHA-256 to
-`91352fd2cd92ed8bc0158ae6f2d8700466e2e1332537212e4f0824b79de5b754`.
-All 13 resource fixtures and the resource envelope schema are unchanged from the previous pin.
+`b14909f8f08ba870604110248db9fc1561e7db624b9198c3fe2318d4dfac0c4b`.
 
 The re-pin changes no schema major, vocabulary value or wire shape: the three vendored
 vocabularies change only their `edge_release` and Edge provenance `ref`/`commit`, plus the
 plugin catalog's description and provenance note text and its `config_schema_document` and
-`main_branch_delta` anchors.
+`main_branch_delta` anchors. The resource envelope schema records GitForgeOps `v1.1.0` as its
+released source and lists `MeshConfig.spec.virtual_service_http_routes` as an optional array,
+which the strict loader has refused in any other form since #749. A 14th fixture,
+`invalid/mesh-null-virtual-service-http-routes.json`, pins that rule; the strict loader refuses
+it. The other 13 fixtures are unchanged.
 Every plugin name, priority, retired and reserved name is unchanged, so the local catalog
 does not move, and `vocabularies/plugin-config-sensitivity.json` keeps its 82 built-in
 plugins, 125 sensitivity rules and 32 `kafka_safe_producer_properties`, enforced by
 `local_plugin_config_sensitivity_matches_the_pinned_contract` in `tests/unit/contracts_tests.rs`.
 Operators should review the Edge
-[v1.1.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/2835498fa6b0f270ea3e1110553fed55e2fc3c0c/docs/upgrade_guide.md#upgrading-to-110)
-before rollout: 1.1.0 adds no database migration and keeps ConfigSync revision `10`, but its
-build identity is `1.1.0+configsync.r10`, so CP and DP move together. Upgrading from 0.9.x
-follows the [v1.0.0 procedure](https://github.com/ferrum-edge/ferrum-edge/blob/2835498fa6b0f270ea3e1110553fed55e2fc3c0c/docs/upgrade_guide.md#upgrading-to-100)
-with 1.1.0 artifacts: it rebuilds the gateway database onto the frozen `V001` baseline and
+[v1.1.1 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/ff9cd8e0fc4a1456505d378d922773e9b3fbdb13/docs/upgrade_guide.md#upgrading-to-111)
+before rollout: 1.1.1 adds no database migration and keeps ConfigSync revision `10`, but its
+build identity is `1.1.1+configsync.r10`, so CP and DP move together. Upgrading from 1.0.1 also
+takes in the [1.1.0 changes](https://github.com/ferrum-edge/ferrum-edge/blob/ff9cd8e0fc4a1456505d378d922773e9b3fbdb13/docs/upgrade_guide.md#upgrading-to-110).
+Upgrading from 0.9.x
+follows the [v1.0.0 procedure](https://github.com/ferrum-edge/ferrum-edge/blob/ff9cd8e0fc4a1456505d378d922773e9b3fbdb13/docs/upgrade_guide.md#upgrading-to-100)
+with 1.1.1 artifacts: it rebuilds the gateway database onto the frozen `V001` baseline and
 removes `health_checks.passive.gateway_error_codes` and `split_external_local_origin_errors`.
 Other new contract surfaces remain outside this repository's adopted scope.
 
-The previous pin was the published [contracts-edge-1.0.1 release](https://github.com/ferrum-edge/ferrum-contracts/releases/tag/contracts-edge-1.0.1),
-a signed annotated tag (`a834ad82cc4c5e987eba122f542e9d3aee90d1b8`) that resolves to
-`fe3d0661d5262fb920fe44c481b73f1bd1c5df7d`, with Edge v1.0.1 provenance at
-`a2974b9f1594de32fec3722612f899946486a8ab`.
+The previous pin was the published [contracts-edge-1.1.0 release](https://github.com/ferrum-edge/ferrum-contracts/releases/tag/contracts-edge-1.1.0),
+a signed annotated tag (`37ca1518e7c19a93bae4d25915c9cfcbf2f4c4a8`) that resolves to
+`d773575ae688a5c66f5a0b36949c52700d8a871c`, with Edge v1.1.0 provenance at
+`2835498fa6b0f270ea3e1110553fed55e2fc3c0c`.
 
 The attribution vocabulary keeps its values from the prior pin; its Edge release and
-source metadata now identify v1.1.0. Attribution still grants no ownership or
+source metadata now identify v1.1.1. Attribution still grants no ownership or
 authorization.
 
 This repository vendors only the resource schema, its fixtures and the three

@@ -47,7 +47,7 @@ repository shape.
 
 ## Development status
 
-Release baseline: [v1.1.0](release/README.md). Published releases live on
+Release baseline: [v1.2.0](release/README.md). Published releases live on
 [GitHub Releases](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases):
 
 - Each published GitHub Release is created automatically by `release.yml` on
@@ -354,7 +354,7 @@ fragments are covered in [Writing resources](docs/resources.md).
 shared vocabularies, JSON schemas and fixtures. GitForgeOps consumes its plugin catalog,
 plugin-config sensitivity vocabulary, `provisioned-by` vocabulary and resource fixtures, and
 publishes its `gitforgeops-resource` schema.
-These files are pinned to `contracts-edge-1.1.0` in
+These files are pinned to `contracts-edge-1.1.1` in
 [`contracts/ferrum-contracts/PIN`](contracts/ferrum-contracts/PIN) and vendored under
 `contracts/ferrum-contracts/`.
 See the [contracts guide](docs/contracts.md) for the pin and conformance checks.
@@ -1110,7 +1110,7 @@ through reviewed Dependabot PRs. The runtime never runs `apt-get`;
 
 | Trigger | Tags |
 |---|---|
-| tag `v1.1.0` | `:1.1.0`, `:1.1`, `:v1.1.0`, `:latest` |
+| tag `v1.2.0` | `:1.2.0`, `:1.2`, `:v1.2.0`, `:latest` |
 
 `:latest` comes from `docker/metadata-action`'s default for a release tag.
 There is no `:main` image: publication runs only on `v*` tags after verifying
@@ -1230,30 +1230,36 @@ Moving the pin is one reviewed change: append the new line, then set
 gateway stage and the contracts pin to the new release
 (`check_release_baseline.py` refuses a partial move).
 
-**Edge 1.1.0 upgrade notes (from 1.0.1 gateways).** GitForgeOps v1.1.0 pins
-Ferrum Edge v1.1.0. Edge 1.1.0 keeps the frozen `V001` core schema and adds no
-migrations, so a 1.0.1 database is used as is, and the Proxy and Upstream
-fields GitForgeOps mirrors are unchanged from 1.0.1. ConfigSync stays at
-revision 10, but the build identity is now `1.1.0+configsync.r10` and CP and DP
-must match it exactly: upgrade every CP and then every DP in one window, and
-run the same 1.1.0 build on every CP and DP gateway in a test or acceptance
-setup. Review Edge's 1.1.0 behavior changes (a repeated `key_auth`,
+**Edge 1.1.1 upgrade notes (from 1.1.0 and 1.0.1 gateways).** GitForgeOps
+v1.2.0 pins Ferrum Edge v1.1.1, a patch release on the 1.1 line. Edge 1.1.1
+keeps the frozen `V001` core schema and adds no migrations, so a 1.1.0 or 1.0.1
+database is used as is, and the Proxy and Upstream fields GitForgeOps mirrors
+are unchanged from 1.0.1. ConfigSync stays at revision 10, but the build
+identity is now `1.1.1+configsync.r10` and CP and DP must match it exactly:
+upgrade every CP and then every DP in one window, and run the same 1.1.1 build
+on every CP and DP gateway in a test or acceptance setup. Edge 1.1.1 sends a
+single `Host` header to native HTTP/3 backends, synthesized from the selected
+target's authority unless `preserve_host_header` keeps the client's, and
+updates `serde_json` for `RUSTSEC-2026-0649`, `RUSTSEC-2026-0650` and
+`RUSTSEC-2026-0659`; see the
+[v1.1.1 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/ff9cd8e0fc4a1456505d378d922773e9b3fbdb13/docs/upgrade_guide.md#upgrading-to-111).
+From 1.0.1, also review Edge's 1.1.0 behavior changes (a repeated `key_auth`,
 `jwt_auth`, `jwks_auth` or `oauth2_introspection` query credential is refused
 with `401`; `ai_rate_limiter` answers a request larger than the whole ceiling
 with `400`; `backend_path` and target `path` join the forwarded path with
 exactly one `/`; HTTP/3 requests bridged to HTTP/1.1 and HTTP/2 backends send
 the target's authority as `Host`) in the
-[v1.1.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/2835498fa6b0f270ea3e1110553fed55e2fc3c0c/docs/upgrade_guide.md#upgrading-to-110)
+[v1.1.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/ff9cd8e0fc4a1456505d378d922773e9b3fbdb13/docs/upgrade_guide.md#upgrading-to-110)
 before rollout.
 
 **Edge 1.x upgrade notes (from 0.9.x gateways).** Since v1.0.1, GitForgeOps no
 longer models the removed passive-health `gateway_error_codes` and
 `split_external_local_origin_errors` fields, and verifies every nested
 Proxy/Upstream key it emits against the pinned Edge release's `openapi.yaml`.
-An existing 0.9.x gateway goes straight to 1.1.0 through Edge's 1.0.0
-procedure, reading every `1.0.1` in it as `1.1.0`. When upgrading:
+An existing 0.9.x gateway goes straight to 1.1.1 through Edge's 1.0.0
+procedure, reading every `1.0.1` in it as `1.1.1`. When upgrading:
 
-- Run lifecycle jobs against a fresh 1.1.0 database, on every backend. The
+- Run lifecycle jobs against a fresh 1.1.1 database, on every backend. The
   bundled suite creates a throwaway SQLite file per run, but a gateway kept for
   acceptance (and any `LIFECYCLE_DB_URL`) must be rebuilt. On PostgreSQL, MySQL
   and SQLite, 1.x refuses a database created by a 0.9.x release on
@@ -1272,10 +1278,10 @@ procedure, reading every `1.0.1` in it as `1.1.0`. When upgrading:
   `FERRUM_NAMESPACE=<ns> ferrum-edge validate -m database --backup <file>`
   (or `-m cp` for a control plane), using the destination deployment's
   environment settings and target `FERRUM_NAMESPACE` (see Edge's
-  [backup and restore guide](https://github.com/ferrum-edge/ferrum-edge/blob/2835498fa6b0f270ea3e1110553fed55e2fc3c0c/docs/admin_backup_restore.md#checking-a-backup-offline--ferrum-edge-validate---backup)).
-- Edge 1.1.0 speaks ConfigSync revision 10 (`1.1.0+configsync.r10`) and refuses
+  [backup and restore guide](https://github.com/ferrum-edge/ferrum-edge/blob/ff9cd8e0fc4a1456505d378d922773e9b3fbdb13/docs/admin_backup_restore.md#checking-a-backup-offline--ferrum-edge-validate---backup)).
+- Edge 1.1.1 speaks ConfigSync revision 10 (`1.1.1+configsync.r10`) and refuses
   any peer with another build identity, so CP and DP gateways in any test or
-  acceptance setup must run the same 1.1.0 build.
+  acceptance setup must run the same 1.1.1 build.
 
 `validator-pin-canary.yml` runs every weekday. When the pinned build no longer
 installs, the pinned binary rejects
