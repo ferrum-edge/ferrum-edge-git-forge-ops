@@ -386,21 +386,25 @@ STEP_SPLIT = re.compile(r"\n(?=\s*-\s+(?:name|uses):)")
 STEP_NAME = re.compile(r"^\s*-\s+name:\s*(.+?)\s*$", re.MULTILINE)
 # One reviewed pin per Dependabot bump: allow the new pin alongside the current
 # one before switching the workflow, then retire the previous pin in a
-# follow-up PR. v2.90.11 is the current workflow pin (#789); v2.90.6 is
-# still accepted until a follow-up retires it. v2.90.3 was retired once every
-# workflow moved to v2.90.11, v2.90.2 after #719, v2.88.1, v2.87.30 and
-# v2.87.29 after #680, and v2.87.27 in #604.
+# follow-up PR. v2.90.11 is the current workflow pin (#789); v2.90.13 is
+# staged for #830. v2.90.6 and v2.90.3 were retired once every workflow moved
+# to v2.90.11, v2.90.2 after #719, v2.88.1, v2.87.30 and v2.87.29 after #680,
+# and v2.87.27 in #604.
 CARGO_AUDIT_ACTIONS = frozenset(
     {
-        # v2.90.6 leaves the installer, cargo-llvm-cov and cosign manifests
-        # unchanged. The cargo-audit manifest adds 0.23.0, but the exact
-        # cargo-audit 0.22.1 entry (including the archive digest) is identical.
-        "taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f",
         # v2.90.11 leaves action.yml, main.sh and manifests/cargo-audit.json
         # byte-identical. The cargo-llvm-cov manifest adds 0.9.2 and the cosign
         # manifest adds 3.1.5 and 3.1.6, but the exact cargo-llvm-cov 0.9.0 and
         # cosign 3.1.4 entries the workflows install are identical.
         "taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83",
+        # v2.90.13 leaves action.yml and manifests/cargo-audit.json
+        # byte-identical. main.sh now installs from a per-run `mktemp -d`
+        # directory removed by an EXIT trap (parallel-steps support); the
+        # checksum verification is unchanged. The cargo-llvm-cov manifest adds
+        # 0.9.3 and the cosign manifest moves `latest` to 3.1.6, but the exact
+        # cargo-llvm-cov 0.9.0 and cosign 3.1.4 entries the workflows install
+        # are identical.
+        "taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960",
     }
 )
 SECURITY_PUSH_POLICY_PATHS = (
