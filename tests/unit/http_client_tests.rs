@@ -895,7 +895,6 @@ fn restore_integrity_row_accepts_only_edges_checked_identity() {
         ".hidden",
         "has space",
         "slash/inside",
-        "quote\\\"inside",
         "back\\\\slash",
         "line\\nbreak",
         "café",
@@ -912,6 +911,10 @@ fn restore_integrity_row_accepts_only_edges_checked_identity() {
         vec!["spec-private-name"],
         vec![r#"data-integrity failure decoding proxy resource "a" and more"#],
         vec![r#"data-integrity failure decoding proxy resource "a"#],
+        // Trailing text that itself ends in a quote, and an escaped quote.
+        vec![r#"data-integrity failure decoding proxy resource "orders" and "other""#],
+        vec![r#"data-integrity failure decoding proxy resource "a" ""#],
+        vec![r#"data-integrity failure decoding proxy resource "quote\"inside""#],
         vec![r#"data-integrity failure decoding Proxy resource "a""#],
         vec![r#"data-integrity failure decoding _proxy resource "a""#],
         vec![r#"data-integrity failure decoding proxy-1 resource "a""#],

@@ -2243,8 +2243,9 @@ pub enum RestoreIntegrityRow<'a> {
 /// and the id must pass Edge's own resource-id grammar
 /// (`validate_resource_id`: 1–254 characters, an ASCII letter or digit, then
 /// ASCII letters, digits, `.`, `_` or `-`). Such an id contains nothing Rust's
-/// `{:?}` would escape, so the quoted text is the id itself. Anything else is
-/// withheld rather than partly shown.
+/// `{:?}` would escape, so the quoted text is the id itself. A quoted value
+/// that holds any `"` identifies nothing, so text after a quoted value can
+/// never pass as one. Anything else is withheld rather than partly shown.
 pub fn restore_integrity_row(
     restore_errors: Option<&[serde_json::Value]>,
 ) -> RestoreIntegrityRow<'_> {
@@ -2269,8 +2270,12 @@ pub fn restore_integrity_row(
         .and_then(|quoted| quoted.strip_suffix('"'))
     {
         Some(id) if is_edge_resource_id(id) => RestoreIntegrityRow::Row { kind, id },
+        // Any quote inside: more text after a quoted value, or an escaped
+        // quote we do not unpick. Not the documented single quoted id.
+        Some(id) if id.contains('"') => RestoreIntegrityRow::Unidentified,
         // The documented quoting around an id that fails the grammar (or
-        // holds an escape): the type is still Edge's label, the id is not shown.
+        // holds another escape): the type is still Edge's label, the id is
+        // not shown.
         Some(_) => RestoreIntegrityRow::TypeWithheldId(kind),
         None => RestoreIntegrityRow::Unidentified,
     }
