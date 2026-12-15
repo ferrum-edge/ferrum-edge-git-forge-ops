@@ -836,6 +836,10 @@ fn edge_database_unavailable_refusal_is_replayed_and_stops_every_mutation_kind()
         r#"{"error":"x","failure_class":"connectivity","restore_errors":["x"]}"#,
         r#"{"error":"x","failure_class":"connectivity","api_specs_at_risk":["s"]}"#,
         r#"{"error":"x","failure_class":"connectivity","confirmation_required":"x"}"#,
+        // Fields this build does not model are not part of the gate's refusal.
+        r#"{"error":"x","failure_class":"connectivity","created":{"upstreams":1}}"#,
+        r#"{"error":"x","failure_class":"connectivity","audit_unavailable_reason":"spool_unavailable"}"#,
+        r#"{"error":"x","failure_class":"connectivity","detail":null}"#,
         r#"{"error":"x","failure_class":"data_integrity"}"#,
         r#"{"error":"x","failure_class":"Connectivity"}"#,
         r#"{"error":"x"}"#,
@@ -882,6 +886,76 @@ fn edge_database_unavailable_refusal_is_replayed_and_stops_every_mutation_kind()
     assert!(matches!(
         map_api_error(503, duplicated, RequestKind::NonIdempotentMutation),
         gitforgeops::error::Error::AmbiguousMutation(_)
+    ));
+}
+
+/// Answer exactly one request, then stop listening before replying, so every
+/// later attempt fails to connect and sends nothing.
+fn serve_one_then_refuse(status: u16, body: &'static str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut bytes = Vec::new();
+        let mut byte = [0_u8];
+        while !bytes.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).unwrap();
+            bytes.push(byte[0]);
+        }
+        let length = String::from_utf8_lossy(&bytes)
+            .lines()
+            .find_map(|line| {
+                line.to_ascii_lowercase()
+                    .strip_prefix("content-length: ")
+                    .and_then(|length| length.parse::<usize>().ok())
+            })
+            .unwrap_or(0);
+        let mut request_body = vec![0_u8; length];
+        stream.read_exact(&mut request_body).unwrap();
+        drop(listener);
+        write!(
+            stream,
+            "HTTP/1.1 {status} STUB\r\ncontent-type: application/json\r\nconnection: close\r\n\
+             retry-after: 0\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    });
+    format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn a_refused_create_whose_retries_cannot_connect_is_still_a_refusal() {
+    // #862: after the gate's refusal, retries that fail to connect send
+    // nothing, so the create is still known not to have been written. It is
+    // the run-stopping refusal, not an ambiguous transport failure.
+    let mut env = base_env();
+    env.gateway_url = Some(serve_one_then_refuse(503, DATABASE_UNAVAILABLE_GATE));
+    env.gateway_request_timeout_secs = 5;
+    env.gateway_max_retries = 2;
+    let client = AdminClient::new_scoped(&env, TEST_NAMESPACES).unwrap();
+    let upstream: Upstream = serde_json::from_value(serde_json::json!({
+        "id": "u1",
+        "namespace": "team-alpha",
+        "targets": [{"host": "10.0.0.1", "port": 8080}],
+    }))
+    .unwrap();
+    match client.create_upstream(&upstream, "team-alpha").await {
+        Err(gitforgeops::error::Error::GatewayReadOnly(message)) => {
+            assert!(message.contains("nothing was written"), "{message}");
+        }
+        other => panic!("expected GatewayReadOnly, got {other:?}"),
+    }
+
+    // Any other answer before the connect failures proves nothing.
+    let mut env = base_env();
+    env.gateway_url = Some(serve_one_then_refuse(503, r#"{"error":"response lost"}"#));
+    env.gateway_request_timeout_secs = 5;
+    env.gateway_max_retries = 2;
+    let client = AdminClient::new_scoped(&env, TEST_NAMESPACES).unwrap();
+    assert!(matches!(
+        client.create_upstream(&upstream, "team-alpha").await,
+        Err(gitforgeops::error::Error::ApiError { status: 503, .. })
     ));
 }
 

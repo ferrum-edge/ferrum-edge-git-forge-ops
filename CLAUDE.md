@@ -567,12 +567,14 @@ namespace payload is built before the first mutation.
   not bypass this.
 - Create and batch POST errors are never retried blindly. The one exception is
   Edge's precommit refusal (`http_client::is_precommit_connectivity_refusal`:
-  503, `failure_class: connectivity`, no other marker), which its admin write
-  gate returns before any handler runs while the config database is
-  unavailable. It is retried on every mutation kind, and if it outlasts the
-  retries, a create, batch, PUT or DELETE is the run-stopping `GatewayReadOnly`
-  (`DATABASE_UNAVAILABLE_REFUSAL`), never ambiguous. A restore keeps its
-  per-namespace mapping. Any other ambiguous outcome
+  503, `failure_class: connectivity`, no field but `error`, unmodeled ones
+  included), which its admin write gate returns before any handler runs while
+  the config database is unavailable. It is retried on every mutation kind;
+  later connect failures keep it as the outcome. If it outlasts the retries, a
+  create, batch, PUT or DELETE is the run-stopping `GatewayReadOnly`
+  (`DATABASE_UNAVAILABLE_REFUSAL`), never ambiguous, unless an earlier attempt
+  got another answer (`RawResponse::earlier_answer_may_have_written`; then an
+  ordinary per-resource `ApiError`). A restore keeps its per-namespace mapping. Any other ambiguous outcome
   is checked against an authoritative (non-cached) backup (`LiveMatch`):
   - **exact** row live → an idempotent PUT declares repository ownership and the
     create is recorded (conditional on a tagged read taken before the backup);

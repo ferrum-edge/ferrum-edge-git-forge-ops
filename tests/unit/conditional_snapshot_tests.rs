@@ -1708,6 +1708,59 @@ async fn create_and_batch_replay_only_edges_database_unavailable_refusal() {
 }
 
 #[tokio::test]
+async fn a_write_refused_after_another_answer_is_not_called_unwritten() {
+    // #862: a PUT or DELETE retried after a 502 may already have been applied
+    // by that attempt, so a later gate refusal must not claim nothing was
+    // written; it stays an ordinary per-resource error. Refused on every
+    // attempt, it is the run-stopping refusal.
+    let gate = json!({
+        "error": "Database is currently unavailable — admin API is temporarily read-only",
+        "failure_class": "connectivity",
+    })
+    .to_string();
+    let retry_now = || vec![("Retry-After".to_string(), "0".to_string())];
+    let refusal = gate.clone();
+    let (client, requests) = gateway(move |_, position| {
+        if position == 0 {
+            (
+                502,
+                json!({"error": "response lost"}).to_string(),
+                retry_now(),
+            )
+        } else {
+            (503, refusal.clone(), retry_now())
+        }
+    });
+    let error = client
+        .delete_if_match("Upstream", "u1", NS, ROW_TAG, None)
+        .await
+        .unwrap_err();
+    match &error {
+        gitforgeops::error::Error::ApiError {
+            status: 503,
+            message,
+        } => {
+            assert!(message.contains("may have been applied"), "{message}");
+            assert!(!message.contains("nothing was written"), "{message}");
+        }
+        other => panic!("expected ApiError 503, got {other:?}"),
+    }
+    assert_eq!(requests.lock().unwrap().len(), 2);
+
+    let refusal = gate.clone();
+    let (client, requests) = gateway(move |_, _| (503, refusal.clone(), retry_now()));
+    let error = client
+        .delete_if_match("Upstream", "u1", NS, ROW_TAG, None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, gitforgeops::error::Error::GatewayReadOnly(message) if message.contains("nothing was written")),
+        "{error:?}"
+    );
+    assert_eq!(requests.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn contradictory_batch_unsupported_responses_never_authorize_fallback() {
     for body in [
         json!({"applied": false, "reason": "reload_timeout", "error": SECRET}).to_string(),

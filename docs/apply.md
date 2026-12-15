@@ -62,16 +62,20 @@ Retried:
 - connection-establishment errors (no response was received);
 - HTTP 408, 429 and 5xx (except 501) on reads and idempotent `PUT`/`DELETE`;
 - HTTP 503 with Ferrum Edge's precommit `failure_class: connectivity` and no
-  other marker (`applied`, `reason`, `rollback`, `restore_errors`,
-  `api_specs_at_risk`, `confirmation_required`), on **every** mutation,
-  creates and `POST /batch` included. Edge's admin write gate returns this
+  other field besides `error` (no `applied`, `reason`, `rollback`,
+  `restore_errors`, `api_specs_at_risk`, `confirmation_required`, or any field
+  this build does not model), on **every** mutation, creates and
+  `POST /batch` included. Edge's admin write gate returns this
   body, before any handler runs, to every config-database mutation for as long
   as the database is marked unavailable after a failed poll, and `/restore`
   returns it for its own pre-delete aborts, so nothing was written. The
   request is re-sent unchanged (a restore with the identical prepared body and
-  namespace token). If every attempt is refused, a create, batch, `PUT` or
+  namespace token). If every attempt is refused (later attempts that fail to
+  connect send nothing and do not change that), a create, batch, `PUT` or
   `DELETE` stops the run as `GatewayReadOnly` saying nothing was written (see
-  below), with no verification read and no ambiguous-mutation stop; a
+  below), with no verification read and no ambiguous-mutation stop. A `PUT` or
+  `DELETE` whose earlier attempt got another retryable answer (a `502`, say)
+  may have been applied by it, so it stays a per-resource error. A
   `/restore` reports a per-namespace error and other namespaces continue.
 
 Never retried:
