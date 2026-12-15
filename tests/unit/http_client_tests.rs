@@ -961,25 +961,92 @@ async fn a_refused_create_whose_retries_cannot_connect_is_still_a_refusal() {
         client.create_upstream(&upstream, "team-alpha").await,
         Err(gitforgeops::error::Error::ApiError { status: 503, .. })
     ));
+}
 
-    // Bytes that are not valid UTF-8 decode lossily into the refusal's shape,
-    // but cannot prove it: the create is not replayed (a replay would meet
-    // the closed listener and end in a transport error) and is not called
-    // unwritten.
-    let mut env = base_env();
-    env.gateway_url = Some(serve_one_then_refuse(
-        503,
-        b"{\"error\":\"\xff\",\"failure_class\":\"connectivity\"}",
-    ));
-    env.gateway_request_timeout_secs = 5;
-    env.gateway_max_retries = 2;
-    let client = AdminClient::new_scoped(&env, TEST_NAMESPACES).unwrap();
-    match client.create_upstream(&upstream, "team-alpha").await {
-        Err(gitforgeops::error::Error::ApiError {
-            status: 503,
-            message,
-        }) => assert!(!message.contains("nothing was written"), "{message}"),
-        other => panic!("expected ApiError 503, got {other:?}"),
+/// Answer every request with the same raw bytes, counting the requests.
+fn serve_bytes_counting(status: u16, body: &'static [u8]) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let served = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&served);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut bytes = Vec::new();
+            let mut byte = [0_u8];
+            while !bytes.ends_with(b"\r\n\r\n") {
+                if stream.read_exact(&mut byte).is_err() {
+                    break;
+                }
+                bytes.push(byte[0]);
+            }
+            let length = String::from_utf8_lossy(&bytes)
+                .lines()
+                .find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .strip_prefix("content-length: ")
+                        .and_then(|length| length.parse::<usize>().ok())
+                })
+                .unwrap_or(0);
+            let mut request_body = vec![0_u8; length];
+            let _ = stream.read_exact(&mut request_body);
+            counter.fetch_add(1, Ordering::SeqCst);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status} STUB\r\ncontent-type: application/json\r\n\
+                 connection: close\r\nretry-after: 0\r\ncontent-length: {}\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(body);
+        }
+    });
+    (format!("http://{addr}"), served)
+}
+
+#[tokio::test]
+async fn a_refusal_that_is_not_valid_utf8_never_replays_a_create() {
+    // #862: bytes that are not valid UTF-8 decode lossily into the refusal's
+    // shape but cannot prove it. The create reaches a gateway that keeps
+    // answering, is sent exactly once, and is not called unwritten.
+    let upstream: Upstream = serde_json::from_value(serde_json::json!({
+        "id": "u1",
+        "namespace": "team-alpha",
+        "targets": [{"host": "10.0.0.1", "port": 8080}],
+    }))
+    .unwrap();
+    let mut probes = vec![(
+        b"{\"error\":\"\xff\",\"failure_class\":\"connectivity\"}".as_slice(),
+        1,
+    )];
+    // The same gateway with valid bytes: the refusal is replayed, which
+    // proves the count above is not just a stub that answers once.
+    probes.push((DATABASE_UNAVAILABLE_GATE.as_bytes(), 3));
+    for (body, expected) in probes {
+        let (url, served) = serve_bytes_counting(503, body);
+        let mut env = base_env();
+        env.gateway_url = Some(url);
+        env.gateway_request_timeout_secs = 5;
+        env.gateway_max_retries = 2;
+        let client = AdminClient::new_scoped(&env, TEST_NAMESPACES).unwrap();
+        let error = client
+            .create_upstream(&upstream, "team-alpha")
+            .await
+            .unwrap_err();
+        assert_eq!(served.load(Ordering::SeqCst), expected, "{error:?}");
+        if expected == 1 {
+            match error {
+                gitforgeops::error::Error::ApiError {
+                    status: 503,
+                    message,
+                } => assert!(!message.contains("nothing was written"), "{message}"),
+                other => panic!("expected ApiError 503, got {other:?}"),
+            }
+        } else {
+            assert!(
+                matches!(error, gitforgeops::error::Error::GatewayReadOnly(_)),
+                "{error:?}"
+            );
+        }
     }
 }
 
