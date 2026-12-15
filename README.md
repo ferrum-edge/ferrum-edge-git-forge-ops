@@ -626,7 +626,7 @@ Re-run the failed **GitForgeOps Apply** run from the Actions tab. That is safe:
    merge's run instead; see
    [Recovering a superseded apply](#recovering-a-superseded-apply).
 
-Do **not** simply re-run after these two errors:
+Do **not** simply re-run after these three errors:
 
 - **`RestoreNeedsManualRecovery`** — `/restore` answered 500 with
   `rollback: incomplete` or `unknown_outcome`. The namespace may be partly
@@ -634,6 +634,10 @@ Do **not** simply re-run after these two errors:
   then reconcile.
 - **`CommittedNotLive`** — the gateway stored the write but has not loaded it
   (`applied: false`). Check gateway health instead of re-sending.
+- **`RestoreDataIntegrity`** — `/restore` answered 500 with
+  `failure_class: data_integrity`. Nothing was deleted, but a stored row in
+  the namespace cannot be decoded; repair it on the gateway first, or the
+  re-run fails the same way.
 
 A resource that is permanently invalid needs a follow-up PR.
 

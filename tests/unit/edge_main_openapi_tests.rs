@@ -299,7 +299,13 @@ fn edge_main_openapi_declares_every_field_gitforgeops_emits() {
 /// `27fbab8a2906801ebc3f8155ce850e37f8427e60` (1.0.0): the 400 `validation_errors`,
 /// the 501 `detail` / `rollback` and the 503 `applied` / `reason` / `rollback`
 /// that `main` adds keep a refused restore refused (no retry; a 503 carrying
-/// anything beside `failure_class: connectivity` is never replayed).
+/// anything beside `failure_class: connectivity` is never replayed). Edge
+/// `main` at `aa22c6a8d80df3666e980df727474964fa7a12f7` (#7912) declares
+/// `failure_class` on the shared `Error` schema, so the 401, 403, 408, 412,
+/// 413 and 507 restore responses document it too. Edge sets it only on the
+/// 503 pre-handler write gate and restore's own aborts (503 `connectivity`,
+/// 500 `data_integrity`); on any other status it changes nothing: the status
+/// alone keeps the restore refused or ambiguous, never replayed.
 const RESTORE_RESPONSE_FIELDS: &[(&str, &[&str])] = &[
     ("200", &["restored"]),
     ("202", &[]),
@@ -315,15 +321,33 @@ const RESTORE_RESPONSE_FIELDS: &[(&str, &[&str])] = &[
     ),
     (
         "401",
-        &["applied", "audit_unavailable_reason", "error", "reason"],
+        &[
+            "applied",
+            "audit_unavailable_reason",
+            "error",
+            "failure_class",
+            "reason",
+        ],
     ),
     (
         "403",
-        &["applied", "audit_unavailable_reason", "error", "reason"],
+        &[
+            "applied",
+            "audit_unavailable_reason",
+            "error",
+            "failure_class",
+            "reason",
+        ],
     ),
     (
         "408",
-        &["applied", "audit_unavailable_reason", "error", "reason"],
+        &[
+            "applied",
+            "audit_unavailable_reason",
+            "error",
+            "failure_class",
+            "reason",
+        ],
     ),
     (
         "409",
@@ -331,11 +355,23 @@ const RESTORE_RESPONSE_FIELDS: &[(&str, &[&str])] = &[
     ),
     (
         "412",
-        &["applied", "audit_unavailable_reason", "error", "reason"],
+        &[
+            "applied",
+            "audit_unavailable_reason",
+            "error",
+            "failure_class",
+            "reason",
+        ],
     ),
     (
         "413",
-        &["applied", "audit_unavailable_reason", "error", "reason"],
+        &[
+            "applied",
+            "audit_unavailable_reason",
+            "error",
+            "failure_class",
+            "reason",
+        ],
     ),
     (
         "500",
@@ -380,6 +416,7 @@ const RESTORE_RESPONSE_FIELDS: &[(&str, &[&str])] = &[
             "audit_unavailable_reason",
             "durable",
             "error",
+            "failure_class",
             "id",
             "live",
             "profile",
@@ -393,6 +430,7 @@ const RESTORE_RESPONSE_FIELDS: &[(&str, &[&str])] = &[
 /// documented at its status.
 const RESTORE_RESPONSE_FIELDS_RELIED_ON: &[(&str, &str)] = &[
     ("409", "api_specs_at_risk"),
+    ("500", "failure_class"),
     ("500", "rollback"),
     ("503", "failure_class"),
 ];
