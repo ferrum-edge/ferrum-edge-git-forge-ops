@@ -2294,10 +2294,32 @@ fn is_edge_resource_id(id: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
+/// Whether peer text survives [`crate::display::shown_peer_text`] unchanged:
+/// it holds no registered secret and none is a re-encoding hazard. The
+/// grammar checks make a value printable; this keeps a credential that
+/// happens to fit them out of the error.
+fn peer_text_shown_unchanged(text: &str) -> bool {
+    crate::display::shown_peer_text(text).as_deref() == Some(text)
+}
+
 /// GitForgeOps' remedy for a data-integrity restore abort, naming the row
 /// when [`restore_integrity_row`] can show it. It carries nothing else from
 /// the response, so `post_restore` keeps it whole while withholding the rest.
+/// A type or id the display registry would alter is withheld as well.
 fn restore_data_integrity_remedy(row: RestoreIntegrityRow<'_>) -> String {
+    let row = match row {
+        RestoreIntegrityRow::Row { kind, .. }
+        | RestoreIntegrityRow::TypeOnly(kind)
+        | RestoreIntegrityRow::TypeWithheldId(kind)
+            if !peer_text_shown_unchanged(kind) =>
+        {
+            RestoreIntegrityRow::Unidentified
+        }
+        RestoreIntegrityRow::Row { kind, id } if !peer_text_shown_unchanged(id) => {
+            RestoreIntegrityRow::TypeWithheldId(kind)
+        }
+        other => other,
+    };
     let row = match row {
         RestoreIntegrityRow::Row { kind, id } => {
             format!("The gateway could not decode the stored {kind} \"{id}\" in this namespace.")
@@ -2308,7 +2330,7 @@ fn restore_data_integrity_remedy(row: RestoreIntegrityRow<'_>) -> String {
         ),
         RestoreIntegrityRow::TypeWithheldId(kind) => format!(
             "The gateway could not decode a stored {kind} in this namespace; its id is withheld \
-             because it is not a valid resource id."
+             because it is not a valid resource id or is not safe to show."
         ),
         RestoreIntegrityRow::Unidentified => "A stored row in the namespace could not be \
              decoded, and the gateway's `restore_errors` did not identify it in a form safe to \

@@ -1000,6 +1000,54 @@ fn restore_data_integrity_remedy_names_only_the_checked_row() {
 }
 
 #[test]
+fn restore_data_integrity_remedy_withholds_a_registered_value_that_fits_the_grammar() {
+    // An id (or type) in Edge's grammar can still equal a credential this run
+    // registered with the display sink; the remedy must not carry it.
+    gitforgeops::display::enable_display_scrubbing_on_this_thread();
+    const ID_CANARY: &str = "zq7-restore-integrity-canary-861";
+    const TYPE_CANARY: &str = "zqrestoreintegritytypecanary";
+    gitforgeops::display::register_values("test", [ID_CANARY, TYPE_CANARY]).unwrap();
+    let remedy = |entry: String| {
+        let raw = serde_json::json!({
+            "error": "restore aborted",
+            "failure_class": "data_integrity",
+            "restore_errors": [entry],
+        })
+        .to_string();
+        match map_api_error(500, &raw, RequestKind::Restore) {
+            gitforgeops::error::Error::RestoreDataIntegrity(message) => message,
+            other => panic!("expected RestoreDataIntegrity, got {other:?}"),
+        }
+    };
+
+    let id = remedy(format!(
+        r#"data-integrity failure decoding proxy resource "{ID_CANARY}""#
+    ));
+    assert!(
+        id.contains("a stored proxy in this namespace; its id is withheld"),
+        "{id}"
+    );
+    assert!(!id.contains(ID_CANARY), "{id}");
+
+    for entry in [
+        format!(r#"data-integrity failure decoding {TYPE_CANARY} resource "orders""#),
+        format!("data-integrity failure decoding {TYPE_CANARY} resource (id unavailable)"),
+    ] {
+        let kind = remedy(entry);
+        assert!(
+            kind.contains("did not identify it in a form safe to show"),
+            "{kind}"
+        );
+        assert!(!kind.contains(TYPE_CANARY), "{kind}");
+        assert!(!kind.contains("orders"), "{kind}");
+    }
+
+    // An unregistered id is still named.
+    let named = remedy(r#"data-integrity failure decoding proxy resource "orders""#.to_string());
+    assert!(named.contains(r#"the stored proxy "orders""#), "{named}");
+}
+
+#[test]
 fn api_error_body_tolerates_non_json_bodies() {
     // Load balancers and proxies emit HTML error pages; the classifier must
     // degrade to the status-only decision rather than blowing up.
