@@ -57,7 +57,12 @@ Set repository variable `GITFORGEOPS_TEMPLATE_REPO=true` there (or pass
 then runs the audit with `--template-repo`, which drops exactly three checks
 and names each in its evidence output:
 
-- the state-writer App bypass on the default-branch ruleset (§1);
+- the state-writer App bypass on the default-branch ruleset (§1). Only the
+  requirement that the bypass *be the state-writer App* is dropped: any
+  always-on bypass that is not an App (a user, team, role or
+  `OrganizationAdmin` in `always` mode) still fails, as it does on a
+  deployment repository. Pull-request-mode actors, such as the admin role
+  the bootstrap writes on a template, are allowed;
 - the "at least one protected environment" requirement (§3);
 - the [successful-run coverage](#gateway-monitoring-coverage-is-audited-not-assumed)
   of unattended drift monitoring (§5).
@@ -1258,7 +1263,7 @@ read from the same tree as the allowlist the installer is given. There is no
 if a workflow adds one.
 
 A new upstream release therefore changes nothing by itself.
-`validator-pin-canary.yml` runs the installer daily from the default branch
+`validator-pin-canary.yml` runs the installer every weekday from the default branch
 (and on `workflow_dispatch`) and needs no configuration:
 
 - When the pinned build stops installing or rejects the resource-label probe,

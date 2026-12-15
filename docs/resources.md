@@ -34,9 +34,26 @@ assembled/                       # file-mode output, written by CI
   staging.json
 ```
 
-The directory under `resources/` is the resource's namespace. One pull request
-may add, change or delete any number of resources across any number of
-namespaces and kinds. Apply groups the work by namespace: each namespace gets
+The directory under `resources/` is the resource's namespace, unless the spec
+states a different one. A Proxy, Consumer, Upstream or PluginConfig may set
+`spec.namespace`; leave it out, or make it equal the directory name:
+
+- Omitted, or equal to the directory: the resource is in the directory's
+  namespace.
+- `namespace: ferrum` under another directory: the **directory wins**. An
+  explicit `ferrum` reads the same as an omitted field, so the resource is
+  deployed to the directory's namespace.
+- Any other value that differs from the directory: the **explicit value wins**,
+  and the resource is deployed to that namespace, not the directory's. Review
+  routing by directory (for example per-namespace CODEOWNERS) does not see
+  that.
+
+Both mismatches print a `Warning:` on stderr naming the file and the namespace
+the resource is deployed to. Move the file to `resources/<namespace>/` to make
+the two agree.
+
+One pull request may add, change or delete any number of resources across any
+number of namespaces and kinds. Apply groups the work by namespace: each namespace gets
 its own `X-Ferrum-Namespace` header, and a failure in `team-alpha` does not
 block `team-beta`.
 
@@ -54,6 +71,16 @@ Loading is fail-closed and deterministic:
 - Files are sorted before parsing, walker errors propagate, and symlinks
   anywhere in `resources/` or the selected overlay are rejected, including a
   symlinked `overlays/` directory.
+- Within a namespace, proxies are assembled in filename (byte) order. That
+  order is routing priority for regex routes (`listen_path` starting with
+  `~`): Edge serves the first matching one in configuration order, so name
+  overlapping regex route files so the higher-priority route sorts first.
+  When the source's order differs from its ids' filename order, `import`
+  writes that namespace's regex routes as `%7E<position>-<id>.yaml` to keep
+  it, and says so. A database-backed (API mode) gateway loads proxies ordered
+  by id and appends an incrementally added one, so file order does not set
+  its regex priority; import names every namespace with more than one regex
+  route so overlapping patterns can be made exclusive.
 - Each resource or overlay file must be a regular file of at most 1 MiB, the
   same per-file cap PR input staging applies. A larger file is refused with a
   size error before it is buffered or parsed. `import` refuses to render a
@@ -84,6 +111,12 @@ exceptions merge by item identity; a same-named array on any other kind
 | Proxy `spec.plugins`, Upstream `spec.targets` | item identity (additive) |
 | mesh `spec.workloads` | `spiffe_id` |
 | mesh `spec.services` | `name` + `namespace` |
+
+A Proxy's `spec.retry.backoff` holds exactly one of `fixed` or `exponential`.
+An overlay that names the other variant replaces the base's backoff (including
+the default `fixed: {delay_ms: 100}` of a base that sets only other retry
+fields); one that names the base's own variant deep-merges into it, so it can
+change a single delay. Naming both variants is an error.
 
 ## Plugin configs and proxy associations
 
@@ -279,6 +312,12 @@ matching how the gateway stores it; otherwise it would show as modified on
 every diff. Stream proxies (`listen_port` set) are not defaulted: the gateway
 rejects a stream proxy with no scheme, and guessing would hide that error.
 
+A `udp` or `dtls` proxy with no `udp_max_response_amplification_factor` is
+assembled with `8.0`, the bound the gateway stores for it (Edge's
+`DEFAULT_UDP_AMPLIFICATION_FACTOR`); otherwise it would show as modified on
+every diff. An explicit value, including `0` (unlimited), is kept as written.
+Other schemes leave the field unset.
+
 HTTP-family proxies may set `allow_path_parameters: true` to accept RFC 3986
 `;` path parameters (matrix parameters) in request paths. The default is
 `false`; stream proxies (`tcp`, `tcps`, `udp` or `dtls`) must keep it false.
@@ -418,7 +457,15 @@ also run `ferrum-edge validate -m mesh` on the rendered mesh document. That
 pass alone sets `FERRUM_MESH_ALLOW_NO_CA=true`, the gateway's validation-only
 opt-out from its workload-identity check, because a CI runner is not a mesh
 node. It is not passed through from the caller and never reaches a running mesh
-node or the published document.
+node or the published document. Edge's mesh validator also rejects a document
+whose resources all fall outside the namespace it runs under, so the mesh
+document is tried under each namespace it names (the namespaces of workloads,
+services, service entries and the namespaced policy lists, a policy's scope
+namespace and each `export_to` target), then under `ferrum`, each pass with
+that namespace as `FERRUM_NAMESPACE`. It passes in the first namespace Edge
+accepts and fails only when every one rejects it, with each pass's diagnostics
+labelled by namespace. A mesh document with no namespaced resource gets one
+pass.
 
 The real-binary namespace tests in `tests/unit/validator_namespace_tests.rs`
 run only when `GITFORGEOPS_TEST_EDGE_BINARY` points at a `ferrum-edge` binary;
@@ -443,7 +490,7 @@ GitForgeOps reports `gitforgeops error [validator-resource-labels]`, names the
 validator binary, and explains the upgrade. `plan` then reports a validation
 blocker, `review` marks validation `FAILED`, and file-mode `apply` refuses to
 publish. The validator pin checks enforce label support before merge and in the
-daily canary.
+weekday canary.
 
 Labels are informational. The ownership ledger and API-spec rules decide
 adoption, reconciliation and deletion.

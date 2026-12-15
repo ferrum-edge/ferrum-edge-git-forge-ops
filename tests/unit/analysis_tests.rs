@@ -385,6 +385,53 @@ fn waf_that_blocks_nothing_is_reported() {
 }
 
 #[test]
+fn waf_with_an_unknown_mode_is_reported_as_unknown() {
+    // The gateway accepts only enforce, monitor and disabled. Any other value
+    // must not be described as `enforce` with rule-action remediation (#840).
+    let detect = plugins_only(vec![plugin(
+        "waf-1",
+        "waf",
+        serde_json::json!({"mode": "detect"}),
+    )]);
+    let findings = audit_security(&detect);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].severity, "error");
+    assert!(findings[0].message.contains("\"detect\""), "{findings:?}");
+    assert!(findings[0].message.contains("set config.mode: enforce"));
+    assert!(!findings[0].message.contains("mode: enforce but"));
+    assert!(!findings[0].message.contains("default_rule_action"));
+
+    // A promoted rule pack does not make an unknown mode acceptable.
+    let promoted = plugins_only(vec![plugin(
+        "waf-1",
+        "waf",
+        serde_json::json!({"mode": "detect", "default_rule_action": "enforce"}),
+    )]);
+    assert!(any_message(&promoted, "\"detect\""));
+
+    // A non-string mode is not a mode the gateway accepts either.
+    let numeric = plugins_only(vec![plugin(
+        "waf-1",
+        "waf",
+        serde_json::json!({"mode": 1, "default_rule_action": "enforce"}),
+    )]);
+    assert!(any_message(
+        &numeric,
+        "not one of enforce, monitor or disabled"
+    ));
+
+    // The gateway matches modes case-sensitively, so `Monitor` is refused too
+    // rather than being a passive monitor-mode WAF.
+    let capitalised = plugins_only(vec![plugin(
+        "waf-1",
+        "waf",
+        serde_json::json!({"mode": "Monitor"}),
+    )]);
+    assert!(any_message(&capitalised, "\"Monitor\""));
+    assert!(!any_message(&capitalised, "never rejected"));
+}
+
+#[test]
 fn non_enforcing_validators_and_ai_guards_are_reported() {
     let cfg = plugins_only(vec![
         plugin(

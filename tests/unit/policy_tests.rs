@@ -4011,6 +4011,26 @@ fn waf_enforcement_flags_enforce_mode_with_only_monitor_rules() {
 }
 
 #[test]
+fn waf_enforcement_reports_an_unknown_mode_as_unknown() {
+    // `detect` is not a gateway mode; it must not read as `mode: enforce`
+    // with rule-action remediation (#840).
+    for config in [
+        serde_json::json!({"mode": "detect"}),
+        serde_json::json!({"mode": "detect", "default_rule_action": "enforce"}),
+    ] {
+        let cfg = waf_config(config);
+        let findings = evaluate_policies(&cfg, &waf_policies(None));
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].message.contains("\"detect\""), "{findings:?}");
+        assert!(!findings[0].message.contains("mode: enforce"));
+        let remediation = findings[0].remediation.as_deref().unwrap_or_default();
+        assert!(remediation.contains("config.mode"), "{remediation}");
+        assert!(!remediation.contains("default_rule_action"));
+        assert!(findings[0].is_blocking());
+    }
+}
+
+#[test]
 fn waf_enforcement_accepts_a_promoted_rule_pack() {
     for promotion in [
         serde_json::json!({"mode": "enforce", "default_rule_action": "enforce"}),

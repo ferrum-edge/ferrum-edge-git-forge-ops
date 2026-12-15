@@ -20,6 +20,10 @@ GitForgeOps models gateway configuration; it does not implement proxy data-plane
   `backend_scheme` to `https` on non-stream proxies, matching what the gateway stores, so the
   assembled and exported document carries it explicitly. Stream proxies (discriminated by
   `listen_port`) are left unset so validation rejects them instead of guessing `tcp`.
+- `assembler::normalize_udp_amplification_defaults` sets an omitted
+  `udp_max_response_amplification_factor` to Edge's `DEFAULT_UDP_AMPLIFICATION_FACTOR` (`8.0`) on
+  `udp`/`dtls` proxies, because Edge's `Proxy::normalize_fields` stores it on every write. Keep
+  `EDGE_DEFAULT_UDP_AMPLIFICATION_FACTOR` in step with the pinned Edge.
 - When `upstream_id` supplies the dial address, `backend_host`/`backend_port` may be empty/0; a
   non-empty `backend_host` is a fallback that policy still checks. Do not conflate direct and
   upstream-backed routing in diff or policy checks.

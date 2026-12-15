@@ -125,8 +125,8 @@ changes follow the same forward-only migration rule; see the
 | `rotate.yml` | manual | Rotate one consumer credential. |
 | `materialize-file.yml` | manual | Encrypted, fully resolved file for file-mode gateways. |
 | `settings-audit.yml` | weekly, manual | Checks GitHub protections against the baseline. |
-| `validator-pin-canary.yml` | daily, weekly, manual | Reports a stale validator digest pin; weekly, checks against Ferrum Edge `main`. |
-| `base-image-pin-canary.yml` | daily, manual | Watches the Docker base image for fixes. |
+| `validator-pin-canary.yml` | weekdays, manual | Reports a stale validator digest pin. |
+| `base-image-pin-canary.yml` | weekdays, manual | Watches the Docker base image for fixes. |
 | `rust-ci.yml` | pull request, push | Build, test, lint. |
 | `security.yml` | pull request, push, weekly | Dependency audit and workflow-script tests. |
 | `supply-chain-policy.yml` | pull request (`pull_request_target`) | Trusted supply-chain policy (`trusted-supply-chain-policy`). |
@@ -827,7 +827,7 @@ gitforgeops doctor --format json
 
 | Scope | Needs | Checks |
 | --- | --- | --- |
-| `local` (default) | nothing | config and overlays (including `FERRUM_OVERLAY`), template vs deployment repository, resource tree and whether it loads and assembles for each environment (offline, as every command does first), policy file, validator binary (present and executable) and digest, per-mode requirements (file mode: the output location is writable), environment variables |
+| `local` (default) | nothing | config and overlays (including `FERRUM_OVERLAY`), template vs deployment repository, resource tree and whether it loads and assembles for each environment (offline, as every command does first), policy file, validator binary (present and executable), that the digest allowlist (`.github/ferrum-edge-checksums.txt`) is populated, and whether the binary's SHA-256 is in it (`WARN` when it is not: CI validates only with an allowlisted Linux x86_64 build, so a macOS or ARM64 build always warns), per-mode requirements (file mode: the output location is writable), environment variables |
 | `github` (default) | `GH_TOKEN` with Administration: read; `python3` and the `gh` CLI on `PATH` | runs `audit_settings.py` (the same audit the bootstrap and `settings-audit.yml` use): rulesets, App bypass, environments, labels, required checks. Template mode follows `GITFORGEOPS_TEMPLATE_REPO=true`, as the scheduled audit does; otherwise export `GITFORGEOPS_STATE_APP_ID`. Export `GITFORGEOPS_RELEASE_ENABLED=true` on a repository that publishes its own image to audit the `release` environment too (the token then needs Secrets: read and Environments: read) |
 | `gateway` (opt-in) | the environment's credentials | `GET /health` (connectivity, TLS, readiness, writes enabled) and `GET /cluster` (proves the JWT secret and claims are accepted). On Ferrum Edge v0.9.16 and later, `GET /cluster` refuses a namespace-scoped token. The token is then proven on `GET /namespaces`, and the cluster view is skipped; see [Namespace-scoped admin tokens](docs/reference.md#namespace-scoped-admin-tokens). Skipped in file mode and on a template |
 
@@ -1019,6 +1019,23 @@ Every command, flag, exit code and environment variable is in the
 [CLI and configuration reference](docs/reference.md). Copy `.env.example` for
 local runs; `FERRUM_ENV` selects an environment and `FERRUM_CREDS_JSON_FILE`
 points at a local credential bundle.
+
+### Install the CLI with Homebrew
+
+The [Ferrum Edge Homebrew tap](https://github.com/ferrum-edge/homebrew-tap) builds `gitforgeops` from the tagged
+source on macOS (Apple Silicon only) and Linux (x86_64 and ARM64):
+
+```bash
+brew install ferrum-edge/tap/ferrum-gitforgeops
+```
+
+Use the fully qualified name the first time; it trusts just that formula. On an
+Intel Mac, use the [container image](#docker) instead. The tap pins an exact release
+(`brew info ferrum-edge/tap/ferrum-gitforgeops` shows it) and verifies the source
+against a SHA-256 digest; that is not Apple Developer ID signing or notarization.
+Installing through Homebrew does not change the
+terms: PolyForm Noncommercial 1.0.0, with commercial use under a separate commercial
+license (see [License](#license)).
 
 ## Trust and security posture
 
@@ -1256,7 +1273,7 @@ procedure, reading every `1.0.1` in it as `1.1.0`. When upgrading:
   any peer with another build identity, so CP and DP gateways in any test or
   acceptance setup must run the same 1.1.0 build.
 
-`validator-pin-canary.yml` runs daily. When the pinned build no longer
+`validator-pin-canary.yml` runs every weekday. When the pinned build no longer
 installs, the pinned binary rejects
 `tests/fixtures/validator-resource-labels.yaml`, or Ferrum Edge has published a
 newer release than the pin, it opens or updates one issue titled *Refresh the

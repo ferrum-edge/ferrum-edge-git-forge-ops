@@ -4,7 +4,7 @@ name: GitForgeOps Validator Pin Canary
 # Assets on a given tag are immutable; a new version tag is a new candidate.
 # Every workflow installs exactly the release release/baseline.json pins, so a
 # new upstream release never breaks validation by itself. This canary checks
-# daily that the pinned build still installs (publisher checksum, baseline
+# every weekday that the pinned build still installs (publisher checksum, baseline
 # digest and reviewed allowlist agree) and accepts resource labels, and it
 # reports when Ferrum Edge has published a newer release than the pin, handing
 # a maintainer the exact reviewed allowlist line for it. Moving the pin is a
@@ -14,7 +14,9 @@ name: GitForgeOps Validator Pin Canary
 # against the gateway Edge `main` would ship next, is edge-main-drift.yml.
 on:
   schedule:
-    - cron: '17 7 * * *'
+    # Weekdays. Release assets are immutable and moving the pin is a reviewed
+    # change, so a weekend run gives a maintainer nothing to act on.
+    - cron: '17 7 * * 1-5'
   workflow_dispatch:
 
 permissions:

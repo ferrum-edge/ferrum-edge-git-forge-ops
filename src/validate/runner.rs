@@ -573,6 +573,13 @@ fn run_gateway_validation(
 /// entry: `-m mesh` refuses on the absence of a workload identity before it
 /// reads the document, and a CI runner is not a mesh node. See
 /// [`MESH_ALLOW_NO_CA_ENV`].
+///
+/// Edge's mesh validator keeps only the active namespace's slice and fails an
+/// empty one, but everything else it checks is independent of the namespace.
+/// The document is therefore tried under each namespace a node could run it in
+/// ([`mesh_document_namespaces`], then Edge's default), stopping at the first
+/// that accepts it; it fails only when none does, with every pass's labelled
+/// diagnostics.
 pub fn run_mesh_validation(
     mesh: &crate::config::MeshConfigSpec,
     binary_path: &str,
@@ -583,15 +590,125 @@ pub fn run_mesh_validation(
     // neither exists in a mesh slice — so there is nothing to redact and
     // every diagnostic is printed verbatim.
     let prepared = prepare_validation(&yaml, binary_path)?;
-    run_validate_pass(
-        &prepared,
-        MESH_VALIDATE_MODE,
-        binary_path,
-        &SecretScrubber::default(),
-        None,
-        false,
-        None,
-    )
+    // Edge's mesh validator keeps only the active namespace's slice and fails
+    // an empty one ("namespace filter mismatch"), so a document whose
+    // resources all name another namespace than Edge's default `ferrum` could
+    // never pass under that default alone (#847). Which namespaces a resource
+    // reaches depends on Edge's slice rules (`export_to`, policy scopes,
+    // DestinationRule host lookup), which are not mirrored here: a candidate
+    // that leaves an empty slice is simply not the one that accepts the
+    // document. Edge's default is always a candidate (the last, unless the
+    // document names it), so a document that passed under it alone still
+    // passes. The parent's filter is never forwarded and
+    // `--allow-empty-namespace` is never used.
+    let mut candidates: Vec<Option<String>> = mesh_document_namespaces(mesh)
+        .into_iter()
+        .map(Some)
+        .collect();
+    if candidates.is_empty() {
+        // No namespaced resource: nothing for Edge's namespace filter to
+        // mismatch, so one unlabelled pass under its default.
+        candidates.push(None);
+    } else if !candidates
+        .iter()
+        .any(|namespace| namespace.as_deref() == Some(EDGE_DEFAULT_NAMESPACE))
+    {
+        // Named explicitly so its diagnostics are labelled like the others.
+        candidates.push(Some(EDGE_DEFAULT_NAMESPACE.to_string()));
+    }
+    let annotate_namespace = candidates.len() > 1;
+    let mut combined = ValidationResult {
+        success: false,
+        stdout: String::new(),
+        stderr: String::new(),
+        exit_code: 1,
+    };
+    for namespace in &candidates {
+        let result = run_validate_pass(
+            &prepared,
+            MESH_VALIDATE_MODE,
+            binary_path,
+            &SecretScrubber::default(),
+            namespace.as_deref(),
+            annotate_namespace,
+            None,
+        )?;
+        if result.success {
+            // A namespace that left an empty slice is not an error in the
+            // document, so only the accepting pass is reported.
+            return Ok(result);
+        }
+        combined.exit_code = result.exit_code;
+        combined.stdout.push_str(&result.stdout);
+        combined.stderr.push_str(&result.stderr);
+    }
+    Ok(combined)
+}
+
+/// Edge's namespace when `FERRUM_NAMESPACE` is unset.
+const EDGE_DEFAULT_NAMESPACE: &str = "ferrum";
+
+/// The namespaces a mesh document's resources name, sorted and de-duplicated:
+/// the `namespace` of every item in the lists
+/// `MeshValidateInventory::from_mesh_config` (`src/modes/mesh/validate.rs` in
+/// Edge v1.1.0) counts, the namespace a policy's `scope` (or its workload
+/// selector) names, and every concrete `export_to` target (not `.` or `*`).
+/// Values are trimmed, as Edge canonicalizes them, and an empty one is skipped,
+/// as Edge does not count it.
+/// A namespace written as an unquoted YAML number or boolean is read by Edge as
+/// its string form, and is here too.
+fn mesh_document_namespaces(mesh: &crate::config::MeshConfigSpec) -> Vec<String> {
+    let lists: [&Vec<serde_json::Value>; 10] = [
+        &mesh.workloads,
+        &mesh.services,
+        &mesh.service_entries,
+        &mesh.mesh_policies,
+        &mesh.peer_authentications,
+        &mesh.request_authentications,
+        &mesh.telemetry_resources,
+        &mesh.destination_rules,
+        &mesh.virtual_service_cors_policies,
+        &mesh.proxy_configs,
+    ];
+    let mut namespaces = std::collections::BTreeSet::new();
+    for item in lists.into_iter().flatten() {
+        let scope = item.get("scope");
+        let named = [
+            item.get("namespace"),
+            scope.and_then(|scope| scope.get("namespace")),
+            scope
+                .and_then(|scope| scope.get("selector"))
+                .and_then(|selector| selector.get("namespace")),
+        ];
+        let targets = item
+            .get("export_to")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(Some);
+        namespaces.extend(
+            named
+                .into_iter()
+                .chain(targets)
+                .flatten()
+                .filter_map(scalar_namespace)
+                .filter(|namespace| namespace != "." && namespace != "*"),
+        );
+    }
+    namespaces.into_iter().collect()
+}
+
+/// A namespace-like YAML scalar as Edge reads it into a `String`, trimmed: a
+/// string, or the text of an unquoted number or boolean. A blank string and
+/// anything else yield `None`.
+fn scalar_namespace(value: &serde_json::Value) -> Option<String> {
+    let text = match value {
+        serde_json::Value::String(text) => text.trim().to_string(),
+        serde_json::Value::Number(number) => number.to_string(),
+        serde_json::Value::Bool(flag) => flag.to_string(),
+        _ => return None,
+    };
+    (!text.is_empty()).then_some(text)
 }
 
 /// The located validator binary and the private temp files that every pass

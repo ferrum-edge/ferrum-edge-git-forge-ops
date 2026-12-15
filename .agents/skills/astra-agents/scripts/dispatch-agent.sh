@@ -117,7 +117,7 @@ isolate_codex_provider
 
 cd "$physical_worktree"
 
-printf '[astra-agents] dispatch model=gpt-6.2-astra effort=%s fast=%s service_tier=%s worktree=%s bin=%s\n' \
+printf '[astra-agents] dispatch model=gpt-6.3-astra effort=%s fast=%s service_tier=%s worktree=%s bin=%s\n' \
   "$effort" "$fast" "$service_tier" "$physical_worktree" "$codex_bin" >&2
 
 config_args=(
@@ -129,7 +129,7 @@ if [[ "$fast" == 'true' ]]; then
 fi
 
 run_dispatch_child "$prompt_file" "$codex_bin" exec \
-  --model gpt-6.2-astra \
+  --model gpt-6.3-astra \
   --ignore-user-config \
   --ignore-rules \
   --config 'model_provider="openai"' \

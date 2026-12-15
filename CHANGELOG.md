@@ -5,6 +5,108 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Traffic verification can wait for configuration propagation before its
+  checks (#836). An optional per-environment `readiness:` probe in
+  `.gitforgeops/smoke.yaml` (a `GET`/`HEAD` route, literal headers only, with
+  `within_secs` of at most 600) is polled until it answers its expected
+  status. Then the strict checks run. If the deadline passes first, no check
+  is sent and `verify` reports `NOT READY` (`not_ready`) and exits 4. Before
+  this, a check sent right after `apply` on a control plane / data plane
+  deployment failed on the data plane's `404` although the write was stored,
+  because `attempts` never retry a wrong status. The example and guide now
+  say so.
+
+### Fixed
+
+- `gitforgeops doctor` now checks the validator binary's digest, as the README
+  said it did (#841). A new `validator-digest` check hashes the resolved
+  `ferrum-edge` binary and passes when its SHA-256 is in
+  `.github/ferrum-edge-checksums.txt`; otherwise it warns that local
+  validation may differ from CI's. It is a warning, not a failure, because
+  macOS and Linux ARM64 builds are never in the Linux x86_64 allowlist. Before
+  this, any executable passed both validator checks.
+
+- A `udp` or `dtls` proxy that omits `udp_max_response_amplification_factor`
+  now converges (#848). Ferrum Edge stores `8.0` for it on every write, so
+  `plan`, `review` and `diff` showed `MODIFY` (`8.0 -> null`) on every run,
+  `apply` rewrote the proxy each time and `diff --exit-on-drift` always exited
+  2. The assembler now fills in the gateway default, as it already does for an
+  omitted HTTP-family `backend_scheme`; an explicit value, including `0`, is
+  kept.
+
+- A Proxy overlay can switch `spec.retry.backoff` between `fixed` and
+  `exponential` (#845). The base was merged after serde defaults, so even a
+  base that set only `retry.max_retries` carried `fixed`, and an overlay
+  naming `exponential` (map or `!exponential` tag form) kept both variants;
+  the merged resource was refused with `invalid resource spec`. An overlay
+  that names the other variant now replaces the backoff; one that names the
+  same variant still deep-merges, and one that names both is still refused.
+
+- Mesh validation no longer runs only under Edge's default namespace `ferrum`
+  (#847). Edge's mesh validator fails a document whose resources all fall
+  outside the active namespace, so a mesh kept only in another namespace (or
+  an environment whose `namespace_filter` selects one) could never pass
+  `validate`, `plan`, `review` or `apply`. The document is now tried under
+  each namespace it names (resource namespaces, policy scope namespaces and
+  `export_to` targets, read as Edge reads them), then under `ferrum`, and
+  passes in the first namespace Edge accepts it; it fails only when every one
+  rejects it, with labelled diagnostics. Only the empty-slice check depends on
+  the namespace, so a document that passed before still passes. A mesh
+  document without a namespaced resource keeps its one default pass.
+
+- `import` no longer reverses overlapping regex routes (#835). Edge serves the
+  first matching regex route in configuration order, and the loader assembles
+  proxies in filename order, so id-derived filenames could silently send a
+  request to a different backend after a migration. When a namespace's regex
+  routes would not load in source order, import names them
+  `%7E<position>-<id>.yaml` and prints a notice; `spec.id` is unchanged. The
+  notice also names every namespace with more than one regex route: a
+  database-backed (API mode) gateway orders proxies by id and appends
+  incrementally added ones, so overlapping patterns must not rely on order
+  there.
+
+- The lifecycle harness no longer seals a result with an empty revision when
+  run outside a git checkout (#842). `tests/lifecycle/run.sh` now resolves the
+  revision (`GITHUB_SHA`, else `git rev-parse HEAD`) before it starts and
+  refuses to run without one; `lifecycle_result.py seal` refuses anything but a
+  full commit SHA; and `verify` reports a result sealed without a revision as
+  such instead of as a cancelled run.
+
+- The security audit and the `waf_enforcement` policy rule no longer describe
+  a `waf` plugin whose `mode` the gateway does not accept (for example
+  `detect`, `Monitor` or a non-string) as `mode: enforce` with advice to set
+  `default_rule_action` (#840). They now name the configured value, say the
+  gateway accepts only `enforce`, `monitor` or `disabled` (case-sensitive),
+  and point at `config.mode`.
+
+- The settings audit in template mode (`--template-repo` /
+  `GITFORGEOPS_TEMPLATE_REPO=true`) checks the `main` ruleset's bypass list
+  again (#843). It skipped the whole check, so an always-on bypass for a user,
+  team, role or `OrganizationAdmin` passed although the launch-controls guide
+  says any always-on bypass that is not an App fails. Template mode now drops
+  only the requirement that the bypass be the state-writer App;
+  pull-request-mode actors (the template's admin role) are still allowed.
+
+- A gateway resource whose explicit `spec.namespace` differs from its
+  `resources/<namespace>/` directory now gets a `Warning:` on stderr naming
+  the file and the namespace it is deployed to (#844). Placement is
+  unchanged: an explicit `namespace: ferrum` is still re-homed to the
+  directory, because it reads the same as an omitted field, while any other
+  explicit value still wins over the directory. Before, both cases were
+  silent, and `docs/resources.md` said the directory always decides.
+
+### Security
+
+- Cover the Trivy image finding CVE-2026-136270 (HIGH, glibc privilege
+  escalation through `OUTPUT_CHARSET` in AT_SECURE programs): the runtime image
+  installs `libc6` and `libc-bin` `2.41-12+deb13u6` from the Debian security
+  pool, pinned by version and SHA-256 like the other runtime security updates.
+  The pinned `debian:trixie-slim` base still carries `2.41-12+deb13u5`.
+- Update `p521` 0.14.0 -> 0.14.1 (RUSTSEC-2026-0662; 0.14.0 is also yanked)
+  and the yanked `serde` 1.0.229 crates to 1.0.230.
+
 ## [1.1.0] - 2026-12-07
 
 ### Security
@@ -159,6 +261,11 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `import` no longer fails the whole migration when one Edge-valid id is 251
+  to 254 bytes long (#834). `<id>.yaml` would exceed the 255-byte filename
+  limit, so such a resource is written to a deterministic
+  `%23<id prefix>~<sha256 of id>.yaml` file instead; `spec.id` and every
+  reference keep the full id, and ids that fit keep their `<id>.yaml` name.
 - `gitforgeops import --from-file` now rejects redacted `GET /config/export`
   envelopes (`"redaction"` field present) at ingress before credential capture
   or output staging, directing operators to an unredacted `GET /backup` snapshot

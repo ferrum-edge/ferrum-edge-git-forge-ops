@@ -91,6 +91,103 @@ fn write_overlay(root: &std::path::Path, relative: &str, text: &str) {
     std::fs::write(&path, text).unwrap();
 }
 
+const BACKOFF_BASE: &str = "kind: Proxy\nspec:\n  id: orders\n  listen_path: /orders\n  backend_scheme: http\n  backend_host: orders.example.com\n  backend_port: 8080\n";
+
+/// Overlay `overlay` onto the `orders` proxy (`BACKOFF_BASE` plus `retry`) and
+/// return the assembled `retry` as JSON, or the overlay error.
+fn overlay_retry(retry: &str, overlay: &str) -> Result<serde_json::Value, String> {
+    let temp = tempfile::tempdir().unwrap();
+    write_overlay(temp.path(), "ferrum/proxies/orders.yaml", overlay);
+    let mut resources = vec![proxy_resource_from_yaml(&format!("{BACKOFF_BASE}{retry}"))];
+    apply_overlay(&mut resources, temp.path()).map_err(|error| error.to_string())?;
+    let config = assemble_gateway(resources);
+    let retry = config.proxies[0].retry.as_ref().expect("retry is set");
+    Ok(serde_json::json!({
+        "max_retries": retry.max_retries,
+        "backoff": serde_json::to_value(&retry.backoff).unwrap(),
+    }))
+}
+
+/// An overlay may switch a proxy's retry backoff between the mutually
+/// exclusive `fixed` and `exponential` variants, even when the base only has
+/// the serde default `fixed` (#845).
+#[test]
+fn overlay_switches_retry_backoff_variant() {
+    let exponential = serde_json::json!({"exponential": {"base_ms": 125, "max_ms": 2000}});
+    let cases = [
+        (
+            "default fixed to exponential (map form)",
+            "  retry: {max_retries: 2}\n",
+            "kind: Proxy\nspec:\n  id: orders\n  retry:\n    backoff: {exponential: {base_ms: 125, max_ms: 2000}}\n",
+            serde_json::json!({"max_retries": 2, "backoff": exponential.clone()}),
+        ),
+        (
+            "default fixed to exponential (tag form)",
+            "  retry: {max_retries: 2}\n",
+            "kind: Proxy\nspec:\n  id: orders\n  retry:\n    backoff: !exponential {base_ms: 125, max_ms: 2000}\n",
+            serde_json::json!({"max_retries": 2, "backoff": exponential.clone()}),
+        ),
+        (
+            "explicit fixed to exponential",
+            "  retry:\n    max_retries: 2\n    backoff: {fixed: {delay_ms: 250}}\n",
+            "kind: Proxy\nspec:\n  id: orders\n  retry:\n    backoff: {exponential: {base_ms: 125, max_ms: 2000}}\n",
+            serde_json::json!({"max_retries": 2, "backoff": exponential.clone()}),
+        ),
+        (
+            "exponential to fixed",
+            "  retry:\n    max_retries: 2\n    backoff: {exponential: {base_ms: 125, max_ms: 2000}}\n",
+            "kind: Proxy\nspec:\n  id: orders\n  retry:\n    backoff: {fixed: {delay_ms: 50}}\n",
+            serde_json::json!({"max_retries": 2, "backoff": {"fixed": {"delay_ms": 50}}}),
+        ),
+    ];
+    for (label, retry, overlay, expected) in cases {
+        assert_eq!(overlay_retry(retry, overlay), Ok(expected), "{label}");
+    }
+}
+
+/// The variant switch is the only replacement: within one variant the overlay
+/// still deep-merges, a base without `retry` takes the overlay's, and an
+/// overlay naming both variants is still refused.
+#[test]
+fn overlay_retry_backoff_controls() {
+    assert_eq!(
+        overlay_retry(
+            "  retry:\n    max_retries: 2\n    backoff: {fixed: {delay_ms: 250}}\n",
+            "kind: Proxy\nspec:\n  id: orders\n  retry:\n    backoff: {fixed: {delay_ms: 50}}\n",
+        ),
+        Ok(serde_json::json!({"max_retries": 2, "backoff": {"fixed": {"delay_ms": 50}}})),
+        "a delay within fixed"
+    );
+    assert_eq!(
+        overlay_retry(
+            "  retry:\n    max_retries: 2\n    backoff: {exponential: {base_ms: 125, max_ms: 2000}}\n",
+            "kind: Proxy\nspec:\n  id: orders\n  retry:\n    backoff: {exponential: {max_ms: 4000}}\n",
+        ),
+        Ok(serde_json::json!({
+            "max_retries": 2,
+            "backoff": {"exponential": {"base_ms": 125, "max_ms": 4000}},
+        })),
+        "a partial override within exponential keeps base_ms"
+    );
+    assert_eq!(
+        overlay_retry(
+            "",
+            "kind: Proxy\nspec:\n  id: orders\n  retry:\n    backoff: {exponential: {base_ms: 125, max_ms: 2000}}\n",
+        ),
+        Ok(serde_json::json!({
+            "max_retries": 3,
+            "backoff": {"exponential": {"base_ms": 125, "max_ms": 2000}},
+        })),
+        "a base without retry"
+    );
+    let error = overlay_retry(
+        "  retry: {max_retries: 2}\n",
+        "kind: Proxy\nspec:\n  id: orders\n  retry:\n    backoff:\n      fixed: {delay_ms: 50}\n      exponential: {base_ms: 125, max_ms: 2000}\n",
+    )
+    .expect_err("an overlay naming both variants must be refused");
+    assert!(error.contains("orders.yaml"), "{error}");
+}
+
 #[test]
 fn overlay_rejects_legacy_backend_protocol_field() {
     use gitforgeops::config::schema::BackendScheme;
@@ -882,6 +979,109 @@ fn backend_scheme_normalization_is_idempotent() {
     normalize_proxy_backend_schemes(&mut config);
 
     assert_eq!(config.proxies[0].backend_scheme, once);
+}
+
+/// The gateway stores `udp_max_response_amplification_factor: 8.0` on every
+/// UDP or DTLS proxy that omits it, so the assembled proxy must carry the same
+/// value or it diffs as a Modify on every run (#848).
+#[test]
+fn assembly_fills_the_gateway_udp_amplification_default() {
+    use gitforgeops::config::assembler::EDGE_DEFAULT_UDP_AMPLIFICATION_FACTOR;
+
+    assert_eq!(EDGE_DEFAULT_UDP_AMPLIFICATION_FACTOR, 8.0);
+    let config = assemble_gateway(vec![
+        proxy_resource_from_yaml(
+            "kind: Proxy\nspec:\n  id: dns\n  backend_scheme: udp\n  backend_host: dns.internal\n  backend_port: 53\n  listen_port: 5353\n",
+        ),
+        proxy_resource_from_yaml(
+            "kind: Proxy\nspec:\n  id: coap\n  backend_scheme: dtls\n  backend_host: coap.internal\n  backend_port: 5684\n  listen_port: 5684\n",
+        ),
+    ]);
+
+    for proxy in &config.proxies {
+        assert_eq!(
+            proxy.udp_max_response_amplification_factor,
+            Some(8.0),
+            "{} must carry the gateway default",
+            proxy.id
+        );
+    }
+}
+
+#[test]
+fn assembly_keeps_an_explicit_udp_amplification_factor() {
+    let config = assemble_gateway(vec![
+        proxy_resource_from_yaml(
+            "kind: Proxy\nspec:\n  id: dns\n  backend_scheme: udp\n  backend_host: dns.internal\n  backend_port: 53\n  listen_port: 5353\n  udp_max_response_amplification_factor: 3.5\n",
+        ),
+        proxy_resource_from_yaml(
+            "kind: Proxy\nspec:\n  id: unlimited\n  backend_scheme: dtls\n  backend_host: coap.internal\n  backend_port: 5684\n  listen_port: 5684\n  udp_max_response_amplification_factor: 0\n",
+        ),
+    ]);
+
+    assert_eq!(
+        config.proxies[0].udp_max_response_amplification_factor,
+        Some(3.5)
+    );
+    assert_eq!(
+        config.proxies[1].udp_max_response_amplification_factor,
+        Some(0.0),
+        "the explicit 0 (unlimited) sentinel must be kept"
+    );
+}
+
+#[test]
+fn assembly_leaves_the_udp_amplification_factor_unset_on_other_schemes() {
+    let config = assemble_gateway(vec![
+        proxy_resource_from_yaml("kind: Proxy\nspec:\n  id: implicit\n  listen_path: /a\n"),
+        proxy_resource_from_yaml(
+            "kind: Proxy\nspec:\n  id: http\n  listen_path: /b\n  backend_scheme: http\n",
+        ),
+        proxy_resource_from_yaml(
+            "kind: Proxy\nspec:\n  id: https\n  listen_path: /c\n  backend_scheme: https\n",
+        ),
+        proxy_resource_from_yaml(
+            "kind: Proxy\nspec:\n  id: tcp\n  listen_port: 9000\n  backend_scheme: tcp\n",
+        ),
+        proxy_resource_from_yaml(
+            "kind: Proxy\nspec:\n  id: tcps\n  listen_port: 9001\n  backend_scheme: tcps\n",
+        ),
+        proxy_resource_from_yaml("kind: Proxy\nspec:\n  id: schemeless\n  listen_port: 9002\n"),
+    ]);
+
+    for proxy in &config.proxies {
+        assert_eq!(
+            proxy.udp_max_response_amplification_factor, None,
+            "{} is not a UDP proxy",
+            proxy.id
+        );
+    }
+}
+
+#[test]
+fn udp_amplification_normalization_is_idempotent_and_converges_with_the_gateway() {
+    use gitforgeops::config::assembler::normalize_udp_amplification_defaults;
+    use gitforgeops::diff::resource_diff::compute_diff;
+
+    let mut desired = assemble_gateway(vec![proxy_resource_from_yaml(
+        "kind: Proxy\nspec:\n  id: dns\n  backend_scheme: udp\n  backend_host: dns.internal\n  backend_port: 53\n  listen_port: 5353\n",
+    )]);
+    let once = serde_json::to_value(&desired).unwrap();
+    normalize_udp_amplification_defaults(&mut desired);
+    assert_eq!(serde_json::to_value(&desired).unwrap(), once);
+
+    // What GET /backup returns once Edge stored the proxy: the default filled in.
+    let mut live = desired.clone();
+    live.proxies[0].udp_max_response_amplification_factor = Some(8.0);
+    assert!(
+        compute_diff(&desired, &live).unwrap().is_empty(),
+        "a UDP proxy without the field must be in sync with the stored default"
+    );
+
+    // Without the normalization the same row is a Modify on every run.
+    let mut unnormalized = desired.clone();
+    unnormalized.proxies[0].udp_max_response_amplification_factor = None;
+    assert!(!compute_diff(&unnormalized, &live).unwrap().is_empty());
 }
 
 #[test]

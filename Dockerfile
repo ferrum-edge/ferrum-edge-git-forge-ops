@@ -67,8 +67,8 @@ RUN cargo fetch --locked
 RUN cargo build --release --locked
 
 # Debian security updates: libzstd1 1.5.7+dfsg-1+deb13u1 for CVE-2026-124851
-# (HIGH), and shadow (login.defs, passwd) 1:4.17.4-2+deb13u1 for
-# CVE-2026-135901. login.defs is Architecture: all, so both architectures pin
+# (HIGH), shadow (login.defs, passwd) 1:4.17.4-2+deb13u1 for CVE-2026-135901,
+# and glibc (libc6, libc-bin) 2.41-12+deb13u6 for CVE-2026-136270 (HIGH). login.defs is Architecture: all, so both architectures pin
 # the same file. Pin each .deb by version and SHA-256 from its
 # content-immutable pool path (`debian-security/` or `debian/`); never consult
 # a mutable package index here. A pool drops a version once a newer update
@@ -88,11 +88,15 @@ RUN set -eu; \
         23a6f8a774d5dceda5f759b4ecdcdd652dfbefbf8271912e6a7ab0ee3250dc75 libzstd1_1.5.7+dfsg-1+deb13u1_amd64.deb \
         5573474d7bdfab60b27abdb6cbd5c5d4bf898e86d17fd8956eed6a4ebf1a4246 login.defs_4.17.4-2+deb13u1_all.deb \
         e7f364ab275542ba9cfdf0c6bec9276fbac3ef6fe27d3a65674bd29ba3d32096 passwd_4.17.4-2+deb13u1_amd64.deb \
+        e9bb3497fa0def62266ef6300d07ce830ef52d52922352723417d3719ef87f0e libc6_2.41-12+deb13u6_amd64.deb \
+        dd40c7d860e114b554160c0c2834b91dd2d8f01d0ed20c7c429621aee15dd3b0 libc-bin_2.41-12+deb13u6_amd64.deb \
         > SHA256SUMS ;; \
       arm64) printf '%s  %s\n' \
         ab5ad90f986b315bfa12be50f438aa3453e32da3b29540844d2d847800d2ce08 libzstd1_1.5.7+dfsg-1+deb13u1_arm64.deb \
         5573474d7bdfab60b27abdb6cbd5c5d4bf898e86d17fd8956eed6a4ebf1a4246 login.defs_4.17.4-2+deb13u1_all.deb \
         49acfe766c3dea4f760e330ff9f1142c052ba2198442a35ad7d22ecf65508f6f passwd_4.17.4-2+deb13u1_arm64.deb \
+        ebcfd639bfc151e63d4826ea573aebc2a1cda2e0558b544fe712ea0fbd58ac30 libc6_2.41-12+deb13u6_arm64.deb \
+        4974b72a1dbe563e3331c9072a670707773bd4c416cb06d3aad7c1962703e468 libc-bin_2.41-12+deb13u6_arm64.deb \
         > SHA256SUMS ;; \
       *) echo "unsupported target architecture: $arch" >&2; exit 1 ;; \
     esac; \
@@ -101,6 +105,7 @@ RUN set -eu; \
       case "$file" in \
         libzstd1_*) pool=debian-security/pool/updates/main/libz/libzstd ;; \
         login.defs_*|passwd_*) pool=debian-security/pool/updates/main/s/shadow epoch=1 ;; \
+        libc6_*|libc-bin_*) pool=debian-security/pool/updates/main/g/glibc ;; \
         *) echo "unexpected package: $file" >&2; exit 1 ;; \
       esac; \
       version="${file#*_}"; version="${version%_*}"; \
@@ -126,11 +131,12 @@ RUN set -eu; \
 # The pinned base's installed package metadata (var/lib/dpkg/status, both
 # architectures) already carries libpcre2-8-0 10.46-1~deb13u3 and liblzma5
 # 5.8.1-1+deb13u2, the fixes for CVE-2026-103111 and DSA-6549-1 /
-# GHSA-5qpq-xqfv-j9pg, and zlib1g 1:1.3.dfsg+really1.3.1-1+deb13u1 and libc6
-# and libc-bin 2.41-12+deb13u5, the fixes for CVE-2026-76844 / CVE-2026-85091
-# and the Debian 13.8 glibc update, so none of those are pinned here. It still
-# carries libzstd1 1.5.7+dfsg-1 and login.defs and passwd 1:4.17.4-2; the
-# reviewed security fixes are +deb13u1. Keep these exact-version, SHA-256
+# GHSA-5qpq-xqfv-j9pg, and zlib1g 1:1.3.dfsg+really1.3.1-1+deb13u1, the fixes
+# for CVE-2026-76844 / CVE-2026-85091, so none of those are pinned here. It
+# still carries libzstd1 1.5.7+dfsg-1 and login.defs and passwd 1:4.17.4-2
+# (the reviewed security fixes are +deb13u1), and libc6 and libc-bin
+# 2.41-12+deb13u5 from the Debian 13.8 glibc update (the reviewed fix for
+# CVE-2026-136270 is +deb13u6). Keep these exact-version, SHA-256
 # verified package updates until the base's installed package metadata confirms it
 # already carries the fixes. Never `apt-get`.
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0

@@ -1,7 +1,8 @@
 use crate::config::schema::PluginConfig;
 use crate::config::GatewayConfig;
 use crate::plugin_catalog::{
-    cfg_u64, waf_has_enforcing_rule, waf_mode, waf_mode_is_passive, waf_skips_oversized_body,
+    cfg_u64, waf_has_enforcing_rule, waf_mode_kind, waf_skips_oversized_body, WafMode,
+    WAF_UNKNOWN_MODE_DETAIL,
 };
 use crate::policy::config::WafEnforcementRuleConfig;
 use crate::policy::{PolicyCheck, PolicyFinding};
@@ -30,9 +31,8 @@ impl WafEnforcementRule {
         };
 
         // `mode` defaults to `enforce` when absent.
-        let mode = waf_mode(&plugin.config);
-        match mode.as_str() {
-            m if waf_mode_is_passive(m) => {
+        match waf_mode_kind(&plugin.config) {
+            WafMode::Passive(mode) => {
                 push(
                     format!(
                         "waf plugin {} in namespace {} has mode: {mode} — matched requests are recorded but never rejected",
@@ -42,7 +42,16 @@ impl WafEnforcementRule {
                         .to_string(),
                 );
             }
-            _ => {
+            WafMode::Unknown(mode) => {
+                push(
+                    format!(
+                        "waf plugin {} in namespace {} has mode: {mode}, {WAF_UNKNOWN_MODE_DETAIL}",
+                        plugin.id, plugin.namespace
+                    ),
+                    "Set config.mode to enforce (or monitor while triaging findings)".to_string(),
+                );
+            }
+            WafMode::Enforce => {
                 if !waf_has_enforcing_rule(&plugin.config) {
                     push(
                         format!(

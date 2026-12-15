@@ -908,10 +908,40 @@ pub fn waf_mode(config: &serde_json::Value) -> String {
     cfg_str(config, &["mode"]).unwrap_or_else(|| "enforce".to_string())
 }
 
-/// Is this WAF mode one that never rejects (`monitor` / `disabled`)?
-pub fn waf_mode_is_passive(mode: &str) -> bool {
-    matches!(mode, "monitor" | "disabled")
+/// `waf.mode` as the gateway parses it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WafMode {
+    /// `enforce`, or the key absent / `null` (the gateway's default).
+    Enforce,
+    /// `monitor` or `disabled`: matched requests are never rejected. Carries
+    /// the configured spelling.
+    Passive(&'static str),
+    /// Anything else, which the gateway refuses to load: it accepts exactly
+    /// the strings `enforce`, `monitor` and `disabled` (case-sensitive, never
+    /// empty). Carries a sanitized, quoted rendering for a message.
+    Unknown(String),
 }
+
+/// Classify `waf.mode` the way the paired gateway does
+/// (`src/plugins/waf/mod.rs` `parse_global_mode`), so an unrecognised value
+/// is reported as such rather than read as `enforce`.
+pub fn waf_mode_kind(config: &serde_json::Value) -> WafMode {
+    match cfg_at(config, &["mode"]) {
+        None | Some(serde_json::Value::Null) => WafMode::Enforce,
+        Some(serde_json::Value::String(mode)) => match mode.as_str() {
+            "enforce" => WafMode::Enforce,
+            "monitor" => WafMode::Passive("monitor"),
+            "disabled" => WafMode::Passive("disabled"),
+            other => WafMode::Unknown(format!("{:?}", crate::diagnostics::sanitize(other))),
+        },
+        Some(_) => WafMode::Unknown("a non-string value".to_string()),
+    }
+}
+
+/// Message tail shared by the security audit and the `waf_enforcement` rule
+/// for a [`WafMode::Unknown`] mode.
+pub const WAF_UNKNOWN_MODE_DETAIL: &str =
+    "which the gateway does not accept: mode is not one of enforce, monitor or disabled (case-sensitive), so the plugin fails to load";
 
 /// Does any rule-level setting promote at least one WAF rule to enforcement?
 ///

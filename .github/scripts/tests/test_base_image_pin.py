@@ -252,6 +252,8 @@ class RealDockerfileTests(unittest.TestCase):
         self.assertEqual(
             self.pin.versions_by_name(),
             {
+                "libc-bin": {"amd64": "2.41-12+deb13u6", "arm64": "2.41-12+deb13u6"},
+                "libc6": {"amd64": "2.41-12+deb13u6", "arm64": "2.41-12+deb13u6"},
                 "libzstd1": {"amd64": "1.5.7+dfsg-1+deb13u1", "arm64": "1.5.7+dfsg-1+deb13u1"},
                 # Architecture: all; the same file is listed in both blocks.
                 "login.defs": {"amd64": "4.17.4-2+deb13u1", "arm64": "4.17.4-2+deb13u1"},
@@ -261,6 +263,10 @@ class RealDockerfileTests(unittest.TestCase):
         self.assertEqual(
             {(package.name, package.target): package.digest for package in self.pin.packages},
             {
+                ("libc6", "amd64"): "e9bb3497fa0def62266ef6300d07ce830ef52d52922352723417d3719ef87f0e",
+                ("libc6", "arm64"): "ebcfd639bfc151e63d4826ea573aebc2a1cda2e0558b544fe712ea0fbd58ac30",
+                ("libc-bin", "amd64"): "dd40c7d860e114b554160c0c2834b91dd2d8f01d0ed20c7c429621aee15dd3b0",
+                ("libc-bin", "arm64"): "4974b72a1dbe563e3331c9072a670707773bd4c416cb06d3aad7c1962703e468",
                 ("libzstd1", "amd64"): "23a6f8a774d5dceda5f759b4ecdcdd652dfbefbf8271912e6a7ab0ee3250dc75",
                 ("libzstd1", "arm64"): "ab5ad90f986b315bfa12be50f438aa3453e32da3b29540844d2d847800d2ce08",
                 ("login.defs", "amd64"): "5573474d7bdfab60b27abdb6cbd5c5d4bf898e86d17fd8956eed6a4ebf1a4246",
@@ -272,6 +278,8 @@ class RealDockerfileTests(unittest.TestCase):
         self.assertEqual(
             self.pin.pools,
             {
+                "libc6": "debian-security/pool/updates/main/g/glibc",
+                "libc-bin": "debian-security/pool/updates/main/g/glibc",
                 "libzstd1": "debian-security/pool/updates/main/libz/libzstd",
                 "login.defs": "debian-security/pool/updates/main/s/shadow",
                 "passwd": "debian-security/pool/updates/main/s/shadow",
@@ -343,7 +351,7 @@ class RealDockerfileTests(unittest.TestCase):
 
 
     def test_the_override_git_assessment_is_dated_within_one_window(self):
-        # #673: the canary enforces the review-by date daily; a pull request
+        # #673: the canary enforces the review-by date every weekday; a pull request
         # cannot grant the assessment more than one window.
         self.assertTrue(self.pin.copies_override_git)
         reviewed = self.pin.assessment_reviewed

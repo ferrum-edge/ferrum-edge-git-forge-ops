@@ -4090,6 +4090,9 @@ async fn cmd_import(
     if let Some(notice) = result.unmanaged_sections_notice() {
         outln!("{}", safe_block(notice));
     }
+    if let Some(notice) = result.regex_route_order_notice() {
+        eoutln!("{}", safe_block(notice));
+    }
     // Loud and last, so it is the final thing on screen: these are the values
     // gitforgeops could not classify and a human has to.
     if let Some(notice) = result.acknowledged_passthrough_notice() {

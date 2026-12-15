@@ -665,3 +665,103 @@ fn loader_refuses_a_resource_file_over_the_size_cap() {
     assert!(error.contains("byte limit"), "{error}");
     assert!(error.contains(&file.display().to_string()), "{error}");
 }
+
+/// Run `gitforgeops export` on a repo whose only resource is
+/// `resources/team-a/proxies/api.yaml` with `namespace_line` in its spec, and
+/// return the exported namespace and stderr. A clean environment, like the
+/// suite's other binary spawns.
+fn export_team_a_proxy(namespace_line: &str) -> (String, String) {
+    let repo = tempfile::tempdir().unwrap();
+    let directory = repo.path().join("resources/team-a/proxies");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join("api.yaml"),
+        format!(
+            "kind: Proxy\nspec:\n  id: api\n{namespace_line}  listen_path: /api\n  backend_scheme: http\n  backend_host: h\n  backend_port: 80\n"
+        ),
+    )
+    .unwrap();
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_gitforgeops"));
+    command.env_clear();
+    for name in ["PATH", "HOME", "TMPDIR", "LLVM_PROFILE_FILE"] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    let output = command
+        .arg("export")
+        .current_dir(repo.path())
+        .env("FERRUM_GATEWAY_MODE", "file")
+        .output()
+        .expect("run gitforgeops export");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "export failed: {stderr}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        !stdout.contains("Warning"),
+        "stdout must stay YAML: {stdout}"
+    );
+    let document: serde_json::Value = gitforgeops::yaml::from_str(&stdout).unwrap();
+    let namespace = document["proxies"][0]["namespace"]
+        .as_str()
+        .expect("exported proxy namespace")
+        .to_string();
+    (namespace, stderr)
+}
+
+// #844: placement is unchanged (an explicit `ferrum` is re-homed to the
+// directory, any other explicit value wins), but a mismatch now warns and says
+// which namespace wins.
+#[test]
+fn an_explicit_ferrum_namespace_under_another_directory_warns_that_the_directory_wins() {
+    let (namespace, stderr) = export_team_a_proxy("  namespace: ferrum\n");
+    assert_eq!(namespace, "team-a");
+    assert!(
+        stderr.contains("Warning:")
+            && stderr.contains("api.yaml")
+            && stderr.contains("the directory wins")
+            && stderr.contains("deployed to namespace 'team-a'"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn an_explicit_other_namespace_warns_that_the_explicit_value_wins() {
+    let (namespace, stderr) = export_team_a_proxy("  namespace: team-b\n");
+    assert_eq!(namespace, "team-b");
+    assert!(
+        stderr.contains("Warning:")
+            && stderr.contains("the explicit namespace wins")
+            && stderr.contains("deployed to namespace 'team-b'"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_matching_or_omitted_namespace_does_not_warn() {
+    for line in ["  namespace: team-a\n", ""] {
+        let (namespace, stderr) = export_team_a_proxy(line);
+        assert_eq!(namespace, "team-a");
+        assert!(!stderr.contains("namespace"), "{line:?}: {stderr}");
+    }
+}
+
+#[test]
+fn namespace_mismatch_warning_matches_the_assembler() {
+    use gitforgeops::config::loader::namespace_mismatch_warning;
+    assert_eq!(namespace_mismatch_warning("team-a", "team-a"), None);
+    assert_eq!(namespace_mismatch_warning("ferrum", "ferrum"), None);
+    let rehomed = namespace_mismatch_warning("team-a", "ferrum").unwrap();
+    assert!(rehomed.contains("the directory wins"), "{rehomed}");
+    let overridden = namespace_mismatch_warning("team-a", "team-b").unwrap();
+    assert!(
+        overridden.contains("the explicit namespace wins"),
+        "{overridden}"
+    );
+    // A non-ferrum value under resources/ferrum/ also wins over the directory.
+    let from_default = namespace_mismatch_warning("ferrum", "team-b").unwrap();
+    assert!(
+        from_default.contains("deployed to namespace 'team-b'"),
+        "{from_default}"
+    );
+}

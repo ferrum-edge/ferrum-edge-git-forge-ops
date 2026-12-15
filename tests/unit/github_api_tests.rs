@@ -870,6 +870,7 @@ async fn a_same_job_first_allocation_reaches_the_traffic_check_through_the_hando
         .expect("desired config");
     let allowlist = ProbeConsumerAllowlist::parse("ferrum/app").expect("allowlist");
     let checks = EnvironmentChecks {
+        readiness: None,
         checks: vec![check.clone()],
     };
     let authorization = authorize_probe_slots("staging", &checks, &desired, Some(&allowlist))

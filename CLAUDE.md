@@ -188,9 +188,16 @@ resources/<ns>/{proxies,consumers,upstreams,plugins,mesh}/*.yaml
   → loader::load_resources    kind-tagged Resource enum, incl. MeshConfig
   → overlays/<env>/...        apply_overlay object deep-merge (see Overlays)
   → assembler::assemble       AssembledOutput { gateway, mesh }; namespace
-                              inference; merge_mesh_fragments;
+                              inference (spec.namespace `ferrum`, the serde
+                              default, → directory; any other explicit value
+                              wins; the loader warns on stderr when an
+                              explicit value differs from the directory,
+                              read from the raw YAML, #844);
+                              merge_mesh_fragments;
                               normalize_proxy_backend_schemes (omitted scheme
                               → https on non-stream proxies, as Edge stores it);
+                              normalize_udp_amplification_defaults (omitted
+                              factor → 8.0 on udp/dtls proxies, as Edge stores it);
                               normalize_consumer_credentials (object → array);
                               normalize_proxy_plugin_associations (scoped
                               attachments after namespace inference)
@@ -211,7 +218,9 @@ resources/<ns>/{proxies,consumers,upstreams,plugins,mesh}/*.yaml
 identity: Proxy `spec.plugins` (`plugin_config_id`), Upstream `spec.targets`
 (`host:port:path`), MeshConfig `spec.workloads` (`spiffe_id`) and
 `spec.services` (`(name, namespace)`). Every other array, including all other
-mesh policy lists, replaces.
+mesh policy lists, replaces. A Proxy `spec.retry.backoff` overlay naming the
+other variant (`fixed`/`exponential`) replaces the base's backoff instead of
+merging into it (`switches_backoff_variant`).
 
 ### Validator hand-off
 
@@ -232,6 +241,11 @@ distinct effective resource namespace, in lexical order.
 - Mesh has its own `-m mesh` pass with a validation-only identity context
   (`FERRUM_MESH_ALLOW_NO_CA=true`, because `-m mesh` refuses a missing workload
   identity before reading the document and a CI runner is not a mesh node).
+  Edge rejects an empty namespace slice, so the document is tried under each
+  namespace it names (resource, policy scope and `export_to` namespaces), then
+  `ferrum`, and passes in the first Edge accepts; it fails only when all
+  reject it (labelled diagnostics). A mesh document with no namespaced
+  resource gets one default pass (#847).
 - `plan` / `review` treat validator execution failure as `ERROR` and exit
   nonzero, never as passed or skipped.
 
@@ -334,7 +348,7 @@ publisher and allowlisted SHA-256 digests. It validates
 `tests/fixtures/validator-resource-labels.yaml` (all four kinds) with empty
 settings and a clean environment.
 
-- The daily validator-pin canary fails, and keeps its tracking issue open, when
+- The weekday validator-pin canary fails, and keeps its tracking issue open, when
   the pinned build no longer installs or fails label acceptance. It also keeps
   the issue open (without failing) while a newer Edge release than the pin is
   published (`refresh-ferrum-edge-pin.sh --newer`, a numeric version comparison,
@@ -992,6 +1006,12 @@ still runs (a job timeout would skip it).
   RFC 9110 idempotent method (`GET HEAD OPTIONS TRACE PUT DELETE`,
   case-sensitive) or explicit `replay_safe: true`. A wrong status is never
   retried.
+- Propagation delay (CP/DP poll interval) belongs to the optional
+  per-environment `readiness` probe (`ReadinessProbe`, #836), not to
+  `attempts`. `runner::wait_until_ready` polls a GET/HEAD route with literal
+  headers only until `expect_status` or `within_secs` (≤ 600, counted in the
+  budget). If the deadline passes, no check is sent and every result is
+  `Outcome::NotReady` (exit 4). A probe without checks is refused at load.
 
 Both deployment jobs end with `Fail on traffic verification failure`, after the
 record is published and the ledger committed. A failed `verify` (exit 4 or 1)
@@ -1585,7 +1605,11 @@ correctness). A 401 remediation prints the four JWT claim settings to compare.
   `create_dir_all`, then a temp file and rename). Permissions come from
   `faccessat(AT_EACCESS)` via `rustix` (effective ids; `access(2)` only where
   that is unavailable), never by writing. `validator-binary` requires the
-  execute permission on Unix.
+  execute permission on Unix. `validator-digest` hashes that binary and
+  looks the SHA-256 up in `.github/ferrum-edge-checksums.txt`: a miss is
+  `Warn`, never `Fail` (non-Linux-x86_64 builds are never allowlisted);
+  no executable binary is `Skipped`, an empty allowlist or unreadable binary
+  `Unknown`.
 - The gateway scope is `Skipped` when `GITFORGEOPS_TEMPLATE_REPO=true`, on a
   checkout without `config.yaml` and with neither the gateway URL nor the
   signing secret (one alone is an incomplete deployment, reported `Unknown`),

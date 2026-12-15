@@ -6,9 +6,9 @@ use crate::plugin_catalog::{
     allows_uninspectable_body, auth_coverage, cfg_array, cfg_bool, cfg_str, effective_scheme,
     has_local_redis_fallback, is_auth_plugin, is_builtin, is_reserved, is_retired,
     plugin_instance_list, proxy_transport, retired_replacement, scheme_is_tls,
-    waf_has_enforcing_rule, waf_mode, waf_mode_is_passive, waf_skips_oversized_body, AuthAllowlist,
-    AuthCoverage, EnabledPlugins, RetiredRemediation, RETIRED_PLUGIN_NAMES,
-    STREAM_AUTH_PLUGIN_NAMES,
+    waf_has_enforcing_rule, waf_mode_kind, waf_skips_oversized_body, AuthAllowlist, AuthCoverage,
+    EnabledPlugins, RetiredRemediation, WafMode, RETIRED_PLUGIN_NAMES, STREAM_AUTH_PLUGIN_NAMES,
+    WAF_UNKNOWN_MODE_DETAIL,
 };
 use crate::policy::config::effective_auth_allowlist;
 use crate::policy::PolicyConfig;
@@ -556,25 +556,38 @@ fn check_plugin(plugin: &PluginConfig, findings: &mut Vec<SecurityFinding>) {
 
     match name {
         "waf" => {
-            let mode = waf_mode(cfg);
-            if waf_mode_is_passive(&mode) {
-                findings.push(SecurityFinding::error(
-                    "PluginConfig",
-                    id,
-                    ns,
-                    format!(
-                        "waf plugin {id} in namespace {ns} has mode: {mode} — matched requests are recorded but never rejected; set config.mode: enforce"
-                    ),
-                ));
-            } else if !waf_has_enforcing_rule(cfg) {
-                findings.push(SecurityFinding::error(
-                    "PluginConfig",
-                    id,
-                    ns,
-                    format!(
-                        "waf plugin {id} in namespace {ns} has mode: enforce but no rule enforces — the built-in rules are monitor-only and no default_rule_action, rule_modes, rule_overrides or enabled enforcing custom_rules entry promotes a rule to enforcement; set config.default_rule_action: enforce"
-                    ),
-                ));
+            match waf_mode_kind(cfg) {
+                WafMode::Passive(mode) => {
+                    findings.push(SecurityFinding::error(
+                        "PluginConfig",
+                        id,
+                        ns,
+                        format!(
+                            "waf plugin {id} in namespace {ns} has mode: {mode} — matched requests are recorded but never rejected; set config.mode: enforce"
+                        ),
+                    ));
+                }
+                WafMode::Unknown(mode) => {
+                    findings.push(SecurityFinding::error(
+                        "PluginConfig",
+                        id,
+                        ns,
+                        format!(
+                            "waf plugin {id} in namespace {ns} has mode: {mode}, {WAF_UNKNOWN_MODE_DETAIL}; set config.mode: enforce"
+                        ),
+                    ));
+                }
+                WafMode::Enforce if !waf_has_enforcing_rule(cfg) => {
+                    findings.push(SecurityFinding::error(
+                        "PluginConfig",
+                        id,
+                        ns,
+                        format!(
+                            "waf plugin {id} in namespace {ns} has mode: enforce but no rule enforces — the built-in rules are monitor-only and no default_rule_action, rule_modes, rule_overrides or enabled enforcing custom_rules entry promotes a rule to enforcement; set config.default_rule_action: enforce"
+                        ),
+                    ));
+                }
+                WafMode::Enforce => {}
             }
             if waf_skips_oversized_body(cfg) {
                 findings.push(SecurityFinding::warning(
