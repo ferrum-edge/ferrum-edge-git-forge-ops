@@ -300,6 +300,10 @@ fn untrusted_error_variants_cannot_emit_a_workflow_command() {
         Error::RestoreNeedsManualRecovery(bad.clone()),
     );
     check(
+        "RestoreDataIntegrity",
+        Error::RestoreDataIntegrity(bad.clone()),
+    );
+    check(
         "UnsupportedBackupSections",
         Error::UnsupportedBackupSections(bad.clone()),
     );

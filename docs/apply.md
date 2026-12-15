@@ -64,6 +64,9 @@ Retried:
 - `/restore` 503 with the established precommit `failure_class: connectivity`
   (nothing was written), using the identical prepared body and namespace token.
   Contradictory incomplete/unknown rollback or `applied:false` prevents replay.
+  Ferrum Edge also returns this body from its admin write gate, before the
+  restore starts, for as long as the config database is marked unavailable
+  after a failed poll.
 
 Never retried:
 
@@ -100,7 +103,12 @@ Never retried:
   assertions; rotation records completion only after confirmed live publication.
 - **`/restore` failures** other than the connectivity case. A 500 with
   `rollback: incomplete` or `unknown_outcome` is `RestoreNeedsManualRecovery`
-  and says not to re-run apply. Restore errors withhold everything the gateway
+  and says not to re-run apply. A 500 with `failure_class: data_integrity` and
+  no `rollback` is `RestoreDataIntegrity`: the gateway aborted before deleting
+  anything, so the prior configuration is intact, but a stored row in the
+  namespace cannot be decoded and every retry fails the same way until it is
+  repaired on the gateway. Other namespaces are still reconciled. Restore
+  errors withhold everything the gateway
   sent (its message, the at-risk spec names, the rollback details) and keep
   only GitForgeOps' own remedy.
 - **Request timeouts.** The outcome is unknown; the next run re-diffs.

@@ -2051,7 +2051,10 @@ pub struct ApiErrorBody {
     /// `skipped_after_intervening_write` | `unknown_clear_outcome`.
     #[serde(default)]
     pub rollback: Option<String>,
-    /// `/restore` only: `connectivity` | `data_integrity`.
+    /// `connectivity` | `data_integrity`. Edge sets it on restore's own aborts
+    /// (503 `connectivity`, 500 `data_integrity`) and on the 503 its admin
+    /// write gate returns for every config-database write while the database
+    /// is marked unavailable; GitForgeOps decides on it for `/restore` only.
     #[serde(default)]
     pub failure_class: Option<String>,
     #[serde(default)]
@@ -2127,6 +2130,8 @@ pub enum RetryDecision {
 ///   may be half-restored; a retry re-runs a destructive replace.
 /// - `/restore` 503 with `failure_class: connectivity` ⇒ nothing was written,
 ///   safe to retry.
+/// - `/restore` 500 with `failure_class: data_integrity` ⇒ nothing was
+///   deleted, but the same stored data fails every retry: never retried.
 pub fn classify_retry(status: u16, body: &ApiErrorBody, kind: RequestKind) -> RetryDecision {
     if status == 501 {
         return RetryDecision::NoRetry;
@@ -2189,7 +2194,7 @@ fn rollback_left_prior_state(rollback: Option<&str>) -> bool {
     )
 }
 
-// GitForgeOps' own next step for the three `/restore` failures that have one.
+// GitForgeOps' own next step for the four `/restore` failures that have one.
 // `post_restore` withholds the gateway's text but keeps these
 // (`conditional::withhold_restore_error`); none carries response data.
 const API_SPECS_AT_RISK_REMEDY: &str = "API specs are managed through the admin API, not this \
@@ -2198,6 +2203,10 @@ const API_SPECS_AT_RISK_REMEDY: &str = "API specs are managed through the admin 
 const RESTORE_MANUAL_RECOVERY_REMEDY: &str = "the namespace may hold a partially restored \
      configuration. Do NOT re-run apply — inspect the gateway with `gitforgeops diff`, restore \
      from a known backup if needed, then reconcile.";
+const RESTORE_DATA_INTEGRITY_REMEDY: &str = "the gateway aborted the restore before deleting \
+     anything, so the namespace's prior configuration is intact. A stored row in the namespace \
+     could not be decoded; re-running apply fails the same way until that row is repaired on the \
+     gateway. The gateway names it in the response's `restore_errors`, which is withheld here.";
 const RESTORE_BODY_LIMIT_ADVICE: &str = "payload exceeds the gateway's restore body limit \
      (FERRUM_ADMIN_RESTORE_MAX_BODY_SIZE_MIB, default 100 MiB). Split the namespace or switch to \
      the incremental apply strategy.";
@@ -2438,6 +2447,21 @@ pub fn map_api_error_with_redirect_base(
         return crate::error::Error::RestoreNeedsManualRecovery(
             RESTORE_MANUAL_RECOVERY_REMEDY.to_string(),
         );
+    }
+
+    // Edge's pre-delete snapshot abort over undecodable stored data: nothing
+    // was deleted, so this is not an ambiguous mutation, and it is not
+    // replayed (`classify_retry`). Any `rollback` or `applied` marker beside it
+    // means the abort was not the whole story and keeps the generic mapping.
+    if kind == RequestKind::Restore
+        && status == 500
+        && parsed.failure_class.as_deref() == Some("data_integrity")
+        && parsed.rollback.is_none()
+        && parsed.applied.is_none()
+    {
+        return crate::error::Error::RestoreDataIntegrity(format!(
+            "{RESTORE_DATA_INTEGRITY_REMEDY} Gateway said: {message}"
+        ));
     }
 
     if parsed.applied == Some(false) {

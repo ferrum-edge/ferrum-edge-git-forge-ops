@@ -782,6 +782,61 @@ fn restore_503_connectivity_is_retryable() {
         classify_retry(503, &b, RequestKind::Restore),
         RetryDecision::Retry
     );
+    // Edge #7912: the admin write gate refuses a restore before its handler
+    // runs, while the database is marked unavailable, with this exact body.
+    let gate = body(
+        r#"{"error":"Database is currently unavailable — admin API is temporarily read-only","failure_class":"connectivity"}"#,
+    );
+    assert_eq!(
+        classify_retry(503, &gate, RequestKind::Restore),
+        RetryDecision::Retry
+    );
+}
+
+#[test]
+fn restore_500_data_integrity_abort_is_distinct_and_never_retried() {
+    // Edge aborts before deleting anything when the rollback snapshot meets
+    // undecodable stored data: the prior configuration is intact, so this is
+    // not an ambiguous mutation, but a replay fails the same way.
+    let raw = r#"{"error":"Restore aborted: the prior configuration contains a data-integrity error","failure_class":"data_integrity","restore_errors":["data-integrity failure decoding proxy resource \"proxy-123\""]}"#;
+    assert_eq!(
+        classify_retry(500, &body(raw), RequestKind::Restore),
+        RetryDecision::NoRetry
+    );
+    let error = gitforgeops::http_client::map_api_error(500, raw, RequestKind::Restore);
+    match &error {
+        gitforgeops::error::Error::RestoreDataIntegrity(message) => {
+            assert!(
+                message.contains("prior configuration is intact"),
+                "{message}"
+            );
+        }
+        other => panic!("expected RestoreDataIntegrity, got {other:?}"),
+    }
+
+    // Any marker beside the abort keeps the generic restore mapping.
+    let dirty =
+        r#"{"error":"restore failed","failure_class":"data_integrity","rollback":"incomplete"}"#;
+    assert!(matches!(
+        gitforgeops::http_client::map_api_error(500, dirty, RequestKind::Restore),
+        gitforgeops::error::Error::RestoreNeedsManualRecovery(_)
+    ));
+    let applied = r#"{"error":"restore failed","failure_class":"data_integrity","applied":true}"#;
+    assert!(matches!(
+        gitforgeops::http_client::map_api_error(500, applied, RequestKind::Restore),
+        gitforgeops::error::Error::AmbiguousMutation(_)
+    ));
+    // Only a 500 carries the abort; another status keeps its own meaning.
+    let other_status = r#"{"error":"restore failed","failure_class":"data_integrity"}"#;
+    assert!(matches!(
+        gitforgeops::http_client::map_api_error(502, other_status, RequestKind::Restore),
+        gitforgeops::error::Error::AmbiguousMutation(_)
+    ));
+    // Outside `/restore` the marker decides nothing.
+    assert!(matches!(
+        gitforgeops::http_client::map_api_error(500, other_status, RequestKind::Mutation),
+        gitforgeops::error::Error::ApiError { status: 500, .. }
+    ));
 }
 
 #[test]

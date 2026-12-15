@@ -1572,11 +1572,11 @@ async fn restore_uncertain_admission_fence_and_bad_seal_responses_are_never_repl
 
 #[tokio::test]
 async fn restore_refusals_keep_the_tools_own_remedy_and_withhold_the_gateways_text() {
-    // #689: every restore error is withheld, but the three failures with a
+    // #689: every restore error is withheld, but the four failures with a
     // known next step keep GitForgeOps' fixed remedy. Nothing the gateway
     // sent (its message, the at-risk spec names, the rollback details) is
     // shown, and none of them is replayed.
-    let cases: [(u16, Value, &str); 3] = [
+    let cases: [(u16, Value, &str); 4] = [
         (
             409,
             json!({"error": SECRET, "api_specs_at_risk": ["spec-private-name"],
@@ -1594,6 +1594,12 @@ async fn restore_refusals_keep_the_tools_own_remedy_and_withhold_the_gateways_te
             json!({"error": SECRET}),
             "FERRUM_ADMIN_RESTORE_MAX_BODY_SIZE_MIB",
         ),
+        (
+            500,
+            json!({"error": SECRET, "failure_class": "data_integrity",
+                "restore_errors": ["spec-private-name"]}),
+            "prior configuration is intact",
+        ),
     ];
     for (status, body, remedy) in cases {
         let body = body.to_string();
@@ -1607,6 +1613,7 @@ async fn restore_refusals_keep_the_tools_own_remedy_and_withhold_the_gateways_te
         match (status, &error) {
             (409, gitforgeops::error::Error::ApiSpecsAtRisk(_))
             | (500, gitforgeops::error::Error::RestoreNeedsManualRecovery(_))
+            | (500, gitforgeops::error::Error::RestoreDataIntegrity(_))
             | (413, gitforgeops::error::Error::ApiError { status: 413, .. }) => {}
             _ => panic!("{status}: unexpected error class"),
         }
