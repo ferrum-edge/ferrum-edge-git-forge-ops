@@ -29,6 +29,17 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   this, any executable passed both validator checks.
 
 - A `full_replace` restore that Ferrum Edge aborts over undecodable stored
+  data now names the row to repair (#861). When Edge's `restore_errors` holds
+  its documented `data-integrity failure decoding <type> resource "<id>"`
+  entry and the id passes Edge's resource-id grammar, the
+  `RestoreDataIntegrity` remedy says, for example, `could not decode the
+  stored proxy "orders"`. For `(id unavailable)` or an id outside the grammar
+  it names only the type. Any other text names nothing and stays withheld,
+  with the rest of the gateway's response. Before this, the remedy said the
+  row was named in a response field it withheld, so the operator had to find
+  the row some other way.
+
+- A `full_replace` restore that Ferrum Edge aborts over undecodable stored
   data (`500` with `failure_class: data_integrity`, no `rollback`) is now
   reported as `RestoreDataIntegrity`: the prior configuration is intact, the
   stored row must be repaired before a re-run, and other namespaces are still

@@ -637,7 +637,8 @@ Do **not** simply re-run after these three errors:
 - **`RestoreDataIntegrity`** — `/restore` answered 500 with
   `failure_class: data_integrity`. Nothing was deleted, but a stored row in
   the namespace cannot be decoded; repair it on the gateway first, or the
-  re-run fails the same way.
+  re-run fails the same way. The error names the row's type and id when
+  Ferrum Edge reports them in a form safe to show.
 
 A resource that is permanently invalid needs a follow-up PR.
 

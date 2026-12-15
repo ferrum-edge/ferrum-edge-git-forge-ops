@@ -1632,6 +1632,61 @@ async fn restore_refusals_keep_the_tools_own_remedy_and_withhold_the_gateways_te
 }
 
 #[tokio::test]
+async fn restore_data_integrity_abort_names_the_row_edge_identifies() {
+    // #861: Edge's data-integrity abort names the undecodable row in
+    // `restore_errors`. The type and an id in Edge's resource-id grammar are
+    // shown, so the operator knows which row to repair; the gateway's message
+    // stays withheld, and the restore is not replayed.
+    let body = json!({
+        "error": SECRET,
+        "failure_class": "data_integrity",
+        "restore_errors": ["data-integrity failure decoding plugin_config resource \"rate-limit.v2\""],
+    })
+    .to_string();
+    let (client, requests) = gateway(move |_, _| (500, body.clone(), vec![]));
+    let extras = planned_extras(&GatewayConfig::default(), NS, BackupExtras::default());
+    let error = client
+        .post_restore(&GatewayConfig::default(), NS, &extras, false)
+        .await
+        .unwrap_err();
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    assert!(
+        matches!(error, gitforgeops::error::Error::RestoreDataIntegrity(_)),
+        "{error:?}"
+    );
+    let rendered = format!("{error:?} {error}");
+    assert!(
+        rendered.contains("could not decode the stored plugin_config \"rate-limit.v2\""),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("prior configuration is intact"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("response details withheld"), "{rendered}");
+    assert!(!rendered.contains(SECRET), "{rendered}");
+
+    // An id outside the grammar is withheld with everything else.
+    let body = json!({
+        "error": "restore aborted",
+        "failure_class": "data_integrity",
+        "restore_errors": [format!("data-integrity failure decoding consumer resource \"{SECRET} x\"")],
+    })
+    .to_string();
+    let (client, _) = gateway(move |_, _| (500, body.clone(), vec![]));
+    let error = client
+        .post_restore(&GatewayConfig::default(), NS, &extras, false)
+        .await
+        .unwrap_err();
+    let rendered = format!("{error:?} {error}");
+    assert!(
+        rendered.contains("a stored consumer in this namespace; its id is withheld"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains(SECRET), "{rendered}");
+}
+
+#[tokio::test]
 async fn contradictory_batch_unsupported_responses_never_authorize_fallback() {
     for body in [
         json!({"applied": false, "reason": "reload_timeout", "error": SECRET}).to_string(),

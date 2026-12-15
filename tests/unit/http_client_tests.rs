@@ -810,6 +810,13 @@ fn restore_500_data_integrity_abort_is_distinct_and_never_retried() {
                 message.contains("prior configuration is intact"),
                 "{message}"
             );
+            // #861: the row Edge names is shown, so the operator knows what
+            // to repair; Edge's free-text `error` is not.
+            assert!(
+                message.contains("could not decode the stored proxy \"proxy-123\""),
+                "{message}"
+            );
+            assert!(!message.contains("Restore aborted"), "{message}");
         }
         other => panic!("expected RestoreDataIntegrity, got {other:?}"),
     }
@@ -837,6 +844,210 @@ fn restore_500_data_integrity_abort_is_distinct_and_never_retried() {
         gitforgeops::http_client::map_api_error(500, other_status, RequestKind::Mutation),
         gitforgeops::error::Error::ApiError { status: 500, .. }
     ));
+}
+
+/// Edge's `SnapshotDataIntegrityError` text in a one-entry `restore_errors`.
+fn integrity_errors(entries: &[&str]) -> Vec<serde_json::Value> {
+    entries
+        .iter()
+        .map(|entry| serde_json::Value::String((*entry).to_string()))
+        .collect()
+}
+
+#[test]
+fn restore_integrity_row_accepts_only_edges_checked_identity() {
+    use gitforgeops::http_client::{restore_integrity_row, RestoreIntegrityRow};
+
+    let row = |entries: &[&str]| {
+        let errors = integrity_errors(entries);
+        match restore_integrity_row(Some(&errors)) {
+            RestoreIntegrityRow::Unidentified => "unidentified".to_string(),
+            RestoreIntegrityRow::TypeOnly(kind) => format!("type {kind}"),
+            RestoreIntegrityRow::TypeWithheldId(kind) => format!("type {kind}, id withheld"),
+            RestoreIntegrityRow::Row { kind, id } => format!("{kind} {id}"),
+        }
+    };
+
+    // Edge's two documented forms, for each kind of label it uses.
+    assert_eq!(
+        row(&[r#"data-integrity failure decoding proxy resource "proxy-123""#]),
+        "proxy proxy-123"
+    );
+    assert_eq!(
+        row(&[r#"data-integrity failure decoding plugin_config resource "Auth.v2_key-1""#]),
+        "plugin_config Auth.v2_key-1"
+    );
+    assert_eq!(
+        row(&["data-integrity failure decoding api_spec resource (id unavailable)"]),
+        "type api_spec"
+    );
+    let longest = format!(
+        r#"data-integrity failure decoding upstream resource "{}""#,
+        "a".repeat(254)
+    );
+    assert_eq!(row(&[&longest]), format!("upstream {}", "a".repeat(254)));
+
+    // The documented quoting around an id outside Edge's resource-id grammar,
+    // or holding a `{:?}` escape: the type is shown, the id never is.
+    for id in [
+        "",
+        "-leading-dash",
+        ".hidden",
+        "has space",
+        "slash/inside",
+        "back\\\\slash",
+        "line\\nbreak",
+        "café",
+        "tick`tick",
+        "x".repeat(255).as_str(),
+    ] {
+        let entry = format!(r#"data-integrity failure decoding consumer resource "{id}""#);
+        assert_eq!(row(&[&entry]), "type consumer, id withheld", "{entry}");
+    }
+
+    // Anything else is free text and identifies nothing.
+    for entries in [
+        vec![],
+        vec!["spec-private-name"],
+        vec![r#"data-integrity failure decoding proxy resource "a" and more"#],
+        vec![r#"data-integrity failure decoding proxy resource "a"#],
+        // Trailing text that itself ends in a quote, and an escaped quote.
+        vec![r#"data-integrity failure decoding proxy resource "orders" and "other""#],
+        vec![r#"data-integrity failure decoding proxy resource "a" ""#],
+        vec![r#"data-integrity failure decoding proxy resource "quote\"inside""#],
+        vec![r#"data-integrity failure decoding Proxy resource "a""#],
+        vec![r#"data-integrity failure decoding _proxy resource "a""#],
+        vec![r#"data-integrity failure decoding proxy-1 resource "a""#],
+        vec![r#"data-integrity failure decoding proxy row "a""#],
+        vec!["data-integrity failure decoding proxy resource (id unavailable) "],
+        vec![" data-integrity failure decoding proxy resource (id unavailable)"],
+        vec!["data-integrity failure decoding proxy"],
+        vec![
+            r#"data-integrity failure decoding proxy resource "a""#,
+            r#"data-integrity failure decoding proxy resource "b""#,
+        ],
+    ] {
+        assert_eq!(row(&entries), "unidentified", "{entries:?}");
+    }
+    let long_type = format!(
+        r#"data-integrity failure decoding {} resource "a""#,
+        "a".repeat(33)
+    );
+    assert_eq!(row(&[&long_type]), "unidentified");
+    assert_eq!(
+        restore_integrity_row(None),
+        RestoreIntegrityRow::Unidentified
+    );
+    let not_a_string = vec![serde_json::json!({"type": "proxy", "id": "a"})];
+    assert_eq!(
+        restore_integrity_row(Some(&not_a_string)),
+        RestoreIntegrityRow::Unidentified
+    );
+}
+
+#[test]
+fn restore_data_integrity_remedy_names_only_the_checked_row() {
+    let remedy = |restore_errors: serde_json::Value| {
+        let raw = serde_json::json!({
+            "error": "Restore aborted: free text the tool never shows",
+            "failure_class": "data_integrity",
+            "restore_errors": restore_errors,
+        })
+        .to_string();
+        match map_api_error(500, &raw, RequestKind::Restore) {
+            gitforgeops::error::Error::RestoreDataIntegrity(message) => message,
+            other => panic!("expected RestoreDataIntegrity, got {other:?}"),
+        }
+    };
+
+    let named = remedy(serde_json::json!([
+        r#"data-integrity failure decoding consumer resource "billing-svc""#
+    ]));
+    assert!(
+        named.contains("could not decode the stored consumer \"billing-svc\" in this namespace"),
+        "{named}"
+    );
+    let type_only = remedy(serde_json::json!([
+        "data-integrity failure decoding api_spec resource (id unavailable)"
+    ]));
+    assert!(
+        type_only.contains("a stored api_spec in this namespace and did not report its id"),
+        "{type_only}"
+    );
+    let withheld = remedy(serde_json::json!([
+        r#"data-integrity failure decoding proxy resource "secret value""#
+    ]));
+    assert!(
+        withheld.contains("a stored proxy in this namespace; its id is withheld"),
+        "{withheld}"
+    );
+    assert!(!withheld.contains("secret value"), "{withheld}");
+    let free_text = remedy(serde_json::json!(["row private-detail failed"]));
+    assert!(
+        free_text.contains("did not identify it in a form safe to show"),
+        "{free_text}"
+    );
+    assert!(!free_text.contains("private-detail"), "{free_text}");
+
+    for message in [&named, &type_only, &withheld, &free_text] {
+        assert!(
+            message.contains("prior configuration is intact"),
+            "{message}"
+        );
+        assert!(message.contains("until that row is repaired"), "{message}");
+        assert!(
+            !message.contains("free text the tool never shows"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn restore_data_integrity_remedy_withholds_a_registered_value_that_fits_the_grammar() {
+    // An id (or type) in Edge's grammar can still equal a credential this run
+    // registered with the display sink; the remedy must not carry it.
+    gitforgeops::display::enable_display_scrubbing_on_this_thread();
+    const ID_CANARY: &str = "zq7-restore-integrity-canary-861";
+    const TYPE_CANARY: &str = "zqrestoreintegritytypecanary";
+    gitforgeops::display::register_values("test", [ID_CANARY, TYPE_CANARY]).unwrap();
+    let remedy = |entry: String| {
+        let raw = serde_json::json!({
+            "error": "restore aborted",
+            "failure_class": "data_integrity",
+            "restore_errors": [entry],
+        })
+        .to_string();
+        match map_api_error(500, &raw, RequestKind::Restore) {
+            gitforgeops::error::Error::RestoreDataIntegrity(message) => message,
+            other => panic!("expected RestoreDataIntegrity, got {other:?}"),
+        }
+    };
+
+    let id = remedy(format!(
+        r#"data-integrity failure decoding proxy resource "{ID_CANARY}""#
+    ));
+    assert!(
+        id.contains("a stored proxy in this namespace; its id is withheld"),
+        "{id}"
+    );
+    assert!(!id.contains(ID_CANARY), "{id}");
+
+    for entry in [
+        format!(r#"data-integrity failure decoding {TYPE_CANARY} resource "orders""#),
+        format!("data-integrity failure decoding {TYPE_CANARY} resource (id unavailable)"),
+    ] {
+        let kind = remedy(entry);
+        assert!(
+            kind.contains("did not identify it in a form safe to show"),
+            "{kind}"
+        );
+        assert!(!kind.contains(TYPE_CANARY), "{kind}");
+        assert!(!kind.contains("orders"), "{kind}");
+    }
+
+    // An unregistered id is still named.
+    let named = remedy(r#"data-integrity failure decoding proxy resource "orders""#.to_string());
+    assert!(named.contains(r#"the stored proxy "orders""#), "{named}");
 }
 
 #[test]
