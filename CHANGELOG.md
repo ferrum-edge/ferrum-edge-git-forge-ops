@@ -28,6 +28,17 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   macOS and Linux ARM64 builds are never in the Linux x86_64 allowlist. Before
   this, any executable passed both validator checks.
 
+- A `full_replace` restore that Ferrum Edge aborts over undecodable stored
+  data (`500` with `failure_class: data_integrity`, no `rollback`) is now
+  reported as `RestoreDataIntegrity`: the prior configuration is intact, the
+  stored row must be repaired before a re-run, and other namespaces are still
+  reconciled. Before this, it stopped the run as an ambiguous mutation saying
+  the namespace may already have been replaced. The Edge Main Drift check also
+  records `failure_class`, which Ferrum Edge now documents on every restore
+  error response through its shared `Error` schema, as reviewed for the 401,
+  403, 408, 412, 413 and 507 restore responses; only the 503 `connectivity`
+  marker is replayed.
+
 - A `udp` or `dtls` proxy that omits `udp_max_response_amplification_factor`
   now converges (#848). Ferrum Edge stores `8.0` for it on every write, so
   `plan`, `review` and `diff` showed `MODIFY` (`8.0 -> null`) on every run,

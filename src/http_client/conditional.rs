@@ -740,10 +740,11 @@ pub(super) fn withhold_error(error: Error) -> Error {
 }
 
 /// [`withhold_error`] for `POST /restore`. The gateway's text is withheld the
-/// same way, but the three restore failures with a known next step keep
+/// same way, but the four restore failures with a known next step keep
 /// GitForgeOps' own fixed remedy, which carries nothing from the response:
 /// API specs at risk (`--confirm-api-spec-deletion`), an incomplete rollback
-/// ("Do NOT re-run apply") and a body over the restore limit.
+/// ("Do NOT re-run apply"), a data-integrity abort (prior configuration
+/// intact; repair the stored row) and a body over the restore limit.
 pub(super) fn withhold_restore_error(error: Error) -> Error {
     const WITHHELD: &str = "response details withheld";
     match error {
@@ -755,6 +756,10 @@ pub(super) fn withhold_restore_error(error: Error) -> Error {
         Error::RestoreNeedsManualRecovery(_) => Error::RestoreNeedsManualRecovery(format!(
             "{WITHHELD}; {}",
             super::RESTORE_MANUAL_RECOVERY_REMEDY
+        )),
+        Error::RestoreDataIntegrity(_) => Error::RestoreDataIntegrity(format!(
+            "{WITHHELD}; {}",
+            super::RESTORE_DATA_INTEGRITY_REMEDY
         )),
         Error::ApiError { status: 413, .. } => Error::ApiError {
             status: 413,
