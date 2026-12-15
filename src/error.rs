@@ -125,7 +125,9 @@ pub enum Error {
     /// stored configuration could not be decoded for the rollback snapshot
     /// (`500` with `failure_class: data_integrity` and no `rollback`). The prior
     /// configuration is intact, but a retry fails the same way until the
-    /// stored row is repaired. Carries the actionable remediation.
+    /// stored row is repaired. Carries the actionable remediation, naming the
+    /// row when Edge identifies it in its checked form
+    /// (`http_client::restore_integrity_row`).
     #[error(
         "restore aborted before any change: the namespace's stored configuration failed a \
          data-integrity check: {}",

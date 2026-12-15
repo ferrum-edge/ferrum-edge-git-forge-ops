@@ -40,6 +40,17 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `gitforgeops diff`.
 
 - A `full_replace` restore that Ferrum Edge aborts over undecodable stored
+  data now names the row to repair (#861). When Edge's `restore_errors` holds
+  its documented `data-integrity failure decoding <type> resource "<id>"`
+  entry and the id passes Edge's resource-id grammar, the
+  `RestoreDataIntegrity` remedy says, for example, `could not decode the
+  stored proxy "orders"`. For `(id unavailable)` or an id outside the grammar
+  it names only the type. Any other text names nothing and stays withheld,
+  with the rest of the gateway's response. Before this, the remedy said the
+  row was named in a response field it withheld, so the operator had to find
+  the row some other way.
+
+- A `full_replace` restore that Ferrum Edge aborts over undecodable stored
   data (`500` with `failure_class: data_integrity`, no `rollback`) is now
   reported as `RestoreDataIntegrity`: the prior configuration is intact, the
   stored row must be repaired before a re-run, and other namespaces are still
@@ -126,6 +137,14 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   installs `libc6` and `libc-bin` `2.41-12+deb13u6` from the Debian security
   pool, pinned by version and SHA-256 like the other runtime security updates.
   The pinned `debian:trixie-slim` base still carries `2.41-12+deb13u5`.
+- `check_supply_chain.py` no longer accepts `taiki-e/install-action` v2.90.11
+  (`073e1fd`), which no workflow uses, and its comment now names v2.90.13 as
+  the current pin (#860). The reviewed v2.91.2 commit (`796b71f`) is staged
+  for the next Dependabot bump: its `action.yml` and the cargo-audit and
+  cosign manifests are unchanged, `main.sh` only adds a Windows 7z fallback,
+  and the cargo-llvm-cov 0.9.0 entry is identical. The policy tests reject
+  v2.90.11, and `docs/dependency-security.md` links the cargo-audit manifest
+  and installer at the v2.90.13 commit (same 0.22.1 archive digest).
 - Update `p521` 0.14.0 -> 0.14.1 (RUSTSEC-2026-0662; 0.14.0 is also yanked)
   and the yanked `serde` 1.0.229 crates to 1.0.230.
 

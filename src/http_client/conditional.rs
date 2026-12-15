@@ -748,7 +748,8 @@ pub(super) fn withhold_error(error: Error) -> Error {
 /// GitForgeOps' own fixed remedy, which carries nothing from the response:
 /// API specs at risk (`--confirm-api-spec-deletion`), an incomplete rollback
 /// ("Do NOT re-run apply"), a data-integrity abort (prior configuration
-/// intact; repair the stored row) and a body over the restore limit.
+/// intact; repair the stored row, named when Edge identifies it in its checked
+/// form) and a body over the restore limit.
 pub(super) fn withhold_restore_error(error: Error) -> Error {
     const WITHHELD: &str = "response details withheld";
     match error {
@@ -761,10 +762,13 @@ pub(super) fn withhold_restore_error(error: Error) -> Error {
             "{WITHHELD}; {}",
             super::RESTORE_MANUAL_RECOVERY_REMEDY
         )),
-        Error::RestoreDataIntegrity(_) => Error::RestoreDataIntegrity(format!(
-            "{WITHHELD}; {}",
-            super::RESTORE_DATA_INTEGRITY_REMEDY
-        )),
+        // `map_api_error` builds this remedy from GitForgeOps' own text and
+        // the row identity `restore_integrity_row` accepted (Edge's static
+        // type label and an id in its resource-id grammar), never from the
+        // gateway's free text, so it is kept whole.
+        Error::RestoreDataIntegrity(remedy) => {
+            Error::RestoreDataIntegrity(format!("{WITHHELD}; {remedy}"))
+        }
         Error::ApiError { status: 413, .. } => Error::ApiError {
             status: 413,
             message: format!("{WITHHELD} — {}", super::RESTORE_BODY_LIMIT_ADVICE),
