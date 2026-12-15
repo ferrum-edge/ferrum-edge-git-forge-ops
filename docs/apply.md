@@ -61,12 +61,18 @@ Retried:
 
 - connection-establishment errors (no response was received);
 - HTTP 408, 429 and 5xx (except 501) on reads and idempotent `PUT`/`DELETE`;
-- `/restore` 503 with the established precommit `failure_class: connectivity`
-  (nothing was written), using the identical prepared body and namespace token.
-  Contradictory incomplete/unknown rollback or `applied:false` prevents replay.
-  Ferrum Edge also returns this body from its admin write gate, before the
-  restore starts, for as long as the config database is marked unavailable
-  after a failed poll.
+- HTTP 503 with Ferrum Edge's precommit `failure_class: connectivity` and no
+  other marker (`applied`, `reason`, `rollback`, `restore_errors`,
+  `api_specs_at_risk`, `confirmation_required`), on **every** mutation,
+  creates and `POST /batch` included. Edge's admin write gate returns this
+  body, before any handler runs, to every config-database mutation for as long
+  as the database is marked unavailable after a failed poll, and `/restore`
+  returns it for its own pre-delete aborts, so nothing was written. The
+  request is re-sent unchanged (a restore with the identical prepared body and
+  namespace token). If every attempt is refused, a create, batch, `PUT` or
+  `DELETE` stops the run as `GatewayReadOnly` saying nothing was written (see
+  below), with no verification read and no ambiguous-mutation stop; a
+  `/restore` reports a per-namespace error and other namespaces continue.
 
 Never retried:
 
@@ -80,7 +86,7 @@ Never retried:
   reported, not the connection error.
 - **501** — for example a standalone-MongoDB gateway without transactions.
   `POST /batch` then falls back to per-resource creates.
-- **Any error from a create or batch `POST`.** The write may have committed.
+- **Any other error from a create or batch `POST`.** The write may have committed.
   GitForgeOps re-reads an authoritative backup instead:
   - the exact resource (or complete batch) is live → an idempotent `PUT`
     records repository ownership, then the create counts. Consumer recovery uses
@@ -137,6 +143,10 @@ Backoff is full-jitter, up to `500ms · 2^(attempt-1)` and capped at 8 s. A
   prints a warning. An unreachable `/health` only prints a warning. So does a
   minimal-tier body without `admin_writes_enabled`; `rotate` refuses that one
   (see [Namespace-scoped admin tokens](reference.md#namespace-scoped-admin-tokens)).
+  A create, batch, `PUT` or `DELETE` that Ferrum Edge still refuses with its
+  database-unavailable `503` (`failure_class: connectivity`) after every retry
+  stops the run the same way: nothing was written, and the remaining writes
+  would be refused too. Re-run once the gateway's database is reachable.
 - **`ApiSpecsAtRisk`** (409 with `api_specs_at_risk`) points at
   `--confirm-api-spec-deletion`. See
   [Spec-owned resources](ownership.md#spec-owned-resources).

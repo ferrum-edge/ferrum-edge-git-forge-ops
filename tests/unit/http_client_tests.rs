@@ -793,6 +793,98 @@ fn restore_503_connectivity_is_retryable() {
     );
 }
 
+/// Ferrum Edge's admin write gate while its config database is unavailable.
+const DATABASE_UNAVAILABLE_GATE: &str = r#"{"error":"Database is currently unavailable — admin API is temporarily read-only","failure_class":"connectivity"}"#;
+
+#[test]
+fn edge_database_unavailable_refusal_is_replayed_and_stops_every_mutation_kind() {
+    // #862: the gate refuses every config-database mutation before running
+    // it, so even a create or batch create may be re-sent, and the refusal
+    // that outlasts the retries is not an ambiguous mutation.
+    let gate = body(DATABASE_UNAVAILABLE_GATE);
+    for kind in [
+        RequestKind::Mutation,
+        RequestKind::NonIdempotentMutation,
+        RequestKind::Restore,
+    ] {
+        assert_eq!(classify_retry(503, &gate, kind), RetryDecision::Retry);
+    }
+    for kind in [RequestKind::Mutation, RequestKind::NonIdempotentMutation] {
+        match map_api_error(503, DATABASE_UNAVAILABLE_GATE, kind) {
+            gitforgeops::error::Error::GatewayReadOnly(message) => {
+                assert!(message.contains("nothing was written"), "{message}");
+                assert!(
+                    message.contains("config database is unavailable"),
+                    "{message}"
+                );
+                assert!(!message.contains("temporarily read-only"), "{message}");
+            }
+            other => panic!("expected GatewayReadOnly, got {other:?}"),
+        }
+    }
+    // A restore keeps its own per-namespace mapping.
+    assert!(matches!(
+        map_api_error(503, DATABASE_UNAVAILABLE_GATE, RequestKind::Restore),
+        gitforgeops::error::Error::ApiError { status: 503, .. }
+    ));
+
+    // Only the bare refusal proves nothing was written.
+    for raw in [
+        r#"{"error":"x","failure_class":"connectivity","applied":true}"#,
+        r#"{"error":"x","failure_class":"connectivity","reason":"sequence_unavailable"}"#,
+        r#"{"error":"x","failure_class":"connectivity","rollback":"completed"}"#,
+        r#"{"error":"x","failure_class":"connectivity","restore_errors":["x"]}"#,
+        r#"{"error":"x","failure_class":"connectivity","api_specs_at_risk":["s"]}"#,
+        r#"{"error":"x","failure_class":"connectivity","confirmation_required":"x"}"#,
+        r#"{"error":"x","failure_class":"data_integrity"}"#,
+        r#"{"error":"x","failure_class":"Connectivity"}"#,
+        r#"{"error":"x"}"#,
+    ] {
+        assert_eq!(
+            classify_retry(503, &body(raw), RequestKind::NonIdempotentMutation),
+            RetryDecision::NoRetry,
+            "{raw}"
+        );
+        assert!(
+            !matches!(
+                map_api_error(503, raw, RequestKind::NonIdempotentMutation),
+                gitforgeops::error::Error::GatewayReadOnly(_)
+            ),
+            "{raw}"
+        );
+    }
+    // A committed-but-not-live write keeps its own meaning.
+    assert!(matches!(
+        map_api_error(
+            503,
+            r#"{"error":"x","failure_class":"connectivity","applied":false,"reason":"reload_timeout"}"#,
+            RequestKind::NonIdempotentMutation,
+        ),
+        gitforgeops::error::Error::CommittedNotLive { .. }
+    ));
+    // The marker on another status proves nothing.
+    for status in [500, 502, 504] {
+        assert_eq!(
+            classify_retry(status, &gate, RequestKind::NonIdempotentMutation),
+            RetryDecision::NoRetry
+        );
+        assert!(matches!(
+            map_api_error(
+                status,
+                DATABASE_UNAVAILABLE_GATE,
+                RequestKind::NonIdempotentMutation
+            ),
+            gitforgeops::error::Error::ApiError { .. }
+        ));
+    }
+    // A malformed envelope never authorizes a replay.
+    let duplicated = r#"{"failure_class":"connectivity","failure_class":"connectivity"}"#;
+    assert!(matches!(
+        map_api_error(503, duplicated, RequestKind::NonIdempotentMutation),
+        gitforgeops::error::Error::AmbiguousMutation(_)
+    ));
+}
+
 #[test]
 fn restore_500_data_integrity_abort_is_distinct_and_never_retried() {
     // Edge aborts before deleting anything when the rollback snapshot meets

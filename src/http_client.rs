@@ -2054,7 +2054,8 @@ pub struct ApiErrorBody {
     /// `connectivity` | `data_integrity`. Edge sets it on restore's own aborts
     /// (503 `connectivity`, 500 `data_integrity`) and on the 503 its admin
     /// write gate returns for every config-database write while the database
-    /// is marked unavailable; GitForgeOps decides on it for `/restore` only.
+    /// is marked unavailable. GitForgeOps honours `connectivity` on every
+    /// mutation through [`is_precommit_connectivity_refusal`].
     #[serde(default)]
     pub failure_class: Option<String>,
     #[serde(default)]
@@ -2128,8 +2129,10 @@ pub enum RetryDecision {
 /// - `/restore` 500 or 503 with `rollback: incomplete | unknown_outcome |
 ///   skipped_after_intervening_write | unknown_clear_outcome` ⇒ the namespace
 ///   may be half-restored; a retry re-runs a destructive replace.
-/// - `/restore` 503 with `failure_class: connectivity` ⇒ nothing was written,
-///   safe to retry.
+/// - 503 with `failure_class: connectivity` and no other marker
+///   ([`is_precommit_connectivity_refusal`]) ⇒ Ferrum Edge refused the
+///   mutation before running it, so nothing was written: safe to retry on
+///   every request kind, including a create, a batch create and `/restore`.
 /// - `/restore` 500 with `failure_class: data_integrity` ⇒ nothing was
 ///   deleted, but the same stored data fails every retry: never retried.
 pub fn classify_retry(status: u16, body: &ApiErrorBody, kind: RequestKind) -> RetryDecision {
@@ -2139,25 +2142,18 @@ pub fn classify_retry(status: u16, body: &ApiErrorBody, kind: RequestKind) -> Re
     if body.applied == Some(false) {
         return RetryDecision::NoRetry;
     }
+    // The one answer that proves a create, a batch create or a restore was
+    // never started, so replaying it cannot duplicate a committed write.
+    if is_precommit_connectivity_refusal(status, body) {
+        return RetryDecision::Retry;
+    }
     if kind == RequestKind::NonIdempotentMutation {
         return RetryDecision::NoRetry;
     }
     if kind == RequestKind::Restore {
-        if rollback_needs_manual_recovery(body.rollback.as_deref()) {
-            return RetryDecision::NoRetry;
-        }
-        if status == 503
-            && body.failure_class.as_deref() == Some("connectivity")
-            && body.applied.is_none()
-            && body.rollback.is_none()
-            && body.reason.is_none()
-            && body.restore_errors.is_none()
-        {
-            return RetryDecision::Retry;
-        }
         // A restore is destructive and not generally idempotent. Only the
-        // gateway's explicit pre-commit connectivity marker proves replay is
-        // safe; every other response requires reconciliation instead.
+        // gateway's explicit pre-commit connectivity marker (above) proves
+        // replay is safe; every other response requires reconciliation.
         return RetryDecision::NoRetry;
     }
     match status {
@@ -2168,6 +2164,35 @@ pub fn classify_retry(status: u16, body: &ApiErrorBody, kind: RequestKind) -> Re
         _ => RetryDecision::NoRetry,
     }
 }
+
+/// Ferrum Edge's refusal of a mutation it never started: `503` with
+/// `failure_class: connectivity` and no other marker. Edge's admin write gate
+/// answers exactly this, before any handler runs, to every config-database
+/// mutation (CRUD, batch, specs, restore) while the database is marked
+/// unavailable, and `/restore` answers it for its own pre-delete aborts.
+/// `applied`, `reason`, `rollback`, `restore_errors` or the API-spec guard's
+/// fields beside it mean the response is not that refusal alone, so it proves
+/// nothing.
+pub fn is_precommit_connectivity_refusal(status: u16, body: &ApiErrorBody) -> bool {
+    status == 503
+        && body.failure_class.as_deref() == Some("connectivity")
+        && body.applied.is_none()
+        && body.rollback.is_none()
+        && body.reason.is_none()
+        && body.restore_errors.is_none()
+        && body.api_specs_at_risk.is_none()
+        && body.confirmation_required.is_none()
+}
+
+/// A create, batch create, `PUT` or `DELETE` that Ferrum Edge still refused
+/// with [`is_precommit_connectivity_refusal`] after every retry. Nothing was
+/// written, and every later write would be refused the same way, so the run
+/// stops as [`crate::error::Error::GatewayReadOnly`]. GitForgeOps' own text:
+/// `conditional::withhold_error` keeps it.
+pub(crate) const DATABASE_UNAVAILABLE_REFUSAL: &str = "the gateway refused a config mutation \
+     before running it because its config database is unavailable (HTTP 503, failure_class: \
+     connectivity), so nothing was written. No further resources were attempted; re-run apply \
+     once the gateway's database is reachable again.";
 
 /// `rollback` values after which the namespace may be partly cleared or
 /// partly restored. Edge 1.0 adds the two `503` values: another writer took
@@ -2428,6 +2453,19 @@ pub fn map_api_error_with_redirect_base(
             }
             Err(error) => return error,
         }
+    }
+
+    // Edge refused the write before starting it, and refuses every other
+    // write the same way while its database is down: not an ambiguous
+    // mutation, and continuing would only collect the same refusal. A restore
+    // keeps its own mapping below: its pre-delete aborts carry this marker
+    // for one namespace's admission too, not only for a plane-wide outage.
+    if matches!(
+        kind,
+        RequestKind::Mutation | RequestKind::NonIdempotentMutation
+    ) && is_precommit_connectivity_refusal(status, &parsed)
+    {
+        return crate::error::Error::GatewayReadOnly(DATABASE_UNAVAILABLE_REFUSAL.to_string());
     }
 
     if status == 409 && parsed.api_specs_at_risk.is_some() {

@@ -1632,6 +1632,82 @@ async fn restore_refusals_keep_the_tools_own_remedy_and_withhold_the_gateways_te
 }
 
 #[tokio::test]
+async fn create_and_batch_replay_only_edges_database_unavailable_refusal() {
+    // #862: Edge's admin write gate refuses a create or batch create before
+    // running it while the config database is unavailable. The identical
+    // request is re-sent; a refusal that outlasts the retries says nothing
+    // was written and is never an ambiguous mutation.
+    let gate = json!({
+        "error": "Database is currently unavailable — admin API is temporarily read-only",
+        "failure_class": "connectivity",
+    })
+    .to_string();
+    let counts = json!({"proxies": 0, "consumers": 1, "plugin_configs": 0, "upstreams": 0});
+    let retry_now = || vec![("Retry-After".to_string(), "0".to_string())];
+    let batch = gitforgeops::http_client::BatchCreate {
+        consumers: vec![consumer()],
+        ..Default::default()
+    };
+
+    for is_batch in [false, true] {
+        let refusal = gate.clone();
+        let accepted = if is_batch {
+            json!({"created": counts}).to_string()
+        } else {
+            serde_json::to_value(consumer()).unwrap().to_string()
+        };
+        let (client, requests) = gateway(move |_, position| {
+            if position == 0 {
+                (503, refusal.clone(), retry_now())
+            } else {
+                (201, accepted.clone(), vec![])
+            }
+        });
+        if is_batch {
+            let created = client.post_batch(&batch, NS).await.unwrap().unwrap();
+            assert_eq!(created.consumers, 1);
+        } else {
+            client.create_consumer(&consumer(), NS).await.unwrap();
+        }
+        let seen = requests.lock().unwrap();
+        assert_eq!(seen.len(), 2, "batch={is_batch}");
+        assert_eq!(
+            seen[0].split_once("\r\n\r\n").unwrap().1,
+            seen[1].split_once("\r\n\r\n").unwrap().1,
+        );
+    }
+
+    for is_batch in [false, true] {
+        let refusal = gate.clone();
+        let (client, requests) = gateway(move |_, _| (503, refusal.clone(), retry_now()));
+        let error = if is_batch {
+            client.post_batch(&batch, NS).await.unwrap_err()
+        } else {
+            client.create_consumer(&consumer(), NS).await.unwrap_err()
+        };
+        match &error {
+            gitforgeops::error::Error::GatewayReadOnly(message) => {
+                assert!(message.contains("nothing was written"), "{message}");
+            }
+            other => panic!("batch={is_batch}: expected GatewayReadOnly, got {other:?}"),
+        }
+        assert_eq!(requests.lock().unwrap().len(), 2, "batch={is_batch}");
+    }
+
+    // The marker beside any other field is not the gate's refusal: a create
+    // is still sent once.
+    let mixed =
+        json!({"failure_class": "connectivity", "reason": "sequence_unavailable"}).to_string();
+    let (client, requests) = gateway(move |_, _| (503, mixed.clone(), retry_now()));
+    let error = client.create_consumer(&consumer(), NS).await.unwrap_err();
+    assert!(!matches!(
+        error,
+        gitforgeops::error::Error::GatewayReadOnly(_)
+    ));
+    assert_eq!(requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn contradictory_batch_unsupported_responses_never_authorize_fallback() {
     for body in [
         json!({"applied": false, "reason": "reload_timeout", "error": SECRET}).to_string(),

@@ -565,7 +565,14 @@ namespace payload is built before the first mutation.
 - A sticky `X-Data-Source: cached` on any `/backup` blocks **all** mutations:
   cached fallback drops API-spec ownership metadata. `--allow-large-prune` does
   not bypass this.
-- Create and batch POST errors are never retried blindly. An ambiguous outcome
+- Create and batch POST errors are never retried blindly. The one exception is
+  Edge's precommit refusal (`http_client::is_precommit_connectivity_refusal`:
+  503, `failure_class: connectivity`, no other marker), which its admin write
+  gate returns before any handler runs while the config database is
+  unavailable. It is retried on every mutation kind, and if it outlasts the
+  retries, a create, batch, PUT or DELETE is the run-stopping `GatewayReadOnly`
+  (`DATABASE_UNAVAILABLE_REFUSAL`), never ambiguous. A restore keeps its
+  per-namespace mapping. Any other ambiguous outcome
   is checked against an authoritative (non-cached) backup (`LiveMatch`):
   - **exact** row live → an idempotent PUT declares repository ownership and the
     create is recorded (conditional on a tagged read taken before the backup);

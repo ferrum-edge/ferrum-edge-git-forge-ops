@@ -727,6 +727,10 @@ pub(super) fn withhold_error(error: Error) -> Error {
         ),
         Error::ApiError { status, .. } => Error::ApiError { status, message },
         Error::HttpClient(_) => Error::HttpClient(message),
+        // GitForgeOps' own text, carrying nothing from the response.
+        Error::GatewayReadOnly(reason) if reason == super::DATABASE_UNAVAILABLE_REFUSAL => {
+            Error::GatewayReadOnly(reason)
+        }
         Error::GatewayReadOnly(_) => Error::GatewayReadOnly(message),
         Error::ApiSpecsAtRisk(_) => Error::ApiSpecsAtRisk(message),
         Error::RestoreNeedsManualRecovery(_) => Error::RestoreNeedsManualRecovery(message),
