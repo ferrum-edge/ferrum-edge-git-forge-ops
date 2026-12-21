@@ -21,10 +21,11 @@ sys.modules[SPEC.name] = check_supply_chain
 SPEC.loader.exec_module(check_supply_chain)
 
 CARGO_AUDIT_ACTION_PINS = (
-    "taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960",  # v2.90.13
     "taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c",  # v2.91.2
+    "taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39",  # v2.91.6
 )
 REJECTED_CARGO_AUDIT_ACTION_PINS = (
+    "taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960",  # retired v2.90.13
     "taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83",  # retired v2.90.11
     "taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f",  # retired v2.90.6
     "taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39",  # retired v2.90.3

@@ -386,21 +386,13 @@ STEP_SPLIT = re.compile(r"\n(?=\s*-\s+(?:name|uses):)")
 STEP_NAME = re.compile(r"^\s*-\s+name:\s*(.+?)\s*$", re.MULTILINE)
 # One reviewed pin per Dependabot bump: allow the new pin alongside the current
 # one before switching the workflow, then retire the previous pin in a
-# follow-up PR. v2.90.13 is the current workflow pin (#830); v2.91.2 is
-# staged for the next Dependabot bump. v2.90.11 was retired once every
-# workflow moved to v2.90.13 (#860), v2.90.6 and v2.90.3 once every workflow
-# moved to v2.90.11, v2.90.2 after #719, v2.88.1, v2.87.30 and v2.87.29 after
-# #680, and v2.87.27 in #604.
+# follow-up PR. v2.91.2 is the current workflow pin (#866); v2.91.6 is staged
+# for the next Dependabot bump. v2.90.13 was retired once every workflow moved
+# to v2.91.2 (#866), v2.90.11 once every workflow moved to v2.90.13 (#860),
+# v2.90.6 and v2.90.3 once every workflow moved to v2.90.11, v2.90.2 after
+# #719, v2.88.1, v2.87.30 and v2.87.29 after #680, and v2.87.27 in #604.
 CARGO_AUDIT_ACTIONS = frozenset(
     {
-        # v2.90.13 leaves action.yml and manifests/cargo-audit.json
-        # byte-identical. main.sh now installs from a per-run `mktemp -d`
-        # directory removed by an EXIT trap (parallel-steps support); the
-        # checksum verification is unchanged. The cargo-llvm-cov manifest adds
-        # 0.9.3 and the cosign manifest moves `latest` to 3.1.6, but the exact
-        # cargo-llvm-cov 0.9.0 and cosign 3.1.4 entries the workflows install
-        # are identical.
-        "taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960",
         # v2.91.2 leaves action.yml and the cargo-audit and cosign manifests
         # byte-identical. main.sh only adds a Windows fallback that extracts
         # zip archives with 7z when unzip is missing; the Linux path, the
@@ -408,6 +400,14 @@ CARGO_AUDIT_ACTIONS = frozenset(
         # cargo-llvm-cov manifest adds 0.9.4 and moves `latest` to it, but the
         # exact cargo-llvm-cov 0.9.0 entry the workflows install is identical.
         "taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c",
+        # v2.91.6 leaves action.yml and the cargo-audit and cargo-llvm-cov
+        # manifests byte-identical. main.sh only bumps rustup 1.29.2 -> 1.29.4
+        # (and its checksums) in the rustup branch and changes `cp -r` to
+        # `cp -R` in the protoc branch; download and checksum verification for
+        # cargo-audit, cargo-llvm-cov and cosign are unchanged. The cosign
+        # manifest adds 3.1.7 and moves `latest`/`3`/`3.1` to it, but the
+        # exact cosign 3.1.4 entry edge-main-drift.yml installs is identical.
+        "taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39",
     }
 )
 SECURITY_PUSH_POLICY_PATHS = (

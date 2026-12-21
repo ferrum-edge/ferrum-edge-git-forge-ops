@@ -137,6 +137,12 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   installs `libc6` and `libc-bin` `2.41-12+deb13u6` from the Debian security
   pool, pinned by version and SHA-256 like the other runtime security updates.
   The pinned `debian:trixie-slim` base still carries `2.41-12+deb13u5`.
+- Switch `.github/workflows/{rust-ci,security,edge-main-drift}.yml` from
+  `taiki-e/install-action` v2.90.13 (`b581dad`) to the staged v2.91.2 commit
+  (`796b71f`), retire v2.90.13 from `CARGO_AUDIT_ACTIONS` and add it to the
+  rejected-pin policy tests, update `docs/dependency-security.md` to link the
+  v2.91.2 manifest and installer (same 0.22.1 archive digest), and stage the
+  reviewed v2.91.6 commit (`cb21635`) for the next Dependabot bump (#866).
 - `check_supply_chain.py` no longer accepts `taiki-e/install-action` v2.90.11
   (`073e1fd`), which no workflow uses, and its comment now names v2.90.13 as
   the current pin (#860). The reviewed v2.91.2 commit (`796b71f`) is staged
