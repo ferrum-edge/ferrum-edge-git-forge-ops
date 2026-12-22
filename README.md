@@ -356,7 +356,7 @@ fragments are covered in [Writing resources](docs/resources.md).
 shared vocabularies, JSON schemas and fixtures. GitForgeOps consumes its plugin catalog,
 plugin-config sensitivity vocabulary, `provisioned-by` vocabulary and resource fixtures, and
 publishes its `gitforgeops-resource` schema.
-These files are pinned to `contracts-edge-1.1.1` in
+These files are pinned to `contracts-edge-1.2.0` in
 [`contracts/ferrum-contracts/PIN`](contracts/ferrum-contracts/PIN) and vendored under
 `contracts/ferrum-contracts/`.
 See the [contracts guide](docs/contracts.md) for the pin and conformance checks.
@@ -1233,44 +1233,65 @@ Moving the pin is one reviewed change: append the new line, then set
 gateway stage and the contracts pin to the new release
 (`check_release_baseline.py` refuses a partial move).
 
-**Edge 1.1.1 upgrade notes (from 1.1.0 and 1.0.1 gateways).** GitForgeOps
-v1.2.0 pins Ferrum Edge v1.1.1, a patch release on the 1.1 line. Edge 1.1.1
-keeps the frozen `V001` core schema and adds no migrations, so a 1.1.0 or 1.0.1
-database is used as is, and the Proxy and Upstream fields GitForgeOps mirrors
-are unchanged from 1.0.1. ConfigSync stays at revision 10, but the build
-identity is now `1.1.1+configsync.r10` and CP and DP must match it exactly:
-upgrade every CP and then every DP in one window, and run the same 1.1.1 build
-on every CP and DP gateway in a test or acceptance setup. Edge 1.1.1 sends a
-single `Host` header to native HTTP/3 backends, synthesized from the selected
-target's authority unless `preserve_host_header` keeps the client's, and
-updates `serde_json` for `RUSTSEC-2026-0649`, `RUSTSEC-2026-0650` and
-`RUSTSEC-2026-0659`; see the
-[v1.1.1 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/ff9cd8e0fc4a1456505d378d922773e9b3fbdb13/docs/upgrade_guide.md#upgrading-to-111).
-From 1.0.1, also review Edge's 1.1.0 behavior changes (a repeated `key_auth`,
-`jwt_auth`, `jwks_auth` or `oauth2_introspection` query credential is refused
-with `401`; `ai_rate_limiter` answers a request larger than the whole ceiling
-with `400`; `backend_path` and target `path` join the forwarded path with
-exactly one `/`; HTTP/3 requests bridged to HTTP/1.1 and HTTP/2 backends send
-the target's authority as `Host`) in the
-[v1.1.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/ff9cd8e0fc4a1456505d378d922773e9b3fbdb13/docs/upgrade_guide.md#upgrading-to-110)
-before rollout.
+**Edge 1.2.0 upgrade notes (from 1.x gateways).** GitForgeOps v1.2.0 pins
+Ferrum Edge v1.2.0. Edge 1.2.0 keeps the frozen `V001` core schema and adds no
+migrations, so a 1.0.1, 1.1.0 or 1.1.1 database is used as is. The build
+identity is now `1.2.0+configsync.r12` and CP and DP must match it exactly:
+take a `GET /backup` export, upgrade every CP and then every DP in one window,
+and run the same 1.2.0 build on every CP and DP gateway in a test or
+acceptance setup. Before you move the pin, run `gitforgeops validate` with the
+new binary. These changes can affect a repository that validated before:
+
+- A proxy `backend_path` or an upstream target `path` with `?`, `#` or any
+  whitespace is refused. A row the gateway already stores keeps serving, but
+  the next write to it is refused, also when that write changes another field.
+  Percent-encode the character or remove it in the same change.
+- Configured regular expressions have size limits, `~` listen paths and
+  patterns inside configured JSON Schemas included. Ordinary patterns are far
+  below them.
+- `jwks_auth` refuses a token that identifies itself as an OpenID Connect ID
+  token. Set `providers[].allow_id_tokens: true` where ID tokens are accepted
+  on purpose.
+- A route with `serverless_function` or `ai_request_guard` answers a WebSocket
+  upgrade with `403`. An enforcing `ai_response_guard` and a fail-closed
+  `ai_transcript_audit` refuse native gRPC and WebSocket requests they cannot
+  inspect; a `grpc` block enrolls the gRPC methods they should inspect.
+- Consistent hashing honours target weights, so an upstream that sets weights
+  can send some keys to another target after the upgrade.
+- `ferrum-edge validate -m mesh` also runs the preparation a node runs before
+  it installs the document, so a mesh document that a node could not start on
+  now fails `validate`, `plan` and `apply`.
+
+Edge 1.2.0 adds four passive-health fields, which GitForgeOps models:
+`min_health_percent`, `consecutive_gateway_errors`,
+`consecutive_local_origin_failures` and `split_external_local_origin_errors`.
+It also adds PagerDuty and Opsgenie channels to `proxy_alerts`; `import`
+brokers their `routing_key`, `api_key` and `api_url`. See the
+[v1.2.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-120)
+for the full list, and, from 1.1.0 or 1.0.1, the
+[v1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-111)
+and
+[v1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-110)
+sections before rollout.
 
 **Edge 1.x upgrade notes (from 0.9.x gateways).** Since v1.0.1, GitForgeOps no
-longer models the removed passive-health `gateway_error_codes` and
-`split_external_local_origin_errors` fields, and verifies every nested
-Proxy/Upstream key it emits against the pinned Edge release's `openapi.yaml`.
-An existing 0.9.x gateway goes straight to 1.1.1 through Edge's 1.0.0
-procedure, reading every `1.0.1` in it as `1.1.1`. When upgrading:
+longer models the removed passive-health `gateway_error_codes` field, and
+verifies every nested Proxy/Upstream key it emits against the pinned Edge
+release's `openapi.yaml`. `split_external_local_origin_errors`, which 0.9.x
+stored without applying it, is back in 1.2.0 and takes effect there.
+An existing 0.9.x gateway goes straight to 1.2.0 through Edge's 1.0.0
+procedure, reading every `1.0.1` in it as `1.2.0`. When upgrading:
 
-- Run lifecycle jobs against a fresh 1.1.1 database, on every backend. The
+- Run lifecycle jobs against a fresh 1.2.0 database, on every backend. The
   bundled suite creates a throwaway SQLite file per run, but a gateway kept for
   acceptance (and any `LIFECYCLE_DB_URL`) must be rebuilt. On PostgreSQL, MySQL
   and SQLite, 1.x refuses a database created by a 0.9.x release on
   migration-history grounds. MongoDB is not refused that way, but it still
   needs the rebuild, because stored documents carrying removed or unknown keys
   fail 1.x's strict decoding.
-- Before taking the migration backup on v0.9.21, clear the removed passive
-  fields from live data. For an independently managed upstream, an Admin API
+- Before taking the migration backup on v0.9.21, clear both passive fields
+  from live data (set `split_external_local_origin_errors` again after the
+  upgrade if you want its effect). For an independently managed upstream, an Admin API
   `PUT` of the upstream without them is enough. For an upstream an API spec
   owns, remove both keys from the spec's `x-ferrum-upstream` extension and
   re-submit the spec with `PUT /api-specs/{id}`. A row `PUT` leaves the stored
@@ -1281,10 +1302,10 @@ procedure, reading every `1.0.1` in it as `1.1.1`. When upgrading:
   `FERRUM_NAMESPACE=<ns> ferrum-edge validate -m database --backup <file>`
   (or `-m cp` for a control plane), using the destination deployment's
   environment settings and target `FERRUM_NAMESPACE` (see Edge's
-  [backup and restore guide](https://github.com/ferrum-edge/ferrum-edge/blob/ff9cd8e0fc4a1456505d378d922773e9b3fbdb13/docs/admin_backup_restore.md#checking-a-backup-offline--ferrum-edge-validate---backup)).
-- Edge 1.1.1 speaks ConfigSync revision 10 (`1.1.1+configsync.r10`) and refuses
+  [backup and restore guide](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/admin_backup_restore.md#checking-a-backup-offline--ferrum-edge-validate---backup)).
+- Edge 1.2.0 speaks ConfigSync revision 12 (`1.2.0+configsync.r12`) and refuses
   any peer with another build identity, so CP and DP gateways in any test or
-  acceptance setup must run the same 1.1.1 build.
+  acceptance setup must run the same 1.2.0 build.
 
 `validator-pin-canary.yml` runs every weekday. When the pinned build no longer
 installs, the pinned binary rejects

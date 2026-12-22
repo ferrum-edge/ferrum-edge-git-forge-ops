@@ -388,15 +388,15 @@ matching private key: you decrypt with `age -d -i ~/.ssh/id_ed25519`.
 Install Rust and build this repository with `cargo build`, then run the CLI as
 `./target/debug/gitforgeops` (or install it with `cargo install --path .`).
 `validate` calls a separate Ferrum Edge validator. Use the approved Ferrum Edge
-v1.1.1 binary, either on `PATH` as `ferrum-edge` or selected with
+v1.2.0 binary, either on `PATH` as `ferrum-edge` or selected with
 `FERRUM_EDGE_BINARY_PATH=/path/to/ferrum-edge`. The approved SHA-256
-`e8193c3b5e11939490a3e9fcfa5069d3f43f9090b2007decba50d356bfa5287c` is the
+`@@EDGE_LINUX_X86_64_SHA256@@` is the
 digest of the Linux x86_64 asset, `ferrum-edge-linux-x86_64`, which the bundled
 workflows run and check against `.github/ferrum-edge-checksums.txt` before use.
 Other platforms have their own digests: on macOS or Linux ARM64, download the
 asset for your platform (`ferrum-edge-macos-aarch64`,
 `ferrum-edge-macos-x86_64` or `ferrum-edge-linux-aarch64`) from the
-[v1.1.1 release](https://github.com/ferrum-edge/ferrum-edge/releases/tag/v1.1.1)
+[v1.2.0 release](https://github.com/ferrum-edge/ferrum-edge/releases/tag/v1.2.0)
 and check it against that asset's published `.sha256` file, not the Linux
 x86_64 digest above.
 

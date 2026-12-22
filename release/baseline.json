@@ -8,15 +8,15 @@
     "image_digest": null
   },
   "validator": {
-    "version": "v1.1.1",
+    "version": "v1.2.0",
     "asset": "ferrum-edge-linux-x86_64",
-    "sha256": "e8193c3b5e11939490a3e9fcfa5069d3f43f9090b2007decba50d356bfa5287c"
+    "sha256": "@@EDGE_LINUX_X86_64_SHA256@@"
   },
   "tested_gateway": {
-    "version": "v1.1.1",
-    "binary_sha256": "e8193c3b5e11939490a3e9fcfa5069d3f43f9090b2007decba50d356bfa5287c",
+    "version": "v1.2.0",
+    "binary_sha256": "@@EDGE_LINUX_X86_64_SHA256@@",
     "image": "docker.io/ferrumedge/ferrum-edge",
-    "image_digest": "sha256:0eff61885c189f43cd884c93fa086575cc61104a21cb17a5d77ee3f20de4d05c"
+    "image_digest": "sha256:@@EDGE_IMAGE_INDEX_SHA256@@"
   },
   "lifecycle": {
     "run_url": null

@@ -418,7 +418,7 @@ capability refuses the operation that needs it. Ordinary diff, plan, review and
 viewer drift reads retain their current endpoints and explain these runtime
 requirements. The conditional API owner contract was published at Edge
 `c764084b3b51c3f7ffde268c039688d35e49c553`. The paired gateway is published
-v1.1.1, with exact binary and image pins in the
+v1.2.0, with exact binary and image pins in the
 [release baseline](../release/baseline.json). The release gate requires
 GitForgeOps enforcement qualification against those bytes; each published
 [GitHub Release](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases)
@@ -448,11 +448,17 @@ backup; removes `health_checks.passive.gateway_error_codes` and
 (no database migration; ConfigSync build identity `1.1.0+configsync.r10`;
 repeated query credentials are refused; `ai_rate_limiter` answers an oversized
 request with `400`; `backend_path` joins with exactly one `/`; HTTP/3 bridged
-requests send the target's authority as `Host`), and
+requests send the target's authority as `Host`),
 [v1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/ff9cd8e0fc4a1456505d378d922773e9b3fbdb13/docs/upgrade_guide.md#upgrading-to-111)
 (no database migration; ConfigSync build identity `1.1.1+configsync.r10`;
 native HTTP/3 backends get one `Host` header with the target's authority
-unless it is preserved; `serde_json` security update).
+unless it is preserved; `serde_json` security update), and
+[v1.2.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-120)
+(no database migration; ConfigSync build identity `1.2.0+configsync.r12`;
+`backend_path` and target `path` values with `?`, `#` or whitespace are
+refused; configured regular expressions have size limits; `jwks_auth` refuses
+OpenID Connect ID tokens unless a provider sets `allow_id_tokens: true`; adds
+four passive-health fields and the PagerDuty and Opsgenie alert channels).
 
 **Proxies and their plugins.** Ferrum Edge rewrites a proxy's association list
 itself when a scoped plugin is created, retargeted or removed. A proxy this
