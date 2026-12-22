@@ -288,7 +288,11 @@ fn conditional_auth_exemptions_downgrade_supported_stream_and_http_gaps() {
     let mixed_config = GatewayConfig {
         proxies: vec![proxy("api", Some(BackendScheme::Https))],
         plugin_configs: vec![
-            plugin("soap-1", "soap_ws_security", serde_json::json!({})),
+            plugin(
+                "soap-1",
+                "soap_ws_security",
+                serde_json::json!({"username_token": {"enabled": true}}),
+            ),
             conditional_custom,
         ],
         ..Default::default()
@@ -458,6 +462,80 @@ fn non_enforcing_validators_and_ai_guards_are_reported() {
             .count(),
         2
     );
+}
+
+#[test]
+fn ai_guards_that_never_refuse_block_like_a_dry_run() {
+    for (name, config, setting) in [
+        (
+            "ai_semantic_firewall",
+            serde_json::json!({"enabled": false}),
+            "config.enabled: false",
+        ),
+        (
+            "ai_semantic_firewall",
+            serde_json::json!({"default_action": "warn"}),
+            "default_action: warn",
+        ),
+        (
+            "ai_tool_governor",
+            serde_json::json!({"enabled": false}),
+            "config.enabled: false",
+        ),
+        (
+            "ai_prompt_shield",
+            serde_json::json!({"action": "warn"}),
+            "action: warn",
+        ),
+    ] {
+        let findings = audit_security(&plugins_only(vec![plugin("guard-1", name, config)]));
+        assert!(
+            findings.iter().any(|finding| {
+                finding.severity == "error" && finding.message.contains(setting)
+            }),
+            "{name}: {findings:?}"
+        );
+        assert!(!security_blockers(&findings).is_empty(), "{findings:?}");
+    }
+
+    let enforcing = plugins_only(vec![
+        plugin("fw-1", "ai_semantic_firewall", serde_json::json!({})),
+        plugin("tg-1", "ai_tool_governor", serde_json::json!({})),
+        plugin(
+            "shield-1",
+            "ai_prompt_shield",
+            serde_json::json!({"action": "redact"}),
+        ),
+    ]);
+    assert!(!any_message(&enforcing, "no request is refused"));
+}
+
+#[test]
+fn security_audit_names_an_authenticator_that_allows_a_missing_token() {
+    let with = |plugins: Vec<PluginConfig>| GatewayConfig {
+        proxies: vec![proxy("api", Some(BackendScheme::Https))],
+        plugin_configs: plugins,
+        ..Default::default()
+    };
+    let optional = || {
+        plugin(
+            "jwks-1",
+            "jwks_auth",
+            serde_json::json!({"allow_missing_token": true}),
+        )
+    };
+    let msgs = auth_messages(&with(vec![optional()]));
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+    assert!(
+        msgs[0].contains("jwks_auth (jwks-1) with allow_missing_token: true"),
+        "{msgs:?}"
+    );
+
+    let paired = with(vec![
+        optional(),
+        plugin("key-1", "key_auth", serde_json::json!({})),
+    ]);
+    assert!(auth_messages(&paired).is_empty());
 }
 
 #[test]
@@ -700,7 +778,11 @@ fn security_audit_requires_an_authenticator_for_grpc_and_websocket_requests() {
     // gRPC and WebSocket requests to the proxy skip it.
     let soap_only = GatewayConfig {
         proxies: vec![proxy("api", Some(BackendScheme::Https))],
-        plugin_configs: vec![plugin("soap-1", "soap_ws_security", serde_json::json!({}))],
+        plugin_configs: vec![plugin(
+            "soap-1",
+            "soap_ws_security",
+            serde_json::json!({"username_token": {"enabled": true}}),
+        )],
         ..Default::default()
     };
     let msgs = auth_messages(&soap_only);
@@ -714,7 +796,11 @@ fn security_audit_requires_an_authenticator_for_grpc_and_websocket_requests() {
     let with_key_auth = GatewayConfig {
         proxies: vec![proxy("api", Some(BackendScheme::Https))],
         plugin_configs: vec![
-            plugin("soap-1", "soap_ws_security", serde_json::json!({})),
+            plugin(
+                "soap-1",
+                "soap_ws_security",
+                serde_json::json!({"username_token": {"enabled": true}}),
+            ),
             plugin("key-1", "key_auth", serde_json::json!({})),
         ],
         ..Default::default()

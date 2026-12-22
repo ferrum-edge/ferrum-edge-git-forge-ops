@@ -205,7 +205,8 @@ pub fn retired_replacement(plugin_name: &str) -> RetiredRemediation {
 pub const RESERVED_PLUGIN_NAMES: &[&str] = &["__mesh_bpf_metrics"];
 
 /// Built-in plugins that authenticate a caller, in priority order: each one
-/// rejects a request that does not present its credential.
+/// rejects a request that does not present its credential, unless its own
+/// settings say otherwise ([`unidentified_request_setting`]).
 ///
 /// `spiffe_identity` is deliberately absent. In Ferrum Edge v0.9.10
 /// (`src/plugins/mesh/spiffe_identity.rs`) it does not override the trait's
@@ -748,7 +749,7 @@ pub fn listener_can_establish_identity(proxy: &Proxy) -> bool {
 
 /// How a proxy's effective authenticators relate to the listener they guard.
 ///
-/// The three plugin lists are disjoint. Only [`AuthCoverage::applicable`]
+/// The four plugin lists are disjoint. Only [`AuthCoverage::applicable`]
 /// counts towards [`AuthCoverage::uncovered`]: an authenticator carrying a
 /// `trigger` runs only on the requests its predicate matches, and every other
 /// request on the same protocol reaches the backend unauthenticated. Whether a
@@ -761,18 +762,29 @@ pub fn listener_can_establish_identity(proxy: &Proxy) -> bool {
 pub struct AuthCoverage<'a> {
     pub transport: ProxyTransport,
     /// Allowlisted authenticators without a trigger that the gateway runs on
-    /// at least one of the listener's request protocols.
+    /// at least one of the listener's request protocols and that refuse a
+    /// request without an identity.
     pub applicable: Vec<&'a PluginConfig>,
     /// Allowlisted authenticators the gateway runs on at least one of the
     /// listener's request protocols, but only on requests their trigger
     /// matches ([`PluginConfig::is_conditional`]). They cover no protocol.
     pub conditional: Vec<&'a PluginConfig>,
+    /// Allowlisted authenticators the gateway runs on at least one of the
+    /// listener's request protocols whose own settings let a request through
+    /// without an identity ([`unidentified_request_setting`]), triggered or
+    /// not. They cover no protocol, and no conditional-auth exemption applies
+    /// to them. A second authenticator that is in
+    /// [`AuthCoverage::applicable`] still covers the proxy: the gateway
+    /// forwards a request without an identity only when the permissive
+    /// authenticator is the sole one that applies to it.
+    pub permissive: Vec<&'a PluginConfig>,
     /// Allowlisted authenticators effective by scope that the gateway runs on
     /// none of the listener's request protocols, conditional or not.
     pub inapplicable: Vec<&'a PluginConfig>,
     /// Request protocols the listener serves on which no applicable
     /// authenticator runs. Those requests (or, with only a conditional
-    /// authenticator, those its trigger does not match) reach the backend
+    /// authenticator, those its trigger does not match, and with only a
+    /// permissive one, those that carry no credential) reach the backend
     /// unauthenticated.
     pub uncovered: Vec<PluginProtocol>,
     /// See [`listener_can_establish_identity`].
@@ -787,12 +799,19 @@ impl<'a> AuthCoverage<'a> {
     }
 
     /// Every authenticator the gateway runs on the listener for at least some
-    /// requests: [`AuthCoverage::applicable`] and
-    /// [`AuthCoverage::conditional`], in effective priority order. Consumer
-    /// credentials for any of them still apply on this proxy.
+    /// requests: [`AuthCoverage::applicable`], [`AuthCoverage::conditional`]
+    /// and the [`AuthCoverage::permissive`] ones that check a presented
+    /// credential, in effective priority order. Consumer credentials for any
+    /// of them still apply on this proxy.
     pub fn running(&self) -> Vec<&'a PluginConfig> {
         let mut running = self.applicable.clone();
         running.extend_from_slice(&self.conditional);
+        running.extend(
+            self.permissive
+                .iter()
+                .copied()
+                .filter(|plugin| checks_a_credential(plugin)),
+        );
         running.sort_by_key(|plugin| effective_priority(plugin));
         running
     }
@@ -830,9 +849,74 @@ impl<'a> AuthCoverage<'a> {
     }
 }
 
+/// The `soap_ws_security` checks that establish who sent a message. Each is
+/// off unless its `enabled` is `true`.
+const SOAP_IDENTITY_CHECKS: &[&str] = &["username_token", "x509_signature", "saml"];
+
+/// Does this authenticator check a credential at all?
+///
+/// `soap_ws_security` with none of its identity checks enabled only validates
+/// the message timestamp and media type. The gateway then keeps it out of the
+/// authentication phase (Ferrum Edge v1.1.1,
+/// `src/plugins/soap_ws_security.rs` `is_auth_plugin()`), so it identifies
+/// nobody.
+fn checks_a_credential(plugin: &PluginConfig) -> bool {
+    plugin.plugin_name != "soap_ws_security"
+        || SOAP_IDENTITY_CHECKS
+            .iter()
+            .any(|&check| cfg_bool(&plugin.config, &[check, "enabled"]) == Some(true))
+}
+
+/// The setting that makes a built-in authenticator let a request through
+/// without an identity, or `None` when it refuses every such request.
+///
+/// Read against each authenticator's options in Ferrum Edge v1.1.1:
+///
+/// * `jwks_auth` with `allow_missing_token: true` forwards a request that
+///   carries no token when no other authenticator applies to it
+///   (`admits_missing_credential()`). No other built-in overrides that hook.
+/// * `soap_ws_security` with no identity check enabled is not part of the
+///   authentication phase; see `checks_a_credential`. Its
+///   `content_type.mode: mixed_route` and
+///   `reject_missing_security_header: false` only decide which check answers:
+///   with an identity check enabled, the authentication phase still refuses
+///   the request.
+///
+/// A custom authenticator's settings are not visible here, so it is taken at
+/// its declaration.
+pub fn unidentified_request_setting(plugin: &PluginConfig) -> Option<&'static str> {
+    match plugin.plugin_name.as_str() {
+        "jwks_auth" if cfg_bool(&plugin.config, &["allow_missing_token"]) == Some(true) => {
+            Some("allow_missing_token: true")
+        }
+        _ if !checks_a_credential(plugin) => {
+            Some("no enabled username_token, x509_signature or saml check")
+        }
+        _ => None,
+    }
+}
+
+/// `name (id) with setting, …` for findings that list
+/// [`AuthCoverage::permissive`] instances.
+pub fn permissive_instance_list(plugins: &[&PluginConfig]) -> String {
+    plugins
+        .iter()
+        .map(|plugin| {
+            format!(
+                "{} ({}) with {}",
+                plugin.plugin_name,
+                plugin.id,
+                unidentified_request_setting(plugin).unwrap_or("a permissive setting")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Classify the effective plugins of `proxy` against the authentication
 /// allowlist `auth`, per request protocol. Authenticators carrying a trigger
-/// are classified as conditional and never cover a protocol; see
+/// are classified as conditional, and ones whose settings let a request
+/// through without an identity as permissive; neither covers a protocol. See
 /// [`AuthCoverage`].
 pub fn auth_coverage<'a>(
     enabled: &EnabledPlugins<'a>,
@@ -843,6 +927,7 @@ pub fn auth_coverage<'a>(
     let protocols = transport.request_protocols();
     let mut applicable = Vec::new();
     let mut conditional = Vec::new();
+    let mut permissive = Vec::new();
     let mut inapplicable = Vec::new();
     let http_plugins_are_inert = !transport.is_stream() && proxy.passthrough;
     for plugin in effective_plugins(enabled, proxy) {
@@ -855,6 +940,8 @@ pub fn auth_coverage<'a>(
                 .any(|protocol| auth.runs_on(&plugin.plugin_name, *protocol));
         if !runs_on_listener {
             inapplicable.push(plugin);
+        } else if unidentified_request_setting(plugin).is_some() {
+            permissive.push(plugin);
         } else if plugin.is_conditional() {
             conditional.push(plugin);
         } else {
@@ -874,6 +961,7 @@ pub fn auth_coverage<'a>(
         transport,
         applicable,
         conditional,
+        permissive,
         inapplicable,
         uncovered,
         listener_establishes_identity: listener_can_establish_identity(proxy),
@@ -1043,6 +1131,186 @@ pub fn has_local_redis_fallback(config: &serde_json::Value) -> bool {
 /// unchecked rather than rejected.
 pub fn allows_uninspectable_body(config: &serde_json::Value) -> bool {
     cfg_bool(config, &["fail_on_uninspectable_body"]) == Some(false)
+}
+
+/// A guardrail setting that keeps a plugin from doing its job, and what to do
+/// about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GuardrailSetting {
+    /// Completes "has …": `mode: dry_run`.
+    pub setting: &'static str,
+    /// An instruction: `set config.mode: enforce (the default)`.
+    pub remedy: &'static str,
+}
+
+/// The built-in `ai_semantic_firewall` rule packs, with whether each inspects
+/// requests and responses (Ferrum Edge v1.1.1,
+/// `src/plugins/ai_semantic_firewall.rs` `build_builtin_rules`).
+const FIREWALL_BUILTIN_PACKS: &[(&str, bool, bool)] = &[
+    ("prompt_injection", true, false),
+    ("jailbreak", true, false),
+    ("system_prompt_exfiltration", true, true),
+    ("data_exfiltration", true, false),
+    ("indirect_prompt_injection", true, false),
+    ("tool_abuse", true, true),
+    ("response_leakage", false, true),
+];
+
+/// Does any active `ai_semantic_firewall` rule reject what it matches?
+///
+/// Mirrors Ferrum Edge v1.1.1 (`src/plugins/ai_semantic_firewall.rs`). The
+/// built-in packs all run when `builtins` is omitted, otherwise only the ones
+/// it enables, and always take `default_action` (`reject` unless set).
+/// `deny_topics` and `custom_rules` entries inherit it unless they set
+/// `action`. `allow_topics` rejects an unmatched request unless
+/// `action_on_no_match` says `warn`. A rule counts only when its direction is
+/// still inspected.
+fn firewall_rejects_on_match(config: &serde_json::Value) -> bool {
+    let inspects = |direction: &str| cfg_bool(config, &["inspect", direction]) != Some(false);
+    let (request, response) = (inspects("request"), inspects("response"));
+    let inspected =
+        |on_request: bool, on_response: bool| (on_request && request) || (on_response && response);
+    let rejects =
+        |action: Option<String>, default: bool| action.map_or(default, |action| action == "reject");
+    let default_rejects = rejects(cfg_str(config, &["default_action"]), true);
+
+    let pack_enabled = |pack: &str| match cfg_at(config, &["builtins"]) {
+        None => true,
+        Some(builtins) => match builtins.get(pack) {
+            Some(serde_json::Value::Bool(enabled)) => *enabled,
+            Some(pack @ serde_json::Value::Object(_)) => {
+                cfg_bool(pack, &["enabled"]) != Some(false)
+            }
+            _ => false,
+        },
+    };
+    let builtin = default_rejects
+        && FIREWALL_BUILTIN_PACKS
+            .iter()
+            .any(|&(pack, on_request, on_response)| {
+                inspected(on_request, on_response) && pack_enabled(pack)
+            });
+
+    let entries = |key: &str| cfg_array(config, &[key]).into_iter().flatten();
+    let deny = inspected(true, true)
+        && entries("deny_topics")
+            .any(|topic| rejects(cfg_str(topic, &["action"]), default_rejects));
+    let custom = entries("custom_rules").any(|rule| {
+        let direction = cfg_str(rule, &["direction"]);
+        let direction = direction.as_deref().unwrap_or("both");
+        inspected(direction != "response", direction != "request")
+            && rejects(cfg_str(rule, &["action"]), default_rejects)
+    });
+    let allow = request
+        && entries("allow_topics")
+            .any(|topic| rejects(cfg_str(topic, &["action_on_no_match"]), true));
+
+    builtin || deny || custom || allow
+}
+
+/// The setting that stops an AI guardrail from ever refusing a request over
+/// its content, or `None`. It is switched off, records only, or has no rule
+/// that rejects.
+///
+/// `config.enabled` is separate from the resource's own `enabled`: the
+/// gateway loads the plugin and it does nothing.
+pub fn guardrail_never_refuses(plugin: &PluginConfig) -> Option<GuardrailSetting> {
+    let cfg = &plugin.config;
+    if cfg_bool(cfg, &["enabled"]) == Some(false) {
+        return Some(GuardrailSetting {
+            setting: "config.enabled: false",
+            remedy: "remove config.enabled or set it to true",
+        });
+    }
+    if cfg_str(cfg, &["mode"]).as_deref() == Some("dry_run") {
+        return Some(GuardrailSetting {
+            setting: "mode: dry_run",
+            remedy: "set config.mode: enforce (the default)",
+        });
+    }
+    if cfg_str(cfg, &["action"]).as_deref() == Some("warn") {
+        return Some(GuardrailSetting {
+            setting: "action: warn",
+            remedy: "set config.action: reject (the default)",
+        });
+    }
+    if plugin.plugin_name == "ai_semantic_firewall" && !firewall_rejects_on_match(cfg) {
+        return Some(
+            if cfg_str(cfg, &["default_action"]).as_deref() == Some("warn") {
+                GuardrailSetting {
+                    setting: "default_action: warn and no rule that rejects",
+                    remedy: "set config.default_action: reject (the default)",
+                }
+            } else {
+                GuardrailSetting {
+                    setting: "no active rule that rejects",
+                    remedy: "enable a rule with action: reject for an inspected direction",
+                }
+            },
+        );
+    }
+    None
+}
+
+/// Settings that keep a guardrail running but forward some requests it could
+/// not or did not check: path, value and wording. Each one replaces a gateway
+/// default that refuses.
+const GUARDRAIL_FAIL_OPEN_SETTINGS: &[(&[&str], &str, &str)] = &[
+    (&["on_error"], "warn", "on_error: warn"),
+    (&["on_error"], "allow", "on_error: allow"),
+    (&["streaming_response"], "skip", "streaming_response: skip"),
+    (
+        &["streaming", "enforcement"],
+        "detect",
+        "streaming.enforcement: detect",
+    ),
+    (
+        &["streaming", "on_hold_timeout"],
+        "forward",
+        "streaming.on_hold_timeout: forward",
+    ),
+    (&["default_action"], "allow", "default_action: allow"),
+    (
+        &["unknown_shape_action"],
+        "allow",
+        "unknown_shape_action: allow",
+    ),
+    (&["tools", "*", "action"], "allow", "tools.*.action: allow"),
+    (
+        &["tools", "*", "action"],
+        "dry_run",
+        "tools.*.action: dry_run",
+    ),
+    (
+        &["approval", "fail_on_error"],
+        "warn",
+        "approval.fail_on_error: warn",
+    ),
+    (
+        &["approval", "fail_on_error"],
+        "allow",
+        "approval.fail_on_error: allow",
+    ),
+];
+
+/// Why an attached guardrail does not enforce on every request, or `None`
+/// when it does: a trigger, a setting from [`guardrail_never_refuses`], or a
+/// fail-open setting. Completes "has …".
+pub fn guardrail_gap(plugin: &PluginConfig) -> Option<&'static str> {
+    if plugin.is_conditional() {
+        return Some("a trigger");
+    }
+    if let Some(found) = guardrail_never_refuses(plugin) {
+        return Some(found.setting);
+    }
+    let cfg = &plugin.config;
+    if allows_uninspectable_body(cfg) {
+        return Some("fail_on_uninspectable_body: false");
+    }
+    GUARDRAIL_FAIL_OPEN_SETTINGS
+        .iter()
+        .find(|(path, value, _)| cfg_str(cfg, path).as_deref() == Some(*value))
+        .map(|(_, _, setting)| *setting)
 }
 
 // --- Untyped plugin-config accessors ---

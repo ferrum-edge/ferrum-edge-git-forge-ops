@@ -1,8 +1,6 @@
 use crate::config::schema::PluginConfig;
 use crate::config::GatewayConfig;
-use crate::plugin_catalog::{
-    allows_uninspectable_body, cfg_str, effective_plugins, is_ai_plugin, EnabledPlugins,
-};
+use crate::plugin_catalog::{effective_plugins, guardrail_gap, is_ai_plugin, EnabledPlugins};
 use crate::policy::config::RequireAiGuardrailsRuleConfig;
 use crate::policy::{PolicyCheck, PolicyFinding};
 
@@ -13,42 +11,6 @@ pub struct RequireAiGuardrailsRule {
 impl RequireAiGuardrailsRule {
     pub fn new(config: RequireAiGuardrailsRuleConfig) -> Self {
         Self { config }
-    }
-
-    /// A guardrail that is attached but configured to observe rather than
-    /// refuse does not satisfy the requirement. Each escape hatch below flips
-    /// a gateway default that fails closed.
-    fn neutered_reason(plugin: &PluginConfig) -> Option<String> {
-        if plugin.is_conditional() {
-            return Some("a trigger".into());
-        }
-        let cfg = &plugin.config;
-        if cfg_str(cfg, &["mode"]).as_deref() == Some("dry_run") {
-            return Some("mode: dry_run".to_string());
-        }
-        if let Some(on_error) = cfg_str(cfg, &["on_error"]) {
-            if on_error == "warn" || on_error == "allow" {
-                return Some(format!("on_error: {on_error}"));
-            }
-        }
-        if cfg_str(cfg, &["streaming_response"]).as_deref() == Some("skip") {
-            return Some("streaming_response: skip".to_string());
-        }
-        if allows_uninspectable_body(cfg) {
-            return Some("fail_on_uninspectable_body: false".to_string());
-        }
-        if cfg_str(cfg, &["action"]).as_deref() == Some("warn") {
-            return Some("action: warn".to_string());
-        }
-        if cfg_str(cfg, &["default_action"]).as_deref() == Some("allow") {
-            return Some("default_action: allow".to_string());
-        }
-        if let Some(fail) = cfg_str(cfg, &["approval", "fail_on_error"]) {
-            if fail == "warn" || fail == "allow" {
-                return Some(format!("approval.fail_on_error: {fail}"));
-            }
-        }
-        None
     }
 }
 
@@ -124,12 +86,12 @@ impl PolicyCheck for RequireAiGuardrailsRule {
             // The requirement is met by the route as a whole: one effective,
             // enforcing guardrail protects it, so an observing companion (a
             // dry-run firewall alongside an enforcing shield) is not a finding.
-            // Only when every attached guardrail is neutered does the route lack
-            // enforcement, and then one finding names each ineffective instance.
+            // Only when none of the attached guardrails enforces does the route
+            // lack enforcement, and then one finding names each instance.
             let attached_count = attached.len();
-            let ineffective: Vec<(&&PluginConfig, String)> = attached
+            let ineffective: Vec<(&&PluginConfig, &'static str)> = attached
                 .into_iter()
-                .filter_map(|plugin| Self::neutered_reason(plugin).map(|reason| (plugin, reason)))
+                .filter_map(|plugin| guardrail_gap(plugin).map(|reason| (plugin, reason)))
                 .collect();
 
             if ineffective.len() < attached_count {
@@ -155,15 +117,16 @@ impl PolicyCheck for RequireAiGuardrailsRule {
                 id: proxy.id.clone(),
                 namespace: proxy.namespace.clone(),
                 message: format!(
-                    "proxy {} in namespace {} is guarded by {} — the guardrail{} observe{} instead of refusing",
+                    "proxy {} in namespace {} is guarded by {} — the guardrail{} let{} requests through that {} should refuse",
                     proxy.id,
                     proxy.namespace,
                     descriptions.join("; "),
                     if plural { "s" } else { "" },
                     if plural { "" } else { "s" },
+                    if plural { "they" } else { "it" },
                 ),
                 remediation: Some(format!(
-                    "Remove the escape hatch from plugin{} {} so {} keep{} the gateway's fail-closed default",
+                    "Remove the setting from plugin{} {} so {} keep{} the gateway's enforcing default",
                     if plural { "s" } else { "" },
                     plugin_ids.join(", "),
                     if plural { "they" } else { "it" },

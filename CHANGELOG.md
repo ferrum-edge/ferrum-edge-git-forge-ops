@@ -39,6 +39,27 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the same outage, and the run stopped as an ambiguous mutation asking for
   `gitforgeops diff`.
 
+- `require_auth_plugin`, `require_ai_guardrails`, the security audit and
+  breaking-change detection now read a plugin's own settings, not only its name
+  and trigger.
+  - An authenticator that lets a request through without an identity no longer
+    counts as authentication: `jwks_auth` with `allow_missing_token: true`, and
+    `soap_ws_security` with none of `username_token`, `x509_signature` and
+    `saml` enabled. A second authenticator that runs on every request still
+    covers the proxy. Changing a live authenticator to such a setting is
+    reported as breaking.
+  - A guardrail no longer counts when it is switched off (`config.enabled:
+    false`), when `ai_semantic_firewall` has no active rule that rejects (for
+    example `default_action: warn`), or with `streaming.enforcement: detect`,
+    `streaming.on_hold_timeout: forward`, `unknown_shape_action: allow` or a
+    `tools."*"` action of `allow` or `dry_run`.
+  - The security audit reports an AI guardrail that never refuses as an error,
+    as it already did for `mode: dry_run`.
+
+  **Upgrade note:** a repository that uses one of these settings can start to
+  fail `plan` and `apply`. Remove the setting, or attach an authenticator or
+  guardrail that enforces.
+
 - A `full_replace` restore that Ferrum Edge aborts over undecodable stored
   data now names the row to repair (#861). When Edge's `restore_errors` holds
   its documented `data-integrity failure decoding <type> resource "<id>"`

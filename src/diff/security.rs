@@ -4,11 +4,11 @@ use crate::diagnostics::{sanitize, sanitize_line};
 use crate::diff::resource_diff::OwnershipScope;
 use crate::plugin_catalog::{
     allows_uninspectable_body, auth_coverage, cfg_array, cfg_bool, cfg_str, effective_scheme,
-    has_local_redis_fallback, is_auth_plugin, is_builtin, is_reserved, is_retired,
-    plugin_instance_list, proxy_transport, retired_replacement, scheme_is_tls,
-    waf_has_enforcing_rule, waf_mode_kind, waf_skips_oversized_body, AuthAllowlist, AuthCoverage,
-    EnabledPlugins, RetiredRemediation, WafMode, RETIRED_PLUGIN_NAMES, STREAM_AUTH_PLUGIN_NAMES,
-    WAF_UNKNOWN_MODE_DETAIL,
+    guardrail_never_refuses, has_local_redis_fallback, is_auth_plugin, is_builtin, is_reserved,
+    is_retired, permissive_instance_list, plugin_instance_list, proxy_transport,
+    retired_replacement, scheme_is_tls, waf_has_enforcing_rule, waf_mode_kind,
+    waf_skips_oversized_body, AuthAllowlist, AuthCoverage, EnabledPlugins, RetiredRemediation,
+    WafMode, RETIRED_PLUGIN_NAMES, STREAM_AUTH_PLUGIN_NAMES, WAF_UNKNOWN_MODE_DETAIL,
 };
 use crate::policy::config::effective_auth_allowlist;
 use crate::policy::PolicyConfig;
@@ -227,7 +227,8 @@ fn check_proxy(
     // `key_auth` included, and gRPC and WebSocket requests skip an HTTP-only
     // one such as `soap_ws_security`. An authenticator carrying a trigger
     // never counts, because it only runs on the requests its predicate
-    // matches.
+    // matches, and one whose settings let a request through without an
+    // identity never counts because it refuses none of those.
     let coverage = auth_coverage(enabled, proxy, auth);
     let exemption_gap = coverage.conditional_exemption_gap(auth);
     let exempt = has_exemption
@@ -363,6 +364,17 @@ fn missing_auth_message(
         )
     };
 
+    // So are the ones whose own settings let a request through without an
+    // identity, with the setting.
+    let permissive = if coverage.permissive.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; authenticators whose settings let a request through without an identity were not counted: {}",
+            permissive_instance_list(&coverage.permissive)
+        )
+    };
+
     if !coverage.transport.is_stream() {
         if proxy.passthrough {
             let (inert, attach) = if coverage.inapplicable.is_empty() {
@@ -377,20 +389,29 @@ fn missing_auth_message(
                 "No auth plugin counts on HTTP proxy {id} in namespace {ns}: passthrough: true is rejected by Ferrum Edge on non-stream proxies, so GitForgeOps fails closed; inert authenticators: {inert}. Set passthrough: false and terminate TLS at the gateway{attach}"
             );
         }
-        if coverage.applicable.is_empty() && coverage.conditional.is_empty() {
+        if coverage.applicable.is_empty()
+            && coverage.conditional.is_empty()
+            && coverage.permissive.is_empty()
+        {
             return format!(
                 "No auth plugin attached to proxy {id} in namespace {ns} — its effective plugin list contains no enabled authenticator; attach one of: {}",
                 auth.names().join(", ")
             );
         }
+        if coverage.applicable.is_empty() && coverage.conditional.is_empty() {
+            return format!(
+                "No auth plugin refuses every request without an identity to proxy {id} in namespace {ns}{permissive} — those requests reach the backend unauthenticated; remove the setting, or attach an authenticator without it, one of: {}",
+                auth.names().join(", ")
+            );
+        }
         if coverage.applicable.is_empty() {
             return format!(
-                "No auth plugin runs on every request to proxy {id} in namespace {ns}{conditional} — requests a trigger does not match reach the backend unauthenticated; attach an authenticator without a trigger, one of: {}",
+                "No auth plugin runs on every request to proxy {id} in namespace {ns}{conditional}{permissive} — requests a trigger does not match reach the backend unauthenticated; attach an authenticator without a trigger, one of: {}",
                 auth.names().join(", ")
             );
         }
         return format!(
-            "No auth plugin runs on {} requests to proxy {id} in namespace {ns} — the gateway skips its authenticators ({}) for them, so they reach the backend unauthenticated{conditional}; attach an authenticator that runs on HTTP, gRPC and WebSocket requests, or declare a custom authenticator's protocols under require_auth_plugin.custom_auth_plugin_protocols",
+            "No auth plugin runs on {} requests to proxy {id} in namespace {ns} — the gateway skips its authenticators ({}) for them, so they reach the backend unauthenticated{conditional}{permissive}; attach an authenticator that runs on HTTP, gRPC and WebSocket requests, or declare a custom authenticator's protocols under require_auth_plugin.custom_auth_plugin_protocols",
             crate::plugin_catalog::protocol_list(&coverage.uncovered),
             plugin_instance_list(&coverage.applicable)
         );
@@ -614,17 +635,18 @@ fn check_plugin(plugin: &PluginConfig, findings: &mut Vec<SecurityFinding>) {
                 }
             }
         }
-        "ai_semantic_firewall" | "ai_tool_governor"
-            if cfg_str(cfg, &["mode"]).as_deref() == Some("dry_run") =>
-        {
-            findings.push(SecurityFinding::error(
+        "ai_prompt_shield" | "ai_semantic_firewall" | "ai_tool_governor" => {
+            if let Some(found) = guardrail_never_refuses(plugin) {
+                findings.push(SecurityFinding::error(
                     "PluginConfig",
                     id,
                     ns,
                     format!(
-                    "{name} plugin {id} in namespace {ns} has mode: dry_run — violations are recorded but the request proceeds; set config.mode: enforce (the default)"
-                ),
-            ));
+                        "{name} plugin {id} in namespace {ns} has {} — no request is refused over its content; {}",
+                        found.setting, found.remedy
+                    ),
+                ));
+            }
         }
         "cors" => {
             let wildcard = cfg_array(cfg, &["allowed_origins"])

@@ -38,7 +38,9 @@ policies:
   # stream proxies need mtls_auth plus TLS/DTLS termination
   # (frontend_tls: true, no passthrough); HTTP-family plugins such as
   # key_auth never run on a stream listener. spiffe_identity only extracts
-  # an identity and rejects no unidentified caller, so it never counts.
+  # an identity and rejects no unidentified caller, so it never counts. Nor
+  # does jwks_auth with allow_missing_token: true, or soap_ws_security with no
+  # enabled username_token, x509_signature or saml check.
   require_auth_plugin:
     enabled: false
     severity: error
@@ -146,7 +148,7 @@ policies:
 
   # Proxies carrying AI traffic (any ai_* plugin, mcp_gateway or a2a_gateway)
   # must also carry a content guardrail, and that guardrail must be enforcing
-  # rather than dry-run / warn-only.
+  # rather than switched off, dry-run, warn-only or fail-open.
   # Suggested severity: error.
   require_ai_guardrails:
     enabled: false

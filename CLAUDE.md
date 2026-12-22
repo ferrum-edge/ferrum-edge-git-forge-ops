@@ -1345,6 +1345,13 @@ TCP or UDP for stream listeners).
   covers everything, `soap_ws_security` plain HTTP only, the rest the HTTP
   family. Update it when the pinned Edge version changes.
 - `spiffe_identity` is not an authenticator (extraction-only).
+- `unidentified_request_setting` names the setting that makes a built-in
+  authenticator let a request through without an identity (`jwks_auth`
+  `allow_missing_token: true`; `soap_ws_security` with no identity check
+  enabled). Those are `AuthCoverage::permissive`: they cover no protocol and no
+  conditional-auth exemption applies, but an unconditional companion still
+  covers the proxy, as in Edge's auth phase. Re-read every authenticator's
+  options when the pinned Edge version changes.
 - Custom authenticators default to plain HTTP (Edge's trait default) unless
   `require_auth_plugin.custom_auth_plugin_protocols` declares them.
 - A stream proxy is authenticated only if its listener terminates TLS/DTLS
@@ -1359,6 +1366,12 @@ TCP or UDP for stream listeners).
   visible at info, and missing or unnecessary entries are informational.
   Breaking-change detection still counts it as running (`AuthCoverage::running`), because
   consumer credentials apply on the requests it matches.
+
+Guardrails follow the same rule: `guardrail_never_refuses` (switched off,
+observe-only, or no rejecting `ai_semantic_firewall` rule) is shared by
+`require_ai_guardrails` and the security audit, and `guardrail_gap` adds the
+trigger and fail-open settings for the policy rule. Never decide from the plugin
+name alone.
 
 #### Security audit of plugin associations
 

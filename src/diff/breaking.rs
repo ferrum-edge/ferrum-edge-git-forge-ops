@@ -3,7 +3,8 @@ use std::collections::{BTreeSet, HashSet};
 use crate::config::schema::PluginConfig;
 use crate::config::GatewayConfig;
 use crate::plugin_catalog::{
-    auth_coverage, effective_scheme, protocol_list, AuthAllowlist, AuthCoverage, EnabledPlugins,
+    auth_coverage, effective_scheme, protocol_list, unidentified_request_setting, AuthAllowlist,
+    AuthCoverage, EnabledPlugins,
 };
 use crate::policy::config::effective_auth_allowlist;
 use crate::policy::PolicyConfig;
@@ -167,7 +168,8 @@ fn projected_plugin_configs(
 /// continued authentication. Conditional authenticators count here
 /// ([`AuthCoverage::running`]): consumer credentials still apply on the
 /// requests their trigger matches, even though they never satisfy
-/// `require_auth_plugin`.
+/// `require_auth_plugin`. So do ones that let a request without a credential
+/// through but still check a presented one.
 fn running_authenticators(coverage: &AuthCoverage<'_>) -> Vec<(String, Vec<String>)> {
     if !coverage.listener_establishes_identity {
         return Vec::new();
@@ -238,6 +240,7 @@ fn check_proxy_auth_coverage(
         let consequence = if running_authenticators(&after_coverage).is_empty() {
             let has_enabled_authenticator = !after_coverage.applicable.is_empty()
                 || !after_coverage.conditional.is_empty()
+                || !after_coverage.permissive.is_empty()
                 || !after_coverage.inapplicable.is_empty();
             if has_enabled_authenticator {
                 ", which is left with no running authenticator".to_string()
@@ -297,8 +300,10 @@ fn find_plugin_config<'a>(
 /// A live, enabled authenticator that stops authenticating strands every
 /// client that relies on it: disabling it leaves its proxies without that
 /// check, and renaming it to a different plugin kind orphans the credentials
-/// consumers hold for the old one. Any other edit (config values, priority,
-/// labels) is not reported. Returns whether a finding was emitted.
+/// consumers hold for the old one. A config edit after which it lets requests
+/// through without an identity is reported too, because its proxies lose that
+/// check just as if it were disabled. Any other edit (other config values,
+/// priority, labels) is not reported. Returns whether a finding was emitted.
 fn check_auth_plugin_modify(
     diff: &ResourceDiff,
     desired: &GatewayConfig,
@@ -335,6 +340,17 @@ fn check_auth_plugin_modify(
                      stop authenticating with it"
                 .to_string(),
         });
+    } else if d.plugin_name == a.plugin_name && unidentified_request_setting(a).is_none() {
+        if let Some(setting) = unidentified_request_setting(d) {
+            breaking.push(BreakingChange {
+                kind: "PluginConfig".to_string(),
+                id: diff.id.clone(),
+                reason: format!(
+                    "Auth plugin no longer refuses a request without an identity ({setting}) — \
+                     proxies it guards on its own serve such requests unauthenticated"
+                ),
+            });
+        }
     }
     breaking.len() > before
 }

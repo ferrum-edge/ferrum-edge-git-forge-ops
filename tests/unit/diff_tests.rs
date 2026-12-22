@@ -1194,6 +1194,56 @@ fn breaking_detects_builtin_auth_plugin_disabled() {
 }
 
 #[test]
+fn breaking_detects_an_auth_plugin_that_starts_allowing_a_missing_token() {
+    let live = || make_plugin_config("auth", "ferrum", "jwks_auth", PluginScope::Global);
+    let allow = |p: &mut PluginConfig| {
+        p.config = serde_json::json!({"allow_missing_token": true});
+    };
+    let reasons = plugin_modify_reasons(live(), allow, None);
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    assert!(
+        reasons[0].contains("no longer refuses a request without an identity")
+            && reasons[0].contains("allow_missing_token: true"),
+        "{reasons:?}"
+    );
+
+    // Tightening it, or editing one that already allowed it, is not a loss.
+    let mut permissive = live();
+    allow(&mut permissive);
+    let reasons = plugin_modify_reasons(
+        permissive.clone(),
+        |p| p.config = serde_json::json!({}),
+        None,
+    );
+    assert!(reasons.is_empty(), "{reasons:?}");
+    let reasons = plugin_modify_reasons(permissive, |p| p.priority_override = Some(900), None);
+    assert!(reasons.is_empty(), "{reasons:?}");
+}
+
+/// A `soap_ws_security` without an identity check authenticates nobody, so
+/// turning its checks off is a loss reported once, on the plugin.
+#[test]
+fn breaking_detects_soap_ws_security_losing_its_identity_checks() {
+    let plugins = |enabled: bool| {
+        format!(
+            "  - id: soap
+    plugin_name: soap_ws_security
+    scope: global
+    config: {{timestamp: {{require: true}}, username_token: {{enabled: {enabled}}}}}
+"
+        )
+    };
+    let actual = auth_coverage_config("", &plugins(true));
+    let desired = auth_coverage_config("", &plugins(false));
+    let reasons = auth_coverage_reasons(&desired, &actual);
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    assert!(
+        reasons[0].contains("no longer refuses a request without an identity"),
+        "{reasons:?}"
+    );
+}
+
+#[test]
 fn breaking_detects_configured_custom_auth_plugin_disabled() {
     let policy = auth_policy(&["acme_auth"]);
     let reasons = plugin_modify_reasons(
@@ -1636,6 +1686,7 @@ fn breaking_reports_protocols_left_unauthenticated() {
   - id: soap
     plugin_name: soap_ws_security
     scope: global
+    config: {username_token: {enabled: true}}
 ";
     let actual = auth_coverage_config("plugins: [{plugin_config_id: sso}]", plugins);
     let desired = auth_coverage_config("", plugins);
