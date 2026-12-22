@@ -29,14 +29,14 @@ The current 1.x pairing is GitForgeOps v1.2.0 with Ferrum Edge v1.2.0
 
 | Artifact | Digest |
 | --- | --- |
-| v1.2.0 Linux x86_64 binary: the approved validator and the lifecycle suite's gateway | `@@EDGE_LINUX_X86_64_SHA256@@` (SHA-256) |
-| v1.2.0 Linux aarch64 standalone gateway asset | `@@EDGE_LINUX_AARCH64_SHA256@@` (SHA-256) |
-| v1.2.0 macOS x86_64 standalone gateway asset | `@@EDGE_MACOS_X86_64_SHA256@@` (SHA-256) |
-| v1.2.0 macOS aarch64 standalone gateway asset | `@@EDGE_MACOS_AARCH64_SHA256@@` (SHA-256) |
-| v1.2.0 Windows x86_64 standalone gateway asset | `@@EDGE_WINDOWS_X86_64_SHA256@@` (SHA-256) |
-| Docker Hub v1.2.0 linux/amd64 image manifest | `sha256:@@EDGE_IMAGE_AMD64_SHA256@@` |
-| Docker Hub v1.2.0 linux/arm64 image manifest | `sha256:@@EDGE_IMAGE_ARM64_SHA256@@` |
-| Docker Hub & GHCR v1.2.0 multi-platform index, used by the Dockerfile's gateway stage | `sha256:@@EDGE_IMAGE_INDEX_SHA256@@` |
+| v1.2.0 Linux x86_64 binary: the approved validator and the lifecycle suite's gateway | `25896c9a86553d36b2c591834fcb799909bf028cc179dfc09ce348834dc6122e` (SHA-256) |
+| v1.2.0 Linux aarch64 standalone gateway asset | `807f0d5e0f804e04a59e8edd4a3d7d46607e4d150f54ecac5722417febaee041` (SHA-256) |
+| v1.2.0 macOS x86_64 standalone gateway asset | `dcc66af5952f480dc483e654927da5ab722c90bb5a9f61ac1cc31e52561d9268` (SHA-256) |
+| v1.2.0 macOS aarch64 standalone gateway asset | `25bffd6e282ddec5fed7fbb0d94c05cb4aec68a8439e13cf5fe91d63b22991b1` (SHA-256) |
+| v1.2.0 Windows x86_64 standalone gateway asset | `02845145a12c0bdb8d76702a9c7a2ee8d8b2fb2f2a31e7c669af9b693252f012` (SHA-256) |
+| Docker Hub v1.2.0 linux/amd64 image manifest | `sha256:4eb42efaeea0bf191a65188a17329e28149c46346e91365f9bd3bad592dda465` |
+| Docker Hub v1.2.0 linux/arm64 image manifest | `sha256:55e96198ff6f620f4b5444d4d5dbde247946f6c8fd0e24e4512a52533326eecf` |
+| Docker Hub & GHCR v1.2.0 multi-platform index, used by the Dockerfile's gateway stage | `sha256:c9bc8fad24a31737db1e265c99f166a2ea313beea39e2bccb1d15ce374af7add` |
 
 Standalone binaries and OCI manifests are separate artifacts; the container
 copies its gateway from the pinned platform image, not the standalone asset. See the
@@ -44,7 +44,7 @@ copies its gateway from the pinned platform image, not the standalone asset. See
 and the [Docker Hub version tag](https://hub.docker.com/r/ferrumedge/ferrum-edge/tags?name=v1.2.0).
 Because the Dockerfile pins the index digest, the GitForgeOps image bundles
 this verified gateway candidate. Edge v1.2.0 was published on
-@@EDGE_RELEASE_DATE@@ at tag commit
+2026-12-22 at tag commit
 `409d89d65fa3df52f014e669d43735337dbd9865` via a passing
 [release run](https://github.com/ferrum-edge/ferrum-edge/actions/runs/51055116922). The
 digests above match the published release assets, their `.sha256` files and the
