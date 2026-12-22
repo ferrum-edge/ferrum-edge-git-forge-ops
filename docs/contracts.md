@@ -26,10 +26,10 @@ envelope is open again.
 
 The published [contracts-edge-1.2.0 release](https://github.com/ferrum-edge/ferrum-contracts/releases/tag/contracts-edge-1.2.0)
 is a signed annotated tag (`@@CONTRACTS_TAG_OBJECT@@`) that resolves to commit
-`@@CONTRACTS_COMMIT@@`. Its Edge vocabulary provenance identifies published
-Edge v1.2.0 at `@@EDGE_COMMIT@@`; the plugin catalog
+`119cafd9bb306fb0bad461cd97b5189134538935`. Its Edge vocabulary provenance identifies published
+Edge v1.2.0 at `409d89d65fa3df52f014e669d43735337dbd9865`; the plugin catalog
 pins that source's `openapi.yaml` SHA-256 to
-`@@EDGE_OPENAPI_SHA256@@`.
+`95d5f304aa8a7293b45e73d4be30a03f49ebc57a452f6afc5949f0bb4287a52b`.
 
 The re-pin changes no schema major. In the vendored set:
 
@@ -50,13 +50,13 @@ The re-pin changes no schema major. In the vendored set:
   has enforced since #749.
 
 Operators should review the Edge
-[v1.2.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-120)
+[v1.2.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/upgrade_guide.md#upgrading-to-120)
 before rollout: 1.2.0 adds no database migration, but its ConfigSync build identity is
 `1.2.0+configsync.r12`, so CP and DP move together. Upgrading from 1.0.1 or 1.1.0 also takes in
-the [1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-110)
-and [1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-111)
+the [1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/upgrade_guide.md#upgrading-to-110)
+and [1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/upgrade_guide.md#upgrading-to-111)
 changes. Upgrading from 0.9.x follows the
-[v1.0.0 procedure](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-100)
+[v1.0.0 procedure](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/upgrade_guide.md#upgrading-to-100)
 with 1.2.0 artifacts: it rebuilds the gateway database onto the frozen `V001` baseline and
 removes `health_checks.passive.gateway_error_codes`.
 Other new contract surfaces remain outside this repository's adopted scope.

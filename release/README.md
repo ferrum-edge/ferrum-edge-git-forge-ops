@@ -45,8 +45,8 @@ and the [Docker Hub version tag](https://hub.docker.com/r/ferrumedge/ferrum-edge
 Because the Dockerfile pins the index digest, the GitForgeOps image bundles
 this verified gateway candidate. Edge v1.2.0 was published on
 @@EDGE_RELEASE_DATE@@ at tag commit
-`@@EDGE_COMMIT@@` via a passing
-[release run](https://github.com/ferrum-edge/ferrum-edge/actions/runs/@@EDGE_RELEASE_RUN_ID@@). The
+`409d89d65fa3df52f014e669d43735337dbd9865` via a passing
+[release run](https://github.com/ferrum-edge/ferrum-edge/actions/runs/51055116922). The
 digests above match the published release assets, their `.sha256` files and the
 Docker Hub and GHCR registry APIs. These upstream release facts do not replace
 GitForgeOps hosted validation or exact-revision lifecycle acceptance against
@@ -54,7 +54,7 @@ these bytes; both remain required.
 
 The standard image's signed SLSA provenance binds the index above to that
 source commit, release workflow and `refs/tags/v1.2.0`.
-Review the [v1.2.0 operator changes](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-120)
+Review the [v1.2.0 operator changes](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/upgrade_guide.md#upgrading-to-120)
 before rollout. Upgrading from 1.0.1, 1.1.0 or 1.1.1 replaces the binary or
 image in place on the same database (1.2.0 adds no migrations and keeps the
 frozen `V001` baseline), but the ConfigSync build identity moves to
@@ -65,11 +65,11 @@ regular expressions, and refuses OpenID Connect ID tokens in `jwks_auth`
 unless a provider allows them. The
 [README upgrade notes](../README.md#validator-pinning) list the
 changes that can affect a repository. From 1.1.0 or 1.0.1, also take in the
-[v1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-111)
+[v1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/upgrade_guide.md#upgrading-to-111)
 and
-[v1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-110)
+[v1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/upgrade_guide.md#upgrading-to-110)
 operator changes. Upgrading from 0.9.x follows the
-[v1.0.0 operator changes](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-100)
+[v1.0.0 operator changes](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/upgrade_guide.md#upgrading-to-100)
 with the 1.2.0 artifacts: it rebuilds the gateway database onto the frozen
 `V001` baseline and removes `health_checks.passive.gateway_error_codes`, which
 GitForgeOps does not model. `split_external_local_origin_errors`, removed in
@@ -236,12 +236,12 @@ formats from before the first release.
 ## Conditional API adoption qualification (#462)
 
 The candidate pairing pins published Edge v1.2.0 to owner commit
-`@@EDGE_COMMIT@@`, with content-pinned (SHA-256)
+`409d89d65fa3df52f014e669d43735337dbd9865`, with content-pinned (SHA-256)
 release artifacts, the verified x86_64 asset and default multi-platform image
 index listed above. The existing conditional API implementation is unchanged.
 Vendored Contracts are pinned to signed, published
 `contracts-edge-1.2.0` (tag object `@@CONTRACTS_TAG_OBJECT@@`,
-commit `@@CONTRACTS_COMMIT@@`);
+commit `119cafd9bb306fb0bad461cd97b5189134538935`);
 all scoped canonical copies and PIN hashes match that tag. The re-pin adds
 three `proxy_alerts` rules to
 `vocabularies/plugin-config-sensitivity.json`, which GitForgeOps implements

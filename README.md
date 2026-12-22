@@ -1240,7 +1240,8 @@ identity is now `1.2.0+configsync.r12` and CP and DP must match it exactly:
 take a `GET /backup` export, upgrade every CP and then every DP in one window,
 and run the same 1.2.0 build on every CP and DP gateway in a test or
 acceptance setup. Before you move the pin, run `gitforgeops validate` with the
-new binary. These changes can affect a repository that validated before:
+new binary, and `ferrum-edge validate --backup` on the export of every
+namespace. These changes can affect a repository that validated before:
 
 - A proxy `backend_path` or an upstream target `path` with `?`, `#` or any
   whitespace is refused. A row the gateway already stores keeps serving, but
@@ -1265,13 +1266,15 @@ new binary. These changes can affect a repository that validated before:
 Edge 1.2.0 adds four passive-health fields, which GitForgeOps models:
 `min_health_percent`, `consecutive_gateway_errors`,
 `consecutive_local_origin_failures` and `split_external_local_origin_errors`.
+Edge 1.1.x refuses these fields and `allow_id_tokens`, so merge them only after
+the gateway runs 1.2.0.
 It also adds PagerDuty and Opsgenie channels to `proxy_alerts`; `import`
 brokers their `routing_key`, `api_key` and `api_url`. See the
-[v1.2.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-120)
+[v1.2.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/upgrade_guide.md#upgrading-to-120)
 for the full list, and, from 1.1.0 or 1.0.1, the
-[v1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-111)
+[v1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/upgrade_guide.md#upgrading-to-111)
 and
-[v1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-110)
+[v1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/upgrade_guide.md#upgrading-to-110)
 sections before rollout.
 
 **Edge 1.x upgrade notes (from 0.9.x gateways).** Since v1.0.1, GitForgeOps no
@@ -1302,7 +1305,7 @@ procedure, reading every `1.0.1` in it as `1.2.0`. When upgrading:
   `FERRUM_NAMESPACE=<ns> ferrum-edge validate -m database --backup <file>`
   (or `-m cp` for a control plane), using the destination deployment's
   environment settings and target `FERRUM_NAMESPACE` (see Edge's
-  [backup and restore guide](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/admin_backup_restore.md#checking-a-backup-offline--ferrum-edge-validate---backup)).
+  [backup and restore guide](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/admin_backup_restore.md#checking-a-backup-offline--ferrum-edge-validate---backup)).
 - Edge 1.2.0 speaks ConfigSync revision 12 (`1.2.0+configsync.r12`) and refuses
   any peer with another build identity, so CP and DP gateways in any test or
   acceptance setup must run the same 1.2.0 build.

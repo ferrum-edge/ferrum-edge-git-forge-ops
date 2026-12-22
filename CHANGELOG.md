@@ -40,7 +40,7 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - Paired the `v1.2.0` release baseline with Ferrum Edge `v1.2.0`
-  (`@@EDGE_COMMIT@@`) and `contracts-edge-1.2.0`
+  (`409d89d65fa3df52f014e669d43735337dbd9865`) and `contracts-edge-1.2.0`
   (#857):
   - Bumped `gitforgeops` to `1.2.0` in `Cargo.toml` and `Cargo.lock`, and
     replaced `release/notes-v1.1.0.md` with `release/notes-v1.2.0.md`.
@@ -50,7 +50,7 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     requests).
   - Regenerated `tests/fixtures/edge-openapi/resource-fields.json` from Edge
     `v1.2.0`'s `openapi.yaml` (SHA-256
-    `@@EDGE_OPENAPI_SHA256@@`); the
+    `95d5f304aa8a7293b45e73d4be30a03f49ebc57a452f6afc5949f0bb4287a52b`); the
     top-level Proxy and Upstream field lists are unchanged.
   - Re-vendored `contracts/ferrum-contracts/` to `contracts-edge-1.2.0`. The
     plugin-config sensitivity vocabulary adds the three `proxy_alerts` rules

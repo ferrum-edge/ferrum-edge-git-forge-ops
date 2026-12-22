@@ -453,7 +453,7 @@ requests send the target's authority as `Host`),
 (no database migration; ConfigSync build identity `1.1.1+configsync.r10`;
 native HTTP/3 backends get one `Host` header with the target's authority
 unless it is preserved; `serde_json` security update), and
-[v1.2.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-120)
+[v1.2.0](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/upgrade_guide.md#upgrading-to-120)
 (no database migration; ConfigSync build identity `1.2.0+configsync.r12`;
 `backend_path` and target `path` values with `?`, `#` or whitespace are
 refused; configured regular expressions have size limits; `jwks_auth` refuses

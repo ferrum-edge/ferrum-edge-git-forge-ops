@@ -9,8 +9,8 @@ run URL, and `gh attestation verify` commands.
 ## Gateway pairing
 
 GitForgeOps `v1.2.0` pairs with published Ferrum Edge v1.2.0
-(`@@EDGE_COMMIT@@`,
-[release run](https://github.com/ferrum-edge/ferrum-edge/actions/runs/@@EDGE_RELEASE_RUN_ID@@))
+(`409d89d65fa3df52f014e669d43735337dbd9865`,
+[release run](https://github.com/ferrum-edge/ferrum-edge/actions/runs/51055116922))
 and its verified validator asset and multi-platform image index recorded in
 [`release/baseline.json`](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/blob/v1.2.0/release/baseline.json).
 The release workflow publishes only after verifying all required PR checks,
@@ -73,14 +73,14 @@ Three changes in GitForgeOps itself can stop a run that passed on `v1.1.0`:
   `ai_response_guard` and a fail-closed `ai_transcript_audit` refuse native
   gRPC and WebSocket requests they cannot inspect; consistent hashing honours target weights.
 - Review the
-  [v1.2.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-120)
+  [v1.2.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/upgrade_guide.md#upgrading-to-120)
   before rollout. From 1.1.0 or 1.0.1, also review the
-  [v1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-111)
+  [v1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/upgrade_guide.md#upgrading-to-111)
   and, from 1.0.1, the
-  [v1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-110)
+  [v1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/upgrade_guide.md#upgrading-to-110)
   sections.
 - **From Edge 0.9.x:** follow the
-  [v1.0.0 upgrade procedure](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-100)
+  [v1.0.0 upgrade procedure](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/upgrade_guide.md#upgrading-to-100)
   with the 1.2.0 artifacts. It rebuilds the gateway database from a
   namespace-complete logical export after removing
   `health_checks.passive.gateway_error_codes` and
