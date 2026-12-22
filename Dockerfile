@@ -66,84 +66,26 @@ COPY .github/scripts/audit_settings.py .github/scripts/audit_settings.py
 RUN cargo fetch --locked
 RUN cargo build --release --locked
 
-# Debian security updates: libzstd1 1.5.7+dfsg-1+deb13u1 for CVE-2026-124851
-# (HIGH), shadow (login.defs, passwd) 1:4.17.4-2+deb13u1 for CVE-2026-135901,
-# and glibc (libc6, libc-bin) 2.41-12+deb13u6 for CVE-2026-136270 (HIGH). login.defs is Architecture: all, so both architectures pin
-# the same file. Pin each .deb by version and SHA-256 from its
-# content-immutable pool path (`debian-security/` or `debian/`); never consult
-# a mutable package index here. A pool drops a version once a newer update
-# supersedes it; the build then fails closed (404) and the base-image pin
-# canary reports it.
-# Pool file names omit a Debian epoch, so a package that has one declares it
-# beside its pool (`epoch=N`), and the build refuses a .deb whose control
-# `Version` is not exactly the reviewed `N:<file-name version>`. The canary
-# compares that declared version with Trivy's fixed version.
-ARG TARGETARCH
-RUN set -eu; \
-    arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
-    mkdir -p /opt/runtime-security-updates; \
-    cd /opt/runtime-security-updates; \
-    case "$arch" in \
-      amd64) printf '%s  %s\n' \
-        23a6f8a774d5dceda5f759b4ecdcdd652dfbefbf8271912e6a7ab0ee3250dc75 libzstd1_1.5.7+dfsg-1+deb13u1_amd64.deb \
-        5573474d7bdfab60b27abdb6cbd5c5d4bf898e86d17fd8956eed6a4ebf1a4246 login.defs_4.17.4-2+deb13u1_all.deb \
-        e7f364ab275542ba9cfdf0c6bec9276fbac3ef6fe27d3a65674bd29ba3d32096 passwd_4.17.4-2+deb13u1_amd64.deb \
-        e9bb3497fa0def62266ef6300d07ce830ef52d52922352723417d3719ef87f0e libc6_2.41-12+deb13u6_amd64.deb \
-        dd40c7d860e114b554160c0c2834b91dd2d8f01d0ed20c7c429621aee15dd3b0 libc-bin_2.41-12+deb13u6_amd64.deb \
-        > SHA256SUMS ;; \
-      arm64) printf '%s  %s\n' \
-        ab5ad90f986b315bfa12be50f438aa3453e32da3b29540844d2d847800d2ce08 libzstd1_1.5.7+dfsg-1+deb13u1_arm64.deb \
-        5573474d7bdfab60b27abdb6cbd5c5d4bf898e86d17fd8956eed6a4ebf1a4246 login.defs_4.17.4-2+deb13u1_all.deb \
-        49acfe766c3dea4f760e330ff9f1142c052ba2198442a35ad7d22ecf65508f6f passwd_4.17.4-2+deb13u1_arm64.deb \
-        ebcfd639bfc151e63d4826ea573aebc2a1cda2e0558b544fe712ea0fbd58ac30 libc6_2.41-12+deb13u6_arm64.deb \
-        4974b72a1dbe563e3331c9072a670707773bd4c416cb06d3aad7c1962703e468 libc-bin_2.41-12+deb13u6_arm64.deb \
-        > SHA256SUMS ;; \
-      *) echo "unsupported target architecture: $arch" >&2; exit 1 ;; \
-    esac; \
-    while read -r digest file; do \
-      epoch=''; \
-      case "$file" in \
-        libzstd1_*) pool=debian-security/pool/updates/main/libz/libzstd ;; \
-        login.defs_*|passwd_*) pool=debian-security/pool/updates/main/s/shadow epoch=1 ;; \
-        libc6_*|libc-bin_*) pool=debian-security/pool/updates/main/g/glibc ;; \
-        *) echo "unexpected package: $file" >&2; exit 1 ;; \
-      esac; \
-      version="${file#*_}"; version="${version%_*}"; \
-      printf '%s %s\n' "$file" "${epoch:+$epoch:}$version" >> VERSIONS; \
-      curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
-        --retry 3 --retry-connrefused \
-        "https://deb.debian.org/$pool/$file" --output "$file"; \
-    done < SHA256SUMS; \
-    sha256sum --check --strict SHA256SUMS; \
-    while read -r file version; do \
-      actual=$(dpkg-deb --field "$file" Version); \
-      if [ "$actual" != "$version" ]; then \
-        echo "unexpected Debian version in $file: $actual (reviewed $version)" >&2; exit 1; \
-      fi; \
-    done < VERSIONS; \
-    rm SHA256SUMS VERSIONS
-
 # Slim Debian runtime rather than distroless: the image is meant to be run
 # directly (`docker run ... gitforgeops plan`) and in contexts that expect a
 # usable /bin/sh, and several of its code paths shell out — `validate` execs
 # `ferrum-edge`, overrides inspect Git. Trixie matches
 # the glibc of the upstream ferrum-edge image so the copied binary links cleanly.
 # The pinned base's installed package metadata (var/lib/dpkg/status, both
-# architectures) already carries libpcre2-8-0 10.46-1~deb13u3 and liblzma5
-# 5.8.1-1+deb13u2, the fixes for CVE-2026-103111 and DSA-6549-1 /
-# GHSA-5qpq-xqfv-j9pg, and zlib1g 1:1.3.dfsg+really1.3.1-1+deb13u1, the fixes
-# for CVE-2026-76844 / CVE-2026-85091, so none of those are pinned here. It
-# still carries libzstd1 1.5.7+dfsg-1 and login.defs and passwd 1:4.17.4-2
-# (the reviewed security fixes are +deb13u1), and libc6 and libc-bin
-# 2.41-12+deb13u5 from the Debian 13.8 glibc update (the reviewed fix for
-# CVE-2026-136270 is +deb13u6). Keep these exact-version, SHA-256
-# verified package updates until the base's installed package metadata confirms it
-# already carries the fixes. Never `apt-get`.
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
-# Install only bytes the builder already verified against the reviewed digests.
-COPY --from=builder /opt/runtime-security-updates /tmp/runtime-security-updates
-RUN dpkg --install /tmp/runtime-security-updates/*.deb \
-    && rm -rf /tmp/runtime-security-updates
+# architectures) already carries every reviewed security update, so no package
+# is installed on top of it: libzstd1 1.5.7+dfsg-1+deb13u1 (CVE-2026-124851),
+# login.defs and passwd 1:4.17.5-0+deb13u1 (CVE-2026-135901 and
+# CVE-2026-150246), libc6 and libc-bin 2.41-12+deb13u6 (CVE-2026-136270),
+# libpcre2-8-0 10.46-1~deb13u3 (CVE-2026-103111), liblzma5 5.8.1-1+deb13u2
+# (DSA-6549-1 / GHSA-5qpq-xqfv-j9pg) and zlib1g
+# 1:1.3.dfsg+really1.3.1-1+deb13u1 (CVE-2026-76844 and CVE-2026-85091).
+# When a later fix is missing from the pinned base, first check whether a newer
+# `debian:trixie-slim` digest has it and repin the `FROM`. Only if none does,
+# add a builder stage that installs the exact version by the SHA-256 in
+# Debian's signed package index. Fetch it from a dated snapshot.debian.org URL:
+# deb.debian.org deletes a version once a newer one supersedes it, and the
+# build then fails with a 404. Never `apt-get`.
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 # Keep the release build a function of reviewed digests. `apt-get update` or
 # `upgrade` here would execute mutable repository state and make the same
 # source commit produce different runtime bytes over time. The digest-pinned

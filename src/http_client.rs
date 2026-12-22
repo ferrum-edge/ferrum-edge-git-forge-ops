@@ -3650,6 +3650,14 @@ impl BatchCreate {
         self.len() == 0
     }
 
+    /// Add every resource of `other`.
+    pub(crate) fn absorb(&mut self, other: BatchCreate) {
+        self.upstreams.extend(other.upstreams);
+        self.consumers.extend(other.consumers);
+        self.proxies.extend(other.proxies);
+        self.plugin_configs.extend(other.plugin_configs);
+    }
+
     pub fn counts(&self) -> BatchCreated {
         BatchCreated {
             proxies: self.proxies.len(),
@@ -3663,7 +3671,9 @@ impl BatchCreate {
 /// Split a batch so no single request exceeds the gateway's 1 MiB body cap.
 ///
 /// Items are packed in dependency order (upstreams and consumers, then
-/// plugin/proxy groups). Associated proxies and plugin configs in this batch
+/// plugin configs no proxy of this batch is tied to, then plugin/proxy
+/// groups). A `global` config is such a plugin config: every proxy depends on
+/// it, so no proxy may travel in a chunk before it. Associated proxies and plugin configs in this batch
 /// stay in one transaction: scoped configs require their proxy to exist and
 /// proxies require their referenced configs. Each chunk is still
 /// all-or-nothing on its own; the caller reports partial progress if a later
@@ -3690,10 +3700,7 @@ pub fn split_batch(batch: BatchCreate, max_bytes: usize) -> crate::error::Result
             chunks.push(std::mem::take(&mut current));
             current_bytes = 0;
         }
-        current.upstreams.extend(group.upstreams);
-        current.consumers.extend(group.consumers);
-        current.plugin_configs.extend(group.plugin_configs);
-        current.proxies.extend(group.proxies);
+        current.absorb(group);
         current_bytes += size;
     }
 
@@ -3705,8 +3712,11 @@ pub fn split_batch(batch: BatchCreate, max_bytes: usize) -> crate::error::Result
 
 /// Connected proxy/plugin create components must never cross a chunk boundary.
 ///
+/// Groups without a proxy come before every group with one, so a proxy is never
+/// created ahead of a `global` config that covers it.
+///
 /// Also used by incremental apply to withhold only the create groups whose
-/// proxy references a PluginConfig that failed to write, so one blocked
+/// proxy depends on a PluginConfig that failed to write, so one blocked
 /// group cannot prevent unrelated groups from reaching `POST /batch`.
 pub(crate) fn batch_dependency_groups(mut batch: BatchCreate) -> Vec<BatchCreate> {
     fn root(parents: &mut [usize], mut index: usize) -> usize {
@@ -3800,7 +3810,11 @@ pub(crate) fn batch_dependency_groups(mut batch: BatchCreate) -> Vec<BatchCreate
             .proxies
             .push(proxy);
     }
-    groups.extend(connected.into_values());
+    let (with_proxies, plugins_only): (Vec<_>, Vec<_>) = connected
+        .into_values()
+        .partition(|group| !group.proxies.is_empty());
+    groups.extend(plugins_only);
+    groups.extend(with_proxies);
     groups
 }
 

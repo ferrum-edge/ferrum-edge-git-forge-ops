@@ -79,6 +79,7 @@ fn review_comment_with_status(
         &[],
         &[],
         false,
+        &Default::default(),
     )
 }
 
@@ -161,6 +162,7 @@ fn review_comment_v2_with_override(
         &[],
         &[],
         false,
+        &Default::default(),
     )
 }
 
@@ -2239,6 +2241,7 @@ fn a_complete_review_comment_keeps_the_warning_and_changes_with_long_labels() {
         &[],
         &[],
         false,
+        &Default::default(),
     );
     assert!(
         comment.len() <= MAX_REVIEW_COMMENT_BYTES,
@@ -2344,6 +2347,7 @@ fn truncation_never_keeps_part_of_an_attributed_row() {
             &[],
             &[],
             false,
+            &Default::default(),
         );
         assert!(comment.contains("Review output was truncated"), "{extra}");
         let rows = comment
@@ -2549,4 +2553,38 @@ fn code_spans_outside_tables_show_a_pipe_label_exactly() {
         terminal.contains("| Add | Proxy | `my|api` |"),
         "{terminal}"
     );
+}
+
+#[test]
+fn an_unprotected_transition_blocks_the_verdict_and_names_the_writes() {
+    let unprotected = std::collections::BTreeMap::from([(
+        "team-alpha".to_string(),
+        "update of PluginConfig `auth` (proxies `p1`)".to_string(),
+    )]);
+    let comment = build_review_comment_with_preview(
+        ReviewValidationStatus::Passed,
+        "",
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        None,
+        None,
+        None,
+        None,
+        &ResolveReport::default(),
+        false,
+        None,
+        &[],
+        &[],
+        false,
+        &unprotected,
+    );
+    assert!(comment.contains("**Apply is blocked** by the findings"));
+    assert!(comment.contains("in namespace `team-alpha`"), "{comment}");
+    assert!(comment.contains("auth") && comment.contains("p1"));
+    assert!(comment.contains(gitforgeops::apply::COVERAGE_GAP_REMEDY));
 }

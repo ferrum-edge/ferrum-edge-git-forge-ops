@@ -2566,6 +2566,34 @@ fn split_batch_keeps_proxy_plugin_components_together_without_reordering_associa
 }
 
 #[test]
+fn split_batch_sends_unattached_plugin_configs_before_any_proxy() {
+    let mut route = proxy("p1");
+    route.plugins =
+        serde_json::from_value(serde_json::json!([{"plugin_config_id": "a-scoped"}])).unwrap();
+    let batch = BatchCreate {
+        proxies: vec![route],
+        plugin_configs: serde_json::from_value(serde_json::json!([
+            {
+                "id": "a-scoped", "namespace": "team-alpha", "plugin_name": "cors",
+                "scope": "proxy", "proxy_id": "p1", "config": {},
+            },
+            {
+                "id": "z-global", "namespace": "team-alpha", "plugin_name": "key_auth",
+                "scope": "global", "config": {},
+            },
+        ]))
+        .unwrap(),
+        ..Default::default()
+    };
+    let chunks = split_batch(batch, 600).unwrap();
+    assert_eq!(chunks.len(), 2);
+    assert_eq!(chunks[0].plugin_configs[0].id, "z-global");
+    assert!(chunks[0].proxies.is_empty());
+    assert_eq!(chunks[1].proxies[0].id, "p1");
+    assert_eq!(chunks[1].plugin_configs[0].id, "a-scoped");
+}
+
+#[test]
 fn batch_counts_mirror_the_payload() {
     let batch = BatchCreate {
         upstreams: vec![upstream("u1"), upstream("u2")],

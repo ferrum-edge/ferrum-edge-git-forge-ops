@@ -924,6 +924,29 @@ fn compute_diffs_for_pairs<'a>(
     Ok((diffs, breaking, unmanaged, spec_owned))
 }
 
+/// The namespaces `apply` would refuse because writing their plan row by row
+/// would leave a proxy unprotected for a while; see
+/// [`apply::unprotected_transitions`]. Only API mode writes rows.
+fn unprotected_transitions(
+    env_config: &EnvConfig,
+    resolved: &ResolvedEnv,
+    namespace_pairs: &[NamespaceSnapshot],
+    diffs: &[diff::ResourceDiff],
+    policy_cfg: Option<&policy::PolicyConfig>,
+) -> BTreeMap<String, String> {
+    if env_config.gateway_mode != GatewayMode::Api {
+        return BTreeMap::new();
+    }
+    apply::unprotected_transitions(
+        &resolved.apply_strategy,
+        namespace_pairs
+            .iter()
+            .map(|pair| (pair.namespace.as_str(), &pair.desired, &pair.actual)),
+        diffs,
+        &policy::config::effective_auth_allowlist(policy_cfg),
+    )
+}
+
 /// True when the spec-owned bucket holds something an operator must resolve
 /// before the repo and the gateway can agree.
 ///
@@ -2371,6 +2394,7 @@ async fn cmd_plan(
     }
 
     let mut adoptions = Vec::new();
+    let mut unprotected = BTreeMap::new();
     let managed = previously_managed(&resolved, &state);
     let namespaces = resolved_namespaces(&resolved, &desired, &state);
     let client = AdminClient::new_scoped(&env_config, &namespaces);
@@ -2413,6 +2437,13 @@ async fn cmd_plan(
                     )?;
                     let pending = apply::dedupe_pending_assertions(&d, pending);
                     d.extend(pending);
+                    unprotected = unprotected_transitions(
+                        &env_config,
+                        &resolved,
+                        &namespace_pairs,
+                        &d,
+                        policy_cfg.as_ref(),
+                    );
                     (d, b, u, s, true, None)
                 } else {
                     (
@@ -2708,8 +2739,8 @@ async fn cmd_plan(
 
     // Plan's exit code is the preview's verdict: non-zero for everything that
     // would stop `apply` and is decidable without a gateway, plus ownership
-    // conflicts proven by the authoritative live comparison above. One shared
-    // computation with `apply` (see `gitforgeops::verdict`) so the two cannot
+    // conflicts and unprotected transitions proven by the authoritative live
+    // comparison above. One shared computation with `apply` (see `gitforgeops::verdict`) so the two cannot
     // drift — a plan that exits 0 for a repository apply deterministically
     // refuses is the failure mode this replaces. Every blocker has already
     // been printed in full above; the summary names the classes so a CI log
@@ -2751,8 +2782,10 @@ async fn cmd_plan(
                 "foreign_provisioned_deletion_notice": foreign_deletion_notice,
                 "foreign_provisioned_deletions": apply::foreign_provisioned_deletions_json(&diffs),
                 "conditional_apply_notice": verdict::CONDITIONAL_APPLY_NOTICE,
+                "unprotected_transitions": unprotected,
                 "apply_blocked": offline_summary.is_some()
                     || !conflict_namespaces.is_empty()
+                    || !unprotected.is_empty()
                     || desired_finding.as_ref().is_some_and(|finding| finding.is_error()),
             }),
         );
@@ -2761,7 +2794,11 @@ async fn cmd_plan(
     let empty_namespace_error = desired_finding
         .as_ref()
         .is_some_and(|finding| finding.is_error());
-    if offline_summary.is_some() || !conflict_namespaces.is_empty() || empty_namespace_error {
+    if offline_summary.is_some()
+        || !conflict_namespaces.is_empty()
+        || !unprotected.is_empty()
+        || empty_namespace_error
+    {
         reportln!(json_mode, "=== Apply Blockers ===");
         for blocker in &blockers {
             reportln!(json_mode, "  {}", safe_block(blocker.summary()));
@@ -2776,6 +2813,15 @@ async fn cmd_plan(
                         .collect::<Vec<_>>()
                         .join(", ")
                 )
+            );
+        }
+        for (namespace, writes) in &unprotected {
+            reportln!(
+                json_mode,
+                "  Incremental apply would leave proxies unprotected between two writes in namespace {}: {}. {}.",
+                safe(namespace),
+                safe_line(writes),
+                apply::COVERAGE_GAP_REMEDY
             );
         }
         if empty_namespace_error {
@@ -3225,6 +3271,9 @@ async fn cmd_apply(
                         managed_ledger: ledger_keys(&state),
                         confirm_api_spec_deletion,
                         refused_namespaces: apply::BlockedNamespaces::new(),
+                        authenticators: policy::config::effective_auth_allowlist(
+                            policy_cfg.as_ref(),
+                        ),
                     },
                 )
                 .await;
@@ -3370,6 +3419,7 @@ async fn cmd_apply(
                 managed_ledger: ledger_keys(&state),
                 confirm_api_spec_deletion,
                 refused_namespaces: apply::BlockedNamespaces::new(),
+                authenticators: policy::config::effective_auth_allowlist(policy_cfg.as_ref()),
             };
             for namespace in &namespaces {
                 let mut snapshot =
@@ -3471,6 +3521,7 @@ async fn cmd_apply(
                     managed_ledger: ledger_keys(&state),
                     confirm_api_spec_deletion,
                     refused_namespaces: apply::BlockedNamespaces::new(),
+                    authenticators: policy::config::effective_auth_allowlist(policy_cfg.as_ref()),
                 },
             )
             .await?;
@@ -3699,6 +3750,7 @@ async fn cmd_apply(
                     // namespaces (allocation, delivery, journaling) mean their
                     // rows are not fit to write.
                     refused_namespaces: blocked,
+                    authenticators: policy::config::effective_auth_allowlist(policy_cfg.as_ref()),
                 },
             )
             .await?;
@@ -4212,6 +4264,7 @@ async fn cmd_review(
     );
 
     let mut adoptions = Vec::new();
+    let mut unprotected = BTreeMap::new();
     let managed = previously_managed(&resolved, &state);
     let namespaces = resolved_namespaces(&resolved, &desired, &state);
     let client = AdminClient::new_scoped(&env_config, &namespaces);
@@ -4273,6 +4326,13 @@ async fn cmd_review(
                             )?;
                             let pending = apply::dedupe_pending_assertions(&d, pending);
                             d.extend(pending);
+                            unprotected = unprotected_transitions(
+                                &env_config,
+                                &resolved,
+                                &namespace_pairs,
+                                &d,
+                                policy_cfg.as_ref(),
+                            );
                             (d, b, u, s, None)
                         }
                     }
@@ -4471,6 +4531,7 @@ async fn cmd_review(
         &adoptions,
         &gate_blockers,
         allow_credential_slot_remap,
+        &unprotected,
     );
 
     let mut comment_delivery_error = None;

@@ -817,6 +817,57 @@ fn plan_json_spec_owned_conflict_keeps_report_on_stderr() {
     assert!(report.contains("=== Apply Blockers ==="), "{report}");
 }
 
+/// The live gateway decides this one, like an ownership conflict: `plan` fails
+/// and names the writes, in both formats, before `apply` refuses them.
+#[cfg(unix)]
+#[test]
+fn plan_blocks_an_in_place_change_that_unprotects_a_proxy() {
+    let mut proxy = live_proxy("app", "ferrum");
+    proxy["listen_path"] = serde_json::json!("/app");
+    let mut live: serde_json::Value =
+        serde_json::from_str(&backup(serde_json::json!([proxy]))).expect("backup");
+    live["plugin_configs"] = serde_json::json!([{
+        "id": "auth",
+        "namespace": "ferrum",
+        "plugin_name": "key_auth",
+        "scope": "global",
+        "config": {},
+    }]);
+    let route = format!("{PROXY}  plugins:\n    - plugin_config_id: auth\n");
+    let repo = LiveRepo::new(
+        &[
+            (
+                "resources/ferrum/proxies/app.yaml",
+                route.as_str(),
+            ),
+            (
+                "resources/ferrum/plugins/auth.yaml",
+                "kind: PluginConfig\nspec:\n  id: auth\n  plugin_name: key_auth\n  scope: proxy_group\n  config: {}\n",
+            ),
+        ],
+        vec![("ferrum".to_string(), live.to_string())],
+        vec!["ferrum".to_string()],
+    );
+    let output = repo.run(
+        &["plan", "--format", "json"],
+        &[("FERRUM_NAMESPACE", "ferrum")],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("JSON-only stdout");
+    assert_eq!(value["apply_blocked"], true);
+    let writes = value["unprotected_transitions"]["ferrum"]
+        .as_str()
+        .expect("the namespace is listed");
+    assert!(
+        writes.contains("`auth`") && writes.contains("`app`"),
+        "{writes}"
+    );
+    let report = stderr(&output);
+    assert!(report.contains("=== Apply Blockers ==="), "{report}");
+    assert!(report.contains("new PluginConfig id"), "{report}");
+}
+
 /// A two-namespace backup whose `team-b` consumer carries a live credential,
 /// so an unselected import writes both a tree and a migration bundle.
 fn two_namespace_backup() -> String {

@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use crate::apply::MeshPublication;
 use crate::diff::best_practice::BestPractice;
 use crate::diff::breaking::BreakingChange;
@@ -65,7 +67,8 @@ pub enum ReviewValidationStatus {
 /// describes (see [`build_review_comment_with_preview`]); any one of them
 /// blocks. `slot_remaps_acknowledged` is `--allow-credential-slot-remap`,
 /// which clears the slot-remap blocker exactly as
-/// [`crate::verdict::slot_remap_blocker`] does.
+/// [`crate::verdict::slot_remap_blocker`] does. `unprotected` is
+/// [`crate::apply::unprotected_transitions`]; its namespaces cannot apply.
 #[allow(clippy::too_many_arguments)]
 fn verdict_summary(
     validation: ReviewValidationStatus,
@@ -77,6 +80,7 @@ fn verdict_summary(
     decision: Option<&OverrideDecision>,
     gate_blockers: &[crate::verdict::ApplyBlocker],
     slot_remaps_acknowledged: bool,
+    unprotected: &BTreeMap<String, String>,
 ) -> String {
     let security_count = security
         .iter()
@@ -100,6 +104,7 @@ fn verdict_summary(
         || policy_blocking > 0
         || conflicts > 0
         || slot_remaps_blocking
+        || !unprotected.is_empty()
         || (bundle_loaded && missing > 0);
     let mut md = String::from("### Apply verdict\n\n");
     md.push_str(if blocked {
@@ -908,6 +913,9 @@ pub fn render_mesh_retraction(publication: MeshPublication, output_path: &str) -
     Some(format!("\n\n{body}"))
 }
 
+/// Most namespaces with an unprotected transition the verdict lists.
+const MAX_UNPROTECTED_NAMESPACES: usize = 10;
+
 /// Most on-disk namespaces the empty-selection note names.
 const MAX_EMPTY_SELECTION_NAMESPACES: usize = 10;
 
@@ -1205,6 +1213,8 @@ pub fn render_spec_owned(spec_owned: &[SpecOwnedResource]) -> String {
 /// allowlist. Each is listed in the verdict with its remedy, so the verdict
 /// blocks whenever `review --fail-on-blockers` would fail on one of them.
 /// `slot_remaps_acknowledged` is `--allow-credential-slot-remap`.
+/// `unprotected` is [`crate::apply::unprotected_transitions`], decided against
+/// the live gateway; each entry is listed in the verdict and blocks it.
 #[allow(clippy::too_many_arguments)]
 pub fn build_review_comment_with_preview(
     validation_status: ReviewValidationStatus,
@@ -1226,6 +1236,7 @@ pub fn build_review_comment_with_preview(
     adoptions: &[crate::apply::AdoptionCandidate],
     gate_blockers: &[crate::verdict::ApplyBlocker],
     slot_remaps_acknowledged: bool,
+    unprotected: &BTreeMap<String, String>,
 ) -> String {
     let mut md = build_review_comment_inner(
         validation_status,
@@ -1415,9 +1426,26 @@ pub fn build_review_comment_with_preview(
         security_override,
         gate_blockers,
         slot_remaps_acknowledged,
+        unprotected,
     );
     for blocker in gate_blockers {
         summary.push_str(&format!("- **Apply is blocked:** {}\n", blocker.summary()));
+    }
+    for (namespace, writes) in unprotected.iter().take(MAX_UNPROTECTED_NAMESPACES) {
+        summary.push_str(&format!(
+            "- **Apply is blocked:** incremental apply would leave proxies unprotected between two writes in namespace {}: {}\n",
+            bounded_inline_code(namespace),
+            bounded_markdown_text(writes),
+        ));
+    }
+    if !unprotected.is_empty() {
+        let omitted = unprotected.len().saturating_sub(MAX_UNPROTECTED_NAMESPACES);
+        if omitted > 0 {
+            summary.push_str(&format!(
+                "- {omitted} more namespace(s) are blocked for the same reason.\n"
+            ));
+        }
+        summary.push_str(&format!("  {}.\n", crate::apply::COVERAGE_GAP_REMEDY));
     }
     summary.push_str(&format!("- Ownership adoptions: {}.\n\n", adoptions.len()));
     summary.push_str(&format!(

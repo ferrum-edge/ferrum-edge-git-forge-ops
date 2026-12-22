@@ -28,6 +28,24 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   macOS and Linux ARM64 builds are never in the Linux x86_64 allowlist. Before
   this, any executable passed both validator checks.
 
+- Incremental apply now accounts for `global` plugin configs when it orders and
+  withholds writes. A proxy is not created or updated when an enabled `global`
+  plugin that covers it and can refuse requests (authentication,
+  authorization, security, traffic, AI or custom) failed to write; this
+  includes later `POST /batch` chunks and the individual creates after a
+  rejected batch. Before this, only plugin configs the proxy lists were
+  checked, and no proxy lists a `global` one. Batches send `global` configs
+  before any proxy, plugin config creates go before updates, and a `global`
+  config is kept while a proxy it covers could not be deleted.
+  **Upgrade note:** a change that takes such a plugin off a live proxy with one
+  write and restores it with a later one, for example `global` to
+  `proxy_group` under the same id, is now refused before anything in that
+  namespace is written. `plan` reports it and exits 1 (JSON
+  `unprotected_transitions`), and the PR review says apply is blocked. Declare
+  the replacement under a new plugin config id, attach it and remove the old
+  config in the same change, or use `full_replace`. See "Guarded routes" in
+  `docs/apply.md`.
+
 - A create or `POST /batch` that Ferrum Edge refuses because its config
   database is unavailable (`503` with `failure_class: connectivity` and no
   other marker, from its admin write gate) is no longer an ambiguous mutation
@@ -158,6 +176,15 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   installs `libc6` and `libc-bin` `2.41-12+deb13u6` from the Debian security
   pool, pinned by version and SHA-256 like the other runtime security updates.
   The pinned `debian:trixie-slim` base still carries `2.41-12+deb13u5`.
+- Repin the runtime base to the `debian:trixie-slim` digest `faa19aad…` and
+  remove the package stage that installed `libzstd1`, `login.defs`, `passwd`,
+  `libc6` and `libc-bin` on top of the old one. The new base ships each reviewed
+  fix on amd64 and arm64, and the newer shadow `1:4.17.5-0+deb13u1`
+  (CVE-2026-150246, HIGH). Debian had deleted the superseded `passwd`
+  `4.17.4-2+deb13u1` files, so every image build failed with a 404; the build no
+  longer downloads Debian packages. The base image pin canary's report now says
+  to check for a newer base first, and to fetch any future package pin from a
+  dated snapshot.debian.org URL, which keeps superseded versions.
 - Switch `.github/workflows/{rust-ci,security,edge-main-drift}.yml` from
   `taiki-e/install-action` v2.90.13 (`b581dad`) to the staged v2.91.2 commit
   (`796b71f`), retire v2.90.13 from `CARGO_AUDIT_ACTIONS` and add it to the

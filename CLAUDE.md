@@ -405,11 +405,27 @@ deletes in reverse).
   all-or-nothing, chunked under the 1 MiB `BATCH_MAX_BODY_BYTES` cap), falling
   back to per-resource creates on 501.
 - New proxies and their new scoped plugins need one create transaction by
-  default, even in mixed namespaces. In a mixed namespace, a create group whose
-  proxy references a PluginConfig whose write already failed is withheld and
-  reported by name (proxy, failed plugin, withheld scoped plugins); every other
-  group still goes through `POST /batch`. Dependency groups never split across
-  chunks and are deterministic across input order.
+  default, even in mixed namespaces. A create group whose proxy depends on a
+  PluginConfig whose write already failed is withheld and reported by name
+  (proxy, failed plugin, withheld scoped plugins); every other group still
+  goes through `POST /batch`. Dependency groups never split across chunks, are
+  deterministic across input order, and groups without a proxy (`global`
+  configs) are packed before every group with one.
+- **Route guard** (`src/apply/route_guard.rs`). `RouteGuard` replays the
+  ordered writes over the live rows with Edge's association rules, because no
+  proxy lists a `global` config that covers it. A proxy write is withheld when
+  a config it lists, or a `global` guard effective on it, failed to write
+  (single writes, later chunks and batch replay share the check). A
+  PluginConfig write that would take a guard off a live proxy is not sent, or
+  deferred when it is a delete. A guard is `auth_coverage` plus every
+  `plugin_catalog::guards_requests` plugin.
+- **Coverage gaps.** `prepare_apply` runs the same replay over the whole plan
+  and blocks the namespace before any write when a plugin write would uncover
+  a proxy until a later write (for example `global` to `proxy_group` under one
+  id). `unprotected_transitions` shows it in `plan` (exit 1, JSON
+  `unprotected_transitions`) and in the review verdict. PluginConfig creates
+  precede updates in rank 1, so adding a replacement and disabling the old
+  config in one change is not a gap.
 - `order_incremental_diffs` shares cycle ordering with the plan/review/apply
   previews, which explain the transactional batch requirement.
 - A failed proxy delete defers deletion of the plugins it references. Edge
@@ -1658,6 +1674,11 @@ gateway, as `Vec<ApplyBlocker>` over eleven `BlockerKind`s:
 | `PublicationPathCollision` | gateway and mesh destinations resolve to one file |
 | `InvalidSmokeChecks` | `.gitforgeops/smoke.yaml` does not load, or names a slot `verify` would refuse |
 | `ProbeConsumerAllowlist` | a check sends a slot, `FERRUM_VERIFY_PROBE_CONSUMERS` malformed in any run or unset/blank in an environment-bound run |
+
+Two apply refusals need the live gateway and are not `BlockerKind`s: API-spec
+ownership conflicts and unprotected transitions. `plan` prints both under the
+same heading and exits 1; `review` counts both as blocking in its verdict, and
+`--fail-on-blockers` ignores both.
 
 - `plan` evaluates the whole set, prints `=== Apply Blockers ===` (class, count,
   remedy) plus a summary, and exits 1 when non-empty.
