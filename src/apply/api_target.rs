@@ -15,6 +15,9 @@ use crate::http_client::{
     self, AdminClient, BackupExtras, BatchCreate, ConditionalUpdate, DeleteOutcome,
     BATCH_MAX_BODY_BYTES,
 };
+use crate::plugin_catalog::AuthAllowlist;
+
+use super::route_guard::{coverage_gap_block, coverage_gaps, proxy_list, RouteGuard};
 
 /// A single per-resource operation that completed successfully against the
 /// gateway. cmd_apply uses this to update `state.resources` incrementally,
@@ -57,6 +60,11 @@ pub struct ApplyOptions {
     /// The apply refuses them unconditionally rather than re-deriving the
     /// verdict from state the caller has since reconciled.
     pub refused_namespaces: BlockedNamespaces,
+    /// The plugins this repository counts as authentication, as
+    /// `require_auth_plugin` does. Incremental apply keeps a route covered by
+    /// them, and by every other plugin that can refuse a request, at each step
+    /// of the run. The default is the built-in authenticators.
+    pub authenticators: AuthAllowlist,
 }
 
 #[derive(Debug, Default)]
@@ -237,10 +245,11 @@ pub fn order_diffs(mut diffs: Vec<ResourceDiff>) -> Vec<ResourceDiff> {
 
 /// Execution and previews share namespace order, the rank-2 create batch and
 /// the rename-unblocking `access_control` writes. Cycles precede ordinary
-/// proxy writes, after all independent plugin writes. An `access_control`
-/// Modify that removes a username a Consumer rename in the same namespace
-/// gives up precedes every rank-0 write there (see
-/// [`rename_unblocking_keys`]).
+/// proxy writes, after all independent plugin writes. Among those, creates
+/// precede updates, so a new guard is in place before the one it replaces is
+/// disabled or narrowed. An `access_control` Modify that removes a username a
+/// Consumer rename in the same namespace gives up precedes every rank-0 write
+/// there (see [`rename_unblocking_keys`]).
 pub fn order_incremental_diffs(
     diffs: Vec<ResourceDiff>,
     desired: &GatewayConfig,
@@ -269,6 +278,7 @@ pub fn order_incremental_diffs(
                 operation_rank(&d.action, &d.kind)
             },
             !(cyclic || unblocks),
+            d.kind == "PluginConfig" && d.action == DiffAction::Modify,
         )
     });
     diffs
@@ -1340,12 +1350,36 @@ async fn prepare_apply<'a>(
                 }
             }
             let top_level = undeclared_live_top_level_fields(&desired_namespace, actual);
-            if let Some(block) = unmodeled_field_block(
+            let unmodeled = unmodeled_field_block(
                 &live_extras.unmodeled_nested_fields,
                 &top_level,
                 &rewritten,
                 namespace,
-            ) {
+            );
+            let block = match unmodeled {
+                Some(block) => Some(block),
+                None => {
+                    // The diff `apply_incremental` executes, not the exclusive
+                    // one above.
+                    let planned = compute_diff_with_options(
+                        &desired_namespace,
+                        actual,
+                        ownership_scope,
+                        DiffOptions {
+                            prune_spec_owned: options.confirm_api_spec_deletion,
+                        },
+                    )?;
+                    let gaps = coverage_gaps(
+                        namespace,
+                        actual,
+                        &desired_namespace,
+                        planned.diffs,
+                        &options.authenticators,
+                    );
+                    coverage_gap_block(namespace, &gaps)
+                }
+            };
+            if let Some(block) = block {
                 prepared.blocked.insert(namespace.clone(), block);
             }
         }
@@ -2119,6 +2153,7 @@ async fn apply_incremental(
         ..Default::default()
     };
 
+    let mut guard = RouteGuard::new(namespace, actual, desired, &diffs, &options.authenticators);
     let index = DesiredIndex::build(desired);
     let cyclic_creates = cyclic_create_diffs(&diffs, &index);
     let cyclic_keys: BTreeSet<_> = cyclic_creates
@@ -2156,7 +2191,7 @@ async fn apply_incremental(
         && !batch_has_plaintext_basicauth
         && diffs.iter().all(|d| matches!(d.action, DiffAction::Add))
     {
-        match try_batch_create(&diffs, &index, client, namespace).await? {
+        match try_batch_create(&diffs, &index, client, namespace, &mut guard).await? {
             Some(batched) => batched_result = Some(batched),
             // 501: standalone-MongoDB gateway with no multi-document
             // transaction. Fall through to per-resource CRUD.
@@ -2205,7 +2240,6 @@ async fn apply_incremental(
     // do not prevent other deletes from being attempted.
     let mut writes_failed = false;
     let mut cyclic_pending = !cyclic_creates.is_empty();
-    let mut failed_plugins = BTreeSet::new();
     let mut failed_proxy_deletions = BTreeSet::new();
     let mut changed_proxy_associations = BTreeSet::new();
     // The plan above came from `actual`, which the caller may have read long
@@ -2235,25 +2269,14 @@ async fn apply_incremental(
                 || cyclic_keys.contains(&state_key(namespace, &diff.kind, &diff.id)))
         {
             cyclic_pending = false;
-            // Withhold only the dependency groups whose proxy references a
+            // This withholds the dependency groups whose proxy depends on a
             // plugin write that already failed; every other group still gets
             // its transactional create.
-            let (blocked, attempt) =
-                partition_cyclic_creates(&cyclic_creates, &index, &failed_plugins);
-            for group in blocked {
-                writes_failed = true;
-                failed_plugins.extend(group.withheld_plugins);
-                result.errors.push(group.message);
-            }
-            let batched = if attempt.is_empty() {
-                Ok(Some(ApplyResult::default()))
-            } else {
-                try_batch_create(&attempt, &index, client, namespace).await
-            };
-            match batched {
+            match try_batch_create(&cyclic_creates, &index, client, namespace, &mut guard).await {
                 Ok(Some(batched)) => {
                     writes_failed |= !batched.errors.is_empty();
                     for op in &batched.applied_incremental {
+                        guard.landed(&op.kind, &op.action, &op.id);
                         if op.kind == "PluginConfig" {
                             if let Some(plugin) =
                                 index.plugin_configs.get(&(namespace, op.id.as_str()))
@@ -2262,14 +2285,14 @@ async fn apply_incremental(
                             }
                         }
                     }
-                    for pending in &attempt {
+                    for pending in &cyclic_creates {
                         if pending.kind == "PluginConfig"
                             && !batched
                                 .applied_incremental
                                 .iter()
                                 .any(|op| op.kind == pending.kind && op.id == pending.id)
                         {
-                            failed_plugins.insert(pending.id.clone());
+                            guard.plugin_failed(&pending.id);
                         }
                     }
                     result.created += batched.created;
@@ -2341,26 +2364,53 @@ async fn apply_incremental(
             );
             continue;
         }
+        // Every plugin write here was safe when the plan was checked as a whole
+        // (`coverage_gaps`). An earlier failure can change that: the write that
+        // was going to take over the protection is the one that failed.
+        let exposed = guard.exposed_by(diff);
+        if !exposed.is_empty() && diff.action == DiffAction::Delete {
+            result.deletes_deferred += 1;
+            crate::eoutln!(
+                "[{}] DEFER DELETE PluginConfig `{}`: it still guards live proxies {} that an earlier failed operation left in place; managed ledger entry preserved.",
+                safe(namespace),
+                safe(&diff.id),
+                safe_line(&proxy_list(&exposed))
+            );
+            continue;
+        }
         let key = (diff.namespace.as_str(), diff.id.as_str());
         // Creates need no precondition: `POST` and `POST /batch` are
         // create-only, so the gateway refuses an id someone else took after
         // the plan. Every Modify, Delete and pending-create assertion goes
         // through `preconditions`, which sends it only with `If-Match` on a
         // fresh read that still matches the plan.
+        let failed_dependencies = match (&diff.action, diff.kind.as_str()) {
+            (DiffAction::Add | DiffAction::Modify, "Proxy") => index
+                .proxies
+                .get(&key)
+                .and_then(|proxy| guard.failed_dependencies([*proxy])),
+            _ => None,
+        };
         let outcome = match (&diff.action, diff.kind.as_str()) {
+            (DiffAction::Add | DiffAction::Modify, "Proxy") if failed_dependencies.is_some() => {
+                Err(proxy_write_withheld(
+                    failed_dependencies.as_deref().unwrap_or_default(),
+                ))
+            }
+            (DiffAction::Add | DiffAction::Modify, "PluginConfig") if !exposed.is_empty() => {
+                Err(crate::error::Error::Config(format!(
+                    "not sent: an earlier write in this namespace failed, and without it this one would leave proxies {} without authentication or another guard they have now",
+                    proxy_list(&exposed)
+                )))
+            }
+
             (DiffAction::Add, "Proxy") => match index.proxies.get(&key) {
-                Some(p) if proxy_has_failed_plugin(p, &failed_plugins) => {
-                    Err(failed_plugin_dependency(p, &failed_plugins))
-                }
                 Some(p) => create_with_reconciliation(client, namespace, CreateResource::Proxy(p))
                     .await
                     .map(applied),
                 None => continue,
             },
             (DiffAction::Modify, "Proxy") => match index.proxies.get(&key) {
-                Some(p) if proxy_has_failed_plugin(p, &failed_plugins) => {
-                    Err(failed_plugin_dependency(p, &failed_plugins))
-                }
                 Some(p) if changed_proxy_associations.contains(&diff.id) => {
                     update_proxy_after_plugins(p, &mut preconditions, ownership_scope, options)
                         .await
@@ -2415,6 +2465,9 @@ async fn apply_incremental(
             _ => continue,
         };
 
+        if outcome.is_ok() {
+            guard.landed(&diff.kind, &diff.action, &diff.id);
+        }
         match outcome {
             Ok(OpOutcome::Unchanged) => {
                 crate::eoutln!(
@@ -2505,7 +2558,7 @@ async fn apply_incremental(
                 if matches!(diff.action, DiffAction::Add | DiffAction::Modify) {
                     writes_failed = true;
                     if diff.kind == "PluginConfig" {
-                        failed_plugins.insert(diff.id.clone());
+                        guard.plugin_failed(&diff.id);
                     }
                 } else if diff.kind == "Proxy" {
                     failed_proxy_deletions.insert(diff.id.clone());
@@ -2578,107 +2631,52 @@ fn withhold_after_stale_plan(diff: &ResourceDiff, first: &str, result: &mut Appl
     result.errors.push(message);
 }
 
-fn proxy_has_failed_plugin(proxy: &Proxy, failed_plugins: &BTreeSet<String>) -> bool {
-    proxy
-        .plugins
-        .iter()
-        .any(|association| failed_plugins.contains(&association.plugin_config_id))
+/// A proxy write that was not sent; `reason` is
+/// [`RouteGuard::failed_dependencies`].
+fn proxy_write_withheld(reason: &str) -> crate::error::Error {
+    crate::error::Error::Config(format!("proxy write not attempted because {reason}"))
 }
 
-/// The referenced PluginConfig ids whose write failed, sorted and deduplicated.
-fn failed_plugin_references<'a>(
-    proxy: &'a Proxy,
-    failed_plugins: &BTreeSet<String>,
-) -> BTreeSet<&'a str> {
-    proxy
-        .plugins
-        .iter()
-        .map(|association| association.plugin_config_id.as_str())
-        .filter(|id| failed_plugins.contains(*id))
-        .collect()
-}
-
-fn failed_plugin_dependency(
-    proxy: &Proxy,
-    failed_plugins: &BTreeSet<String>,
-) -> crate::error::Error {
-    let failed = failed_plugin_references(proxy, failed_plugins)
-        .into_iter()
-        .collect::<Vec<_>>()
-        .join(", ");
-    crate::error::Error::Config(format!(
-        "proxy write not attempted because referenced PluginConfig {failed} failed to write"
-    ))
-}
-
-/// A proxy/scoped-plugin create group withheld from `POST /batch` because a
-/// proxy in it references a PluginConfig whose write already failed.
-struct BlockedCreateGroup {
-    message: String,
-    /// The group's new PluginConfig ids. They were never created, so any later
-    /// write that depends on them must be gated too.
-    withheld_plugins: Vec<String>,
-}
-
-/// Split the cyclic creates into their proxy/plugin dependency groups (the
-/// same components `split_batch` keeps inside one chunk). A group whose proxy
-/// references a failed plugin write is reported by name and withheld; every
-/// other group is returned for the transactional create, in diff order.
-fn partition_cyclic_creates(
-    cyclic_creates: &[ResourceDiff],
-    index: &DesiredIndex<'_>,
-    failed_plugins: &BTreeSet<String>,
-) -> (Vec<BlockedCreateGroup>, Vec<ResourceDiff>) {
-    if failed_plugins.is_empty() {
-        return (Vec::new(), cyclic_creates.to_vec());
+/// Take the dependency groups out of `chunk` whose proxy depends on a plugin
+/// config that failed to write, and return what may still be sent.
+///
+/// A group is what `split_batch` keeps inside one request. Each withheld group
+/// is reported by name, and its plugin configs count as failed too: they were
+/// never created, so a later write that depends on them must be withheld as
+/// well.
+fn withhold_blocked_groups(
+    chunk: BatchCreate,
+    guard: &mut RouteGuard<'_>,
+    errors: &mut Vec<String>,
+) -> BatchCreate {
+    fn ids<'a>(ids: impl Iterator<Item = &'a String>) -> String {
+        ids.map(String::as_str).collect::<Vec<_>>().join(", ")
     }
-    let mut blocked = Vec::new();
-    let mut withheld = BTreeSet::new();
-    for group in http_client::batch_dependency_groups(collect_batch(cyclic_creates, index)) {
-        let failed: BTreeSet<&str> = group
-            .proxies
-            .iter()
-            .flat_map(|proxy| failed_plugin_references(proxy, failed_plugins))
-            .collect();
-        if failed.is_empty() {
+    if !guard.any_plugin_failed() {
+        return chunk;
+    }
+    let mut attempt = BatchCreate::default();
+    for group in http_client::batch_dependency_groups(chunk) {
+        let Some(reason) = guard.failed_dependencies(&group.proxies) else {
+            attempt.absorb(group);
             continue;
+        };
+        let mut message = format!(
+            "Proxy {} create: not attempted because {reason}",
+            ids(group.proxies.iter().map(|proxy| &proxy.id))
+        );
+        if !group.plugin_configs.is_empty() {
+            message.push_str(&format!(
+                "; PluginConfig {} was withheld from the same POST /batch transaction and not created",
+                ids(group.plugin_configs.iter().map(|plugin| &plugin.id))
+            ));
         }
-        let proxies = group
-            .proxies
-            .iter()
-            .map(|proxy| proxy.id.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let failed = failed.into_iter().collect::<Vec<_>>().join(", ");
-        let scoped = group
-            .plugin_configs
-            .iter()
-            .map(|plugin| plugin.id.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        blocked.push(BlockedCreateGroup {
-            message: format!(
-                "Proxy {proxies} create: not attempted because referenced PluginConfig {failed} failed to write; its new scoped PluginConfig {scoped} was withheld from the same POST /batch transaction and not created"
-            ),
-            withheld_plugins: group
-                .plugin_configs
-                .iter()
-                .map(|plugin| plugin.id.clone())
-                .collect(),
-        });
-        for proxy in &group.proxies {
-            withheld.insert(state_key(&proxy.namespace, "Proxy", &proxy.id));
-        }
+        errors.push(message);
         for plugin in &group.plugin_configs {
-            withheld.insert(state_key(&plugin.namespace, "PluginConfig", &plugin.id));
+            guard.plugin_failed(&plugin.id);
         }
     }
-    let attempt = cyclic_creates
-        .iter()
-        .filter(|diff| !withheld.contains(&state_key(&diff.namespace, &diff.kind, &diff.id)))
-        .cloned()
-        .collect();
-    (blocked, attempt)
+    attempt
 }
 
 /// Update a proxy whose associations this run's own plugin writes rewrote.
@@ -4536,23 +4534,36 @@ pub fn format_prune_percentage(delete_count: usize, denominator: usize) -> Strin
 /// per-resource creates. An ambiguous transport/5xx/timeout outcome is never
 /// replayed: an authoritative backup must prove the entire exact chunk live,
 /// otherwise the run stops for reconciliation.
+///
+/// `guard` carries the plugin configs that already failed and gains the ones
+/// that fail here, so a later chunk or single create never publishes a proxy
+/// that depends on one of them.
 async fn try_batch_create(
     diffs: &[ResourceDiff],
     index: &DesiredIndex<'_>,
     client: &AdminClient,
     namespace: &str,
+    guard: &mut RouteGuard<'_>,
 ) -> crate::error::Result<Option<ApplyResult>> {
     let batch = collect_batch(diffs, index);
     if batch.is_empty() {
         return Ok(Some(ApplyResult::default()));
     }
 
-    let total = batch.len();
-    let chunks = http_client::split_batch(batch, BATCH_MAX_BODY_BYTES)?;
+    let mut chunks = http_client::split_batch(batch, BATCH_MAX_BODY_BYTES)?;
     let mut result = ApplyResult::default();
     let mut replay_from: Option<usize> = None;
 
-    for (position, chunk) in chunks.iter().enumerate() {
+    for position in 0..chunks.len() {
+        chunks[position] = withhold_blocked_groups(
+            std::mem::take(&mut chunks[position]),
+            guard,
+            &mut result.errors,
+        );
+        let chunk = &chunks[position];
+        if chunk.is_empty() {
+            continue;
+        }
         match client.post_batch(chunk, namespace).await {
             Ok(Some(_counts)) => {
                 // post_batch verified the status and every per-kind count.
@@ -4577,7 +4588,7 @@ async fn try_batch_create(
                      creating the remaining {} resource(s) individually.",
                     safe(namespace),
                     result.created,
-                    total.saturating_sub(result.created),
+                    resources_in(&chunks[position..]),
                 );
                 replay_from = Some(position);
                 break;
@@ -4597,7 +4608,7 @@ async fn try_batch_create(
                     safe(namespace),
                     position + 1,
                     safe_line(&e),
-                    total.saturating_sub(result.created),
+                    resources_in(&chunks[position..]),
                 );
                 replay_from = Some(position);
                 break;
@@ -4673,6 +4684,9 @@ async fn try_batch_create(
                     // not commit. That is an ordinary failure — report the
                     // chunk, keep going, retry it next run.
                     LiveMatch::Absent => {
+                        for plugin in &chunk.plugin_configs {
+                            guard.plugin_failed(&plugin.id);
+                        }
                         result.errors.push(format!(
                             "POST /batch chunk {} ({} resource(s)) returned `{original}`, and an authoritative (non-cached) backup proves none of them are live, so the transaction did not commit. Nothing was replayed; the next run recreates them.",
                             position + 1,
@@ -4704,10 +4718,14 @@ async fn try_batch_create(
     }
 
     if let Some(start) = replay_from {
-        create_individually(&chunks[start..], client, namespace, &mut result).await;
+        create_individually(&chunks[start..], client, namespace, guard, &mut result).await;
     }
 
     Ok(Some(result))
+}
+
+fn resources_in(chunks: &[BatchCreate]) -> usize {
+    chunks.iter().map(BatchCreate::len).sum()
 }
 
 fn batch_rejection_allows_replay(error: &crate::error::Error) -> bool {
@@ -4772,11 +4790,7 @@ fn note_unattempted_chunks(
     namespace: &str,
     result: &mut ApplyResult,
 ) {
-    let remaining: usize = chunks
-        .iter()
-        .skip(next_position)
-        .map(BatchCreate::len)
-        .sum();
+    let remaining = resources_in(chunks.get(next_position..).unwrap_or_default());
     if remaining == 0 {
         return;
     }
@@ -4927,9 +4941,9 @@ async fn create_individually(
     chunks: &[BatchCreate],
     client: &AdminClient,
     namespace: &str,
+    guard: &mut RouteGuard<'_>,
     result: &mut ApplyResult,
 ) {
-    let mut failed_plugins = BTreeSet::new();
     for chunk in chunks {
         let cycles = batch_cycle_proxy_ids(chunk);
         for id in &cycles {
@@ -4964,14 +4978,14 @@ async fn create_individually(
         }
         for pc in &chunk.plugin_configs {
             if deferred_plugins.contains(pc.id.as_str()) {
-                failed_plugins.insert(pc.id.clone());
+                guard.plugin_failed(&pc.id);
                 continue;
             }
             let outcome =
                 create_with_reconciliation(client, namespace, CreateResource::PluginConfig(pc))
                     .await;
             if outcome.is_err() {
-                failed_plugins.insert(pc.id.clone());
+                guard.plugin_failed(&pc.id);
             }
             record_create(result, outcome, "PluginConfig", &pc.id, namespace);
             if result.fatal_error.is_some() {
@@ -4982,10 +4996,11 @@ async fn create_individually(
             if cycles.contains(p.id.as_str()) {
                 continue;
             }
-            let outcome = if proxy_has_failed_plugin(p, &failed_plugins) {
-                Err(failed_plugin_dependency(p, &failed_plugins))
-            } else {
-                create_with_reconciliation(client, namespace, CreateResource::Proxy(p)).await
+            let outcome = match guard.failed_dependencies([p]) {
+                Some(reason) => Err(proxy_write_withheld(&reason)),
+                None => {
+                    create_with_reconciliation(client, namespace, CreateResource::Proxy(p)).await
+                }
             };
             record_create(result, outcome, "Proxy", &p.id, namespace);
             if result.fatal_error.is_some() {

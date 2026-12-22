@@ -304,6 +304,21 @@ pub fn is_ai_plugin(plugin_name: &str) -> bool {
     category(plugin_name) == Some(Ai)
 }
 
+/// Can this plugin refuse a request, so that a route served without it lets
+/// through callers it would have stopped?
+///
+/// Counts every authentication, authorization, security, traffic and AI
+/// built-in, the GraphQL query-cost limiter, and every custom plugin, whose
+/// behaviour is not visible here. `cors` does not count: it grants browsers
+/// access, so a route without it grants less. Telemetry and transformation
+/// plugins do not count either.
+pub fn guards_requests(plugin_name: &str) -> bool {
+    if RATE_LIMIT_PLUGIN_NAMES.contains(&plugin_name) {
+        return true;
+    }
+    plugin_name != "cors" && !matches!(category(plugin_name), Some(Observability | Transform))
+}
+
 /// Does this plugin emit per-request telemetry?
 pub fn is_observability_plugin(plugin_name: &str) -> bool {
     OBSERVABILITY_PLUGIN_NAMES.contains(&plugin_name)
@@ -407,8 +422,14 @@ pub struct EnabledPlugins<'a> {
 
 impl<'a> EnabledPlugins<'a> {
     pub fn new(config: &'a GatewayConfig) -> Self {
+        Self::from_plugins(&config.plugin_configs)
+    }
+
+    /// The enabled ones among `plugins`, for a caller whose plugin configs are
+    /// not one document (incremental apply tracks a half-written gateway).
+    pub fn from_plugins(plugins: impl IntoIterator<Item = &'a PluginConfig>) -> Self {
         let mut by_namespace: HashMap<&'a str, Vec<&'a PluginConfig>> = HashMap::new();
-        for plugin in config.plugin_configs.iter().filter(|plugin| plugin.enabled) {
+        for plugin in plugins.into_iter().filter(|plugin| plugin.enabled) {
             by_namespace
                 .entry(plugin.namespace.as_str())
                 .or_default()
@@ -668,6 +689,19 @@ pub struct AuthAllowlist {
     /// Declared `supported_protocols()` of custom authenticators, keyed by
     /// trimmed name.
     custom_protocols: BTreeMap<String, Vec<PluginProtocol>>,
+}
+
+/// The built-in authenticators, as in a repository without a policy file.
+impl Default for AuthAllowlist {
+    fn default() -> Self {
+        Self {
+            names: AUTH_PLUGIN_NAMES
+                .iter()
+                .map(|name| name.to_string())
+                .collect(),
+            custom_protocols: BTreeMap::new(),
+        }
+    }
 }
 
 impl AuthAllowlist {

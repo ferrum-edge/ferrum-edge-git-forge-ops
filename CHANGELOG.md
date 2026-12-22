@@ -28,6 +28,24 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   macOS and Linux ARM64 builds are never in the Linux x86_64 allowlist. Before
   this, any executable passed both validator checks.
 
+- Incremental apply now accounts for `global` plugin configs when it orders and
+  withholds writes. A proxy is not created or updated when an enabled `global`
+  plugin that covers it and can refuse requests (authentication,
+  authorization, security, traffic, AI or custom) failed to write; this
+  includes later `POST /batch` chunks and the individual creates after a
+  rejected batch. Before this, only plugin configs the proxy lists were
+  checked, and no proxy lists a `global` one. Batches send `global` configs
+  before any proxy, plugin config creates go before updates, and a `global`
+  config is kept while a proxy it covers could not be deleted.
+  **Upgrade note:** a change that takes such a plugin off a live proxy with one
+  write and restores it with a later one, for example `global` to
+  `proxy_group` under the same id, is now refused before anything in that
+  namespace is written. `plan` reports it and exits 1 (JSON
+  `unprotected_transitions`), and the PR review says apply is blocked. Declare
+  the replacement under a new plugin config id, attach it and remove the old
+  config in the same change, or use `full_replace`. See "Guarded routes" in
+  `docs/apply.md`.
+
 - A create or `POST /batch` that Ferrum Edge refuses because its config
   database is unavailable (`503` with `failure_class: connectivity` and no
   other marker, from its admin write gate) is no longer an ambiguous mutation

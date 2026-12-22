@@ -2029,7 +2029,7 @@ fn review_validates_gateway_and_mesh_before_reporting_passed() {
             None,
             &[],
             &[],
-            false,
+            false, &Default::default(),
         );
         assert_eq!(
             comment.contains("Validation: PASSED"),

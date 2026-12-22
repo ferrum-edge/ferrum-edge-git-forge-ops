@@ -125,7 +125,10 @@ and prints an `=== Apply Blockers ===` section for:
   in any run, or unset/blank in an environment-bound run
   (`probe-consumer-allowlist`, a repository administrator's fix);
 - a live comparison finding declarations that collide with API-spec-owned
-  rows.
+  rows;
+- a live comparison finding a change that incremental apply cannot make
+  without leaving a proxy unguarded between two writes
+  ([Guarded routes](apply.md#guarded-routes)).
 
 Warnings never block. Gates that need a live gateway (the large-prune
 threshold, a cached backup, per-resource write failures) cannot be decided by
@@ -134,7 +137,8 @@ without a PR every blocker stands.
 
 `review` computes the same verdict and always shows it, but exits `0` by
 default. `review --fail-on-blockers` (or
-`GITFORGEOPS_REVIEW_FAIL_ON_BLOCKERS=true`) makes it exit `1` on blockers
+`GITFORGEOPS_REVIEW_FAIL_ON_BLOCKERS=true`) makes it exit `1` on every blocker
+above except the two that need the live comparison
 (without a credential bundle, `alloc=require` slots are left to `apply`, as
 the verdict says);
 `--require-live` makes it exit non-zero when the live comparison or the PR

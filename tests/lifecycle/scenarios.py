@@ -708,6 +708,7 @@ def scenario_partial_failure_recovery(harness: Harness) -> str:
             evidence = [
                 _cached_backup_blocks_every_write(harness, proxy),
                 _refused_write_keeps_completed_work(harness, proxy),
+                _refused_global_guard_withholds_its_routes(harness, proxy),
                 _committed_create_answered_500_is_adopted(harness, proxy),
                 _dropped_batch_is_verified_not_replayed(harness, proxy),
                 _foreign_row_behind_a_dropped_create_stops_the_run(harness, proxy),
@@ -720,6 +721,7 @@ def scenario_partial_failure_recovery(harness: Harness) -> str:
         # requires, and the suite is already failed.
         for name in CASE_UPSTREAMS:
             harness.remove(f"resources/{NAMESPACE}/upstreams/{name}.yaml")
+        harness.remove(GUARD_FILE)
     # Every injected failure ends in the same place: the gateway holds exactly
     # what the repository declares, recovered by an ordinary re-run.
     ensure_deployed(harness)
@@ -729,6 +731,8 @@ def scenario_partial_failure_recovery(harness: Harness) -> str:
 
 # The upstream files the cases add beside the seeded tree.
 CASE_UPSTREAMS = ("retired", "shipping", "inventory", "catalog", "pricing", "billing")
+# The global plugin config one case adds.
+GUARD_FILE = f"resources/{NAMESPACE}/plugins/body-limit.yaml"
 
 
 def _through(proxy: fault_proxy.FaultProxy) -> dict[str, str]:
@@ -919,6 +923,67 @@ def _refused_write_keeps_completed_work(harness: Harness, proxy) -> str:
         "a refused write kept and recorded the independent writes that succeeded, "
         "deferred the namespace's delete with its ownership intact, and the re-run "
         "finished both"
+    )
+
+
+def _body_limit(scope: str) -> str:
+    return f"""
+        kind: PluginConfig
+        spec:
+          id: "body-limit"
+          plugin_name: "request_size_limiting"
+          scope: {scope}
+          enabled: true
+          config:
+            max_bytes: 1048576
+        """
+
+
+def _refused_global_guard_withholds_its_routes(harness: Harness, proxy) -> str:
+    # No proxy lists a global plugin config, so nothing in the proxy's own row
+    # says that it depends on this one.
+    ensure_deployed(harness)
+    harness.write(GUARD_FILE, _body_limit("global"))
+    edit_resource(harness, "proxies/orders.yaml", 'name: "Orders API"', 'name: "Orders API (guarded)"')
+    fault = proxy.inject(
+        fault_proxy.Fault("POST", r"/plugins/config", fault_proxy.REJECT, times=None)
+    )
+    failed, seen = _faulted_apply(harness, proxy, fault, "refused global plugin POST", expect=None)
+    _expect_sent(seen, "PUT", r"/proxies/orders-proxy", 0, "the global plugin guarding it failed")
+    if failed.returncode == 0:
+        raise ScenarioFailure(f"apply reported success over a refused write\n{failed.stdout}")
+    if _name(harness, "/proxies/orders-proxy") != "Orders API":
+        raise ScenarioFailure("a proxy was written without the global plugin that guards it")
+
+    harness.run("apply", "--auto-approve")
+    if _name(harness, "/proxies/orders-proxy") != "Orders API (guarded)":
+        raise ScenarioFailure("the re-run did not apply the withheld proxy write")
+
+    # Narrowing the live row in place takes the plugin off the proxy until the
+    # proxy write attaches it again.
+    harness.write(GUARD_FILE, _body_limit("proxy_group"))
+    edit_resource(
+        harness,
+        "proxies/orders.yaml",
+        "strip_listen_path: true",
+        "strip_listen_path: true\n  plugins:\n    - plugin_config_id: body-limit",
+    )
+    planned = harness.run("plan", expect=1)
+    if "new PluginConfig id" not in planned.stdout + planned.stderr:
+        raise ScenarioFailure(f"plan did not name the in-place change\n{planned.stdout}")
+    refused = harness.run("apply", "--auto-approve", expect=None)
+    if refused.returncode == 0:
+        raise ScenarioFailure(f"apply accepted the in-place change\n{refused.stdout}")
+    if (_row(harness, "/plugins/config/body-limit") or {}).get("scope") != "global":
+        raise ScenarioFailure("a refused namespace was written")
+
+    harness.remove(GUARD_FILE)
+    ensure_deployed(harness)
+    if _row(harness, "/plugins/config/body-limit") is not None:
+        raise ScenarioFailure("removing the global plugin's file did not delete it")
+    return (
+        "a refused global plugin withheld the proxy it guards, and an in-place "
+        "narrowing of it was refused before any write"
     )
 
 
