@@ -159,6 +159,7 @@ fn review_terminal_output_neutralizes_fenced_workflow_commands() {
         &[],
         &[],
         false,
+        &Default::default(),
     );
 
     // The published comment keeps the validator's text verbatim inside its
