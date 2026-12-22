@@ -82,6 +82,9 @@ EPOCH_ENTRY = re.compile(
 )
 # The mirror the stage fetches from, e.g. "https://deb.debian.org/debian/".
 MIRROR = re.compile(r'"(?P<mirror>https://[^"]*?)\$pool/\$file"')
+# Where a reintroduced package stage should fetch from. The dated archive keeps
+# superseded versions, so a pin does not fail on a 404 after a later update.
+SNAPSHOT_MIRROR = "https://snapshot.debian.org/archive/debian-security/<YYYYMMDDTHHMMSSZ>/"
 # The builder copies its Git and every library it links into this directory.
 OVERRIDE_GIT_COPY = "/opt/override-git"
 # The dated review of those libraries' open Debian advisories. A Dockerfile
@@ -655,12 +658,19 @@ def render(report: Report) -> str:
             ]
         else:
             lines += [
+                "If the current base tag's installed package metadata has the fix on",
+                "**every** architecture, repin the runtime `FROM` to that digest.",
+                "Otherwise:",
+                "",
                 "Reintroduce the reviewed `runtime-security-updates` builder stage:",
-                "pin each affected package by exact version and SHA-256 from its",
-                "immutable pool path for **every** architecture, `COPY` the verified",
+                "pin each affected package by exact version and the SHA-256 in Debian's",
+                "signed package index for **every** architecture, `COPY` the verified",
                 "`.deb` files into the runtime, and `dpkg --install` them before the",
-                "`dpkg --purge` step. Do not reach for `apt` in the image: the release",
-                "stages are required to build from reviewed digests only.",
+                "`dpkg --purge` step. Fetch them from a dated URL such as",
+                f"`{SNAPSHOT_MIRROR}$pool/$file`:",
+                "deb.debian.org drops a version once a newer one supersedes it. Do not",
+                "reach for `apt` in the image: the release stages are required to build",
+                "from reviewed digests only.",
                 "",
             ]
 
