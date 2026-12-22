@@ -28,6 +28,24 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   macOS and Linux ARM64 builds are never in the Linux x86_64 allowlist. Before
   this, any executable passed both validator checks.
 
+- Incremental apply now accounts for `global` plugin configs when it orders and
+  withholds writes. A proxy is not created or updated when an enabled `global`
+  plugin that covers it and can refuse requests (authentication,
+  authorization, security, traffic, AI or custom) failed to write; this
+  includes later `POST /batch` chunks and the individual creates after a
+  rejected batch. Before this, only plugin configs the proxy lists were
+  checked, and no proxy lists a `global` one. Batches send `global` configs
+  before any proxy, plugin config creates go before updates, and a `global`
+  config is kept while a proxy it covers could not be deleted.
+  **Upgrade note:** a change that takes such a plugin off a live proxy with one
+  write and restores it with a later one, for example `global` to
+  `proxy_group` under the same id, is now refused before anything in that
+  namespace is written. `plan` reports it and exits 1 (JSON
+  `unprotected_transitions`), and the PR review says apply is blocked. Declare
+  the replacement under a new plugin config id, attach it and remove the old
+  config in the same change, or use `full_replace`. See "Guarded routes" in
+  `docs/apply.md`.
+
 - A create or `POST /batch` that Ferrum Edge refuses because its config
   database is unavailable (`503` with `failure_class: connectivity` and no
   other marker, from its admin write gate) is no longer an ambiguous mutation
@@ -38,6 +56,27 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   verification backup read, which usually failed or came back cached during
   the same outage, and the run stopped as an ambiguous mutation asking for
   `gitforgeops diff`.
+
+- `require_auth_plugin`, `require_ai_guardrails`, the security audit and
+  breaking-change detection now read a plugin's own settings, not only its name
+  and trigger.
+  - An authenticator that lets a request through without an identity no longer
+    counts as authentication: `jwks_auth` with `allow_missing_token: true`, and
+    `soap_ws_security` with none of `username_token`, `x509_signature` and
+    `saml` enabled. A second authenticator that runs on every request still
+    covers the proxy. Changing a live authenticator to such a setting is
+    reported as breaking.
+  - A guardrail no longer counts when it is switched off (`config.enabled:
+    false`), when `ai_semantic_firewall` has no active rule that rejects (for
+    example `default_action: warn`), or with `streaming.enforcement: detect`,
+    `streaming.on_hold_timeout: forward`, `unknown_shape_action: allow` or a
+    `tools."*"` action of `allow` or `dry_run`.
+  - The security audit reports an AI guardrail that never refuses as an error,
+    as it already did for `mode: dry_run`.
+
+  **Upgrade note:** a repository that uses one of these settings can start to
+  fail `plan` and `apply`. Remove the setting, or attach an authenticator or
+  guardrail that enforces.
 
 - A `full_replace` restore that Ferrum Edge aborts over undecodable stored
   data now names the row to repair (#861). When Edge's `restore_errors` holds
@@ -151,6 +190,15 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   installs `libc6` and `libc-bin` `2.41-12+deb13u6` from the Debian security
   pool, pinned by version and SHA-256 like the other runtime security updates.
   The pinned `debian:trixie-slim` base still carries `2.41-12+deb13u5`.
+- Repin the runtime base to the `debian:trixie-slim` digest `faa19aad…` and
+  remove the package stage that installed `libzstd1`, `login.defs`, `passwd`,
+  `libc6` and `libc-bin` on top of the old one. The new base ships each reviewed
+  fix on amd64 and arm64, and the newer shadow `1:4.17.5-0+deb13u1`
+  (CVE-2026-150246, HIGH). Debian had deleted the superseded `passwd`
+  `4.17.4-2+deb13u1` files, so every image build failed with a 404; the build no
+  longer downloads Debian packages. The base image pin canary's report now says
+  to check for a newer base first, and to fetch any future package pin from a
+  dated snapshot.debian.org URL, which keeps superseded versions.
 - Switch `.github/workflows/{rust-ci,security,edge-main-drift}.yml` from
   `taiki-e/install-action` v2.90.13 (`b581dad`) to the staged v2.91.2 commit
   (`796b71f`), retire v2.90.13 from `CARGO_AUDIT_ACTIONS` and add it to the

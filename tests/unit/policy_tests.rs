@@ -2327,6 +2327,18 @@ fn global_plugin(id: &str, name: &str) -> PluginConfig {
     catalog_plugin(id, name, PluginScope::Global, None, serde_json::json!({}))
 }
 
+/// A `soap_ws_security` that checks who sent the message. The gateway leaves
+/// every identity check off by default.
+fn soap_plugin(id: &str) -> PluginConfig {
+    catalog_plugin(
+        id,
+        "soap_ws_security",
+        PluginScope::Global,
+        None,
+        serde_json::json!({"username_token": {"enabled": true}}),
+    )
+}
+
 fn group_plugin(id: &str, name: &str) -> PluginConfig {
     catalog_plugin(
         id,
@@ -2561,7 +2573,7 @@ fn require_auth_plugin_requires_an_authenticator_for_every_http_family_protocol(
 
     let soap_only = GatewayConfig {
         proxies: vec![proxy("api", BackendScheme::Https, 30_000, true)],
-        plugin_configs: vec![global_plugin("soap-1", "soap_ws_security")],
+        plugin_configs: vec![soap_plugin("soap-1")],
         ..Default::default()
     };
     let findings = evaluate_policies(&soap_only, &policies);
@@ -2580,13 +2592,174 @@ fn require_auth_plugin_requires_an_authenticator_for_every_http_family_protocol(
     // Adding an authenticator that runs on gRPC and WebSocket closes the gap.
     let with_jwt = GatewayConfig {
         proxies: vec![proxy("api", BackendScheme::Https, 30_000, true)],
-        plugin_configs: vec![
-            global_plugin("soap-1", "soap_ws_security"),
-            global_plugin("jwt-1", "jwt_auth"),
-        ],
+        plugin_configs: vec![soap_plugin("soap-1"), global_plugin("jwt-1", "jwt_auth")],
         ..Default::default()
     };
     assert!(auth_findings(&with_jwt, &policies).is_empty());
+}
+
+/// A `jwks_auth` that forwards a request carrying no token.
+fn optional_token_plugin(id: &str) -> PluginConfig {
+    catalog_plugin(
+        id,
+        "jwks_auth",
+        PluginScope::Global,
+        None,
+        serde_json::json!({"allow_missing_token": true}),
+    )
+}
+
+#[test]
+fn require_auth_plugin_reads_whether_a_missing_token_is_allowed() {
+    let policies = require_auth_policies(None);
+    let with = |plugins: Vec<PluginConfig>| GatewayConfig {
+        proxies: vec![proxy("api", BackendScheme::Https, 30_000, true)],
+        plugin_configs: plugins,
+        ..Default::default()
+    };
+
+    let findings = evaluate_policies(&with(vec![optional_token_plugin("jwks-1")]), &policies);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(findings[0].is_blocking(), "{findings:?}");
+    assert!(
+        findings[0]
+            .message
+            .contains("jwks_auth (jwks-1) with allow_missing_token: true"),
+        "{findings:?}"
+    );
+    let remediation = findings[0].remediation.as_deref().unwrap_or_default();
+    assert!(remediation.contains("allow_missing_token"), "{remediation}");
+    assert!(gitforgeops::verdict::policy_blocker(&findings).is_some());
+
+    // The default, spelled out or not, refuses a request without a token.
+    for config in [
+        serde_json::json!({}),
+        serde_json::json!({"allow_missing_token": false}),
+    ] {
+        let strict = catalog_plugin("jwks-1", "jwks_auth", PluginScope::Global, None, config);
+        assert!(auth_findings(&with(vec![strict]), &policies).is_empty());
+    }
+
+    // The gateway forwards such a request only when no other authenticator
+    // applies to it, so a second one on every protocol covers the proxy.
+    let paired = with(vec![
+        optional_token_plugin("jwks-1"),
+        global_plugin("key-1", "key_auth"),
+    ]);
+    assert!(auth_findings(&paired, &policies).is_empty());
+
+    // One that applies to some requests only does not.
+    let conditional = with_trigger(
+        global_plugin("key-1", "key_auth"),
+        serde_json::json!({"match": {"path": {"prefix": ["/private"]}}}),
+    );
+    let findings = auth_findings(
+        &with(vec![optional_token_plugin("jwks-1"), conditional]),
+        &policies,
+    );
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(
+        findings[0].contains("jwks_auth (jwks-1)") && findings[0].contains("key_auth (key-1)"),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn require_auth_plugin_rejects_a_scoped_replacement_that_allows_a_missing_token() {
+    let policies = require_auth_policies(None);
+    let mut scoped = optional_token_plugin("jwks-api");
+    scoped.scope = PluginScope::Proxy;
+    scoped.proxy_id = Some("api".to_string());
+    let api = proxy("api", BackendScheme::Https, 30_000, true);
+    let cfg = GatewayConfig {
+        proxies: vec![
+            attach(api, &["jwks-api"]),
+            proxy("other", BackendScheme::Https, 30_000, true),
+        ],
+        plugin_configs: vec![global_plugin("jwks-global", "jwks_auth"), scoped],
+        ..Default::default()
+    };
+    let findings = evaluate_policies(&cfg, &policies);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].id, "api");
+    assert!(
+        findings[0].message.contains("jwks_auth (jwks-api)"),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn conditional_auth_exemption_does_not_cover_an_optional_token() {
+    let mut policies = require_auth_policies(None);
+    policies
+        .policies
+        .require_auth_plugin
+        .conditional_auth_exemptions = vec!["ferrum/api".to_string()];
+    let private_only = serde_json::json!({"match": {"path": {"prefix": ["/private"]}}});
+    for plugin in [
+        optional_token_plugin("jwks-1"),
+        with_trigger(optional_token_plugin("jwks-1"), private_only),
+    ] {
+        let cfg = GatewayConfig {
+            proxies: vec![proxy("api", BackendScheme::Https, 30_000, true)],
+            plugin_configs: vec![plugin],
+            ..Default::default()
+        };
+        let findings = evaluate_policies(&cfg, &policies);
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.kind == "Proxy" && finding.is_blocking()),
+            "{findings:?}"
+        );
+    }
+}
+
+#[test]
+fn require_auth_plugin_needs_an_identity_check_on_soap_ws_security() {
+    let policies = require_auth_policies(None);
+    let findings_for = |config: serde_json::Value| {
+        let cfg = GatewayConfig {
+            proxies: vec![proxy("api", BackendScheme::Https, 30_000, true)],
+            plugin_configs: vec![catalog_plugin(
+                "soap-1",
+                "soap_ws_security",
+                PluginScope::Global,
+                None,
+                config,
+            )],
+            ..Default::default()
+        };
+        auth_findings(&cfg, &policies)
+    };
+
+    // Timestamp validation says nothing about who sent the message.
+    for config in [
+        serde_json::json!({"timestamp": {"require": true}}),
+        serde_json::json!({"username_token": {"enabled": false}}),
+    ] {
+        let findings = findings_for(config);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(
+            findings[0].contains(
+                "soap_ws_security (soap-1) with no enabled username_token, x509_signature or saml check"
+            ),
+            "{findings:?}"
+        );
+    }
+
+    // Any identity check covers plain HTTP; only the other protocols remain.
+    for check in ["username_token", "x509_signature", "saml"] {
+        let mut config = serde_json::json!({});
+        config[check] = serde_json::json!({"enabled": true});
+        let findings = findings_for(config);
+        assert_eq!(findings.len(), 1, "{check}: {findings:?}");
+        assert!(
+            findings[0].contains("gRPC, WebSocket requests")
+                && !findings[0].contains("without an identity"),
+            "{check}: {findings:?}"
+        );
+    }
 }
 
 #[test]
@@ -3052,7 +3225,7 @@ fn conditional_auth_exemption_accepts_mixed_unconditional_and_conditional_protoc
     );
     let cfg = GatewayConfig {
         proxies: vec![proxy("api", BackendScheme::Https, 30_000, true)],
-        plugin_configs: vec![global_plugin("soap-1", "soap_ws_security"), conditional],
+        plugin_configs: vec![soap_plugin("soap-1"), conditional],
         ..Default::default()
     };
 
@@ -3186,7 +3359,7 @@ fn require_auth_plugin_accepts_conditional_authenticators_beside_an_unconditiona
     // unconditional HTTP-only one leaves.
     let soap = GatewayConfig {
         proxies: vec![proxy("api", BackendScheme::Https, 30_000, true)],
-        plugin_configs: vec![conditional, global_plugin("soap-1", "soap_ws_security")],
+        plugin_configs: vec![conditional, soap_plugin("soap-1")],
         ..Default::default()
     };
     let findings = auth_findings(&soap, &policies);
@@ -4476,6 +4649,189 @@ fn require_ai_guardrails_groups_observing_guardrails_into_one_finding() {
     assert!(findings[0].message.contains("on_error: warn"));
     assert!(findings[0].message.contains("ai_prompt_shield"));
     assert!(findings[0].message.contains("ai_semantic_firewall"));
+}
+
+fn guardrail_findings(guardrails: &[(&str, serde_json::Value)]) -> Vec<String> {
+    let mut plugin_configs = vec![global_plugin("mcp-1", "mcp_gateway")];
+    for (index, (name, config)) in guardrails.iter().enumerate() {
+        plugin_configs.push(catalog_plugin(
+            &format!("guard-{index}"),
+            name,
+            PluginScope::Global,
+            None,
+            config.clone(),
+        ));
+    }
+    let cfg = GatewayConfig {
+        proxies: vec![proxy("llm", BackendScheme::Https, 30_000, true)],
+        plugin_configs,
+        ..Default::default()
+    };
+    let mut policies = ai_policies();
+    policies
+        .policies
+        .require_ai_guardrails
+        .guardrail_plugin_names = vec![
+        "ai_prompt_shield".to_string(),
+        "ai_semantic_firewall".to_string(),
+        "ai_tool_governor".to_string(),
+    ];
+    evaluate_policies(&cfg, &policies)
+        .into_iter()
+        .map(|finding| finding.message)
+        .collect()
+}
+
+#[test]
+fn require_ai_guardrails_reads_every_setting_that_stops_a_refusal() {
+    let topic = |action: &str| serde_json::json!({"id": "t", "examples": ["x"], "action": action});
+    let cases = [
+        (
+            "ai_semantic_firewall",
+            serde_json::json!({"enabled": false}),
+            "config.enabled: false",
+        ),
+        (
+            "ai_tool_governor",
+            serde_json::json!({"enabled": false}),
+            "config.enabled: false",
+        ),
+        (
+            "ai_semantic_firewall",
+            serde_json::json!({"default_action": "warn"}),
+            "default_action: warn",
+        ),
+        (
+            "ai_semantic_firewall",
+            serde_json::json!({"default_action": "warn", "deny_topics": [topic("warn")]}),
+            "default_action: warn",
+        ),
+        (
+            "ai_semantic_firewall",
+            serde_json::json!({"builtins": {}, "custom_rules": [topic("warn")]}),
+            "no active rule that rejects",
+        ),
+        (
+            "ai_semantic_firewall",
+            serde_json::json!({
+                "builtins": {"jailbreak": false},
+                "allow_topics": [
+                    {"id": "t", "examples": ["x"], "action_on_no_match": "warn"}
+                ]
+            }),
+            "no active rule that rejects",
+        ),
+        (
+            "ai_semantic_firewall",
+            serde_json::json!({"inspect": {"request": false, "response": false}}),
+            "no active rule that rejects",
+        ),
+        (
+            // The one enabled pack inspects requests, which are not inspected.
+            "ai_semantic_firewall",
+            serde_json::json!({
+                "inspect": {"request": false},
+                "builtins": {"prompt_injection": true}
+            }),
+            "no active rule that rejects",
+        ),
+        (
+            "ai_semantic_firewall",
+            serde_json::json!({
+                "streaming_response": "inspect",
+                "streaming": {"enforcement": "detect"}
+            }),
+            "streaming.enforcement: detect",
+        ),
+        (
+            "ai_semantic_firewall",
+            serde_json::json!({
+                "streaming_response": "inspect",
+                "streaming": {"max_hold_ms": 500, "on_hold_timeout": "forward"}
+            }),
+            "streaming.on_hold_timeout: forward",
+        ),
+        (
+            "ai_semantic_firewall",
+            serde_json::json!({"streaming_response": "skip"}),
+            "streaming_response: skip",
+        ),
+        (
+            "ai_semantic_firewall",
+            serde_json::json!({"on_error": "allow"}),
+            "on_error: allow",
+        ),
+        (
+            "ai_semantic_firewall",
+            serde_json::json!({"fail_on_uninspectable_body": false}),
+            "fail_on_uninspectable_body: false",
+        ),
+        (
+            "ai_prompt_shield",
+            serde_json::json!({"action": "warn"}),
+            "action: warn",
+        ),
+        (
+            "ai_tool_governor",
+            serde_json::json!({"unknown_shape_action": "allow"}),
+            "unknown_shape_action: allow",
+        ),
+        (
+            "ai_tool_governor",
+            serde_json::json!({"tools": {"*": {"action": "dry_run"}}}),
+            "tools.*.action: dry_run",
+        ),
+        (
+            "ai_tool_governor",
+            serde_json::json!({"default_action": "allow"}),
+            "default_action: allow",
+        ),
+        (
+            "ai_tool_governor",
+            serde_json::json!({"approval": {"fail_on_error": "warn"}}),
+            "approval.fail_on_error: warn",
+        ),
+    ];
+    for (name, config, setting) in cases {
+        let findings = guardrail_findings(&[(name, config.clone())]);
+        assert_eq!(findings.len(), 1, "{name} {config}: {findings:?}");
+        assert!(
+            findings[0].contains(&format!("{name} plugin guard-0 has"))
+                && findings[0].contains(setting),
+            "{name} {config}: {findings:?}"
+        );
+
+        // An enforcing guardrail beside it still satisfies the requirement.
+        let findings = guardrail_findings(&[
+            (name, config.clone()),
+            ("ai_prompt_shield", serde_json::json!({"action": "redact"})),
+        ]);
+        assert!(findings.is_empty(), "{name} {config}: {findings:?}");
+    }
+}
+
+#[test]
+fn require_ai_guardrails_accepts_a_firewall_with_a_rejecting_rule() {
+    let rejecting = serde_json::json!({"id": "t", "examples": ["x"], "action": "reject"});
+    for config in [
+        serde_json::json!({}),
+        serde_json::json!({"enabled": true, "default_action": "reject"}),
+        serde_json::json!({"builtins": {"jailbreak": {"examples": ["x"]}}}),
+        serde_json::json!({"inspect": {"request": false}}),
+        serde_json::json!({"default_action": "warn", "deny_topics": [rejecting]}),
+        serde_json::json!({"default_action": "warn", "custom_rules": [rejecting]}),
+        serde_json::json!({
+            "default_action": "warn",
+            "allow_topics": [{"id": "t", "examples": ["x"]}]
+        }),
+        serde_json::json!({
+            "streaming_response": "inspect",
+            "streaming": {"enforcement": "block"}
+        }),
+    ] {
+        let findings = guardrail_findings(&[("ai_semantic_firewall", config.clone())]);
+        assert!(findings.is_empty(), "{config}: {findings:?}");
+    }
 }
 
 #[test]

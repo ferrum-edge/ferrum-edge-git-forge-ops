@@ -912,6 +912,7 @@ fn review_comment_loses_live_private_keys() {
                 &[],
                 &[],
                 false,
+                &Default::default(),
             );
             let published = gitforgeops::display::scrub_text(&comment);
             assert!(!published.contains(&body(canary)), "{name}: {published}");
