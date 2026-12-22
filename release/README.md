@@ -1,4 +1,4 @@
-# Release baseline: GitForgeOps v1.1.0
+# Release baseline: GitForgeOps v1.2.0
 
 [`baseline.json`](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/blob/main/release/baseline.json)
 pins the GitForgeOps version and paired Ferrum Edge validator and gateway
@@ -17,70 +17,76 @@ complete automated release pipeline in
    attestations for both registry names.
 5. Automatically publishes the
    [GitHub Release](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases)
-   with the committed [release notes](notes-v1.1.0.md), exact source SHA,
+   with the committed [release notes](notes-v1.2.0.md), exact source SHA,
    multi-arch OCI image digest, lifecycle acceptance run URL, and
    `gh attestation verify` commands.
 
 No manual acceptance ceremony, manual `gh release create`, or post-release
 record-only commit is required.
 
-The current 1.x pairing is GitForgeOps v1.1.0 with Ferrum Edge v1.1.0
-(succeeding GitForgeOps v1.0.1, which paired with Ferrum Edge v1.0.1):
+The current 1.x pairing is GitForgeOps v1.2.0 with Ferrum Edge v1.1.1
+(succeeding GitForgeOps v1.1.0, which paired with Ferrum Edge v1.1.0):
 
 | Artifact | Digest |
 | --- | --- |
-| v1.1.0 Linux x86_64 binary: the approved validator and the lifecycle suite's gateway | `2a152bd2e1efc40a50246a32239237a5659a69d963c1a58aec39b0466d02de27` (SHA-256) |
-| v1.1.0 Linux aarch64 standalone gateway asset | `0c3f5716c4c965452338c606f0bca69f4ade2e2294f772e49f354b2b7101cea4` (SHA-256) |
-| v1.1.0 macOS x86_64 standalone gateway asset | `1fc7b926e6d5b6a8abd156297855bffbe600f62fe91b7a0e2d1bcbc7662d1265` (SHA-256) |
-| v1.1.0 macOS aarch64 standalone gateway asset | `4654033ab8bfef125cfee3819285e8876435323466b27a9855b1e613c0c3e530` (SHA-256) |
-| v1.1.0 Windows x86_64 standalone gateway asset | `d510959bc07c9c9500f6cdd9b1d5016340e603e1fb51f2c3637fcaeb8c6af2c3` (SHA-256) |
-| Docker Hub v1.1.0 linux/amd64 image manifest | `sha256:3692cea86f320e019c48ac31c0c81e727999c4be456e7e7ffabadbc230f655c0` |
-| Docker Hub v1.1.0 linux/arm64 image manifest | `sha256:3c06ba1d651c0912e3bda7bebd6e3a1efa749d3f0e8daaa56c6b870aba72d8f6` |
-| Docker Hub & GHCR v1.1.0 multi-platform index, used by the Dockerfile's gateway stage | `sha256:e1ca062a74e6f5839d5970ee25f6ad1107f93377f4ecc8e49bbc13c6beaf2e09` |
+| v1.1.1 Linux x86_64 binary: the approved validator and the lifecycle suite's gateway | `e8193c3b5e11939490a3e9fcfa5069d3f43f9090b2007decba50d356bfa5287c` (SHA-256) |
+| v1.1.1 Linux aarch64 standalone gateway asset | `22925434383260eab4abd004a88411906f81dc76a245a561282204ee65eaf55a` (SHA-256) |
+| v1.1.1 macOS x86_64 standalone gateway asset | `dca24a9286f4cff852a69a138bbf4e18891d39635785661605dd2c95dd7db667` (SHA-256) |
+| v1.1.1 macOS aarch64 standalone gateway asset | `2841d0921271ef1a4b7c8d54d19464f219e380e976fc4d18e3e68d2f2e06ae40` (SHA-256) |
+| v1.1.1 Windows x86_64 standalone gateway asset | `8a8217f99cb10fa8f54059fd132b7c47e3f2855387b8176dd51b71218e87101a` (SHA-256) |
+| Docker Hub v1.1.1 linux/amd64 image manifest | `sha256:ed7f716409c3e26ef0be3c9bf6d3780f67bca3fa66074de937ebb0de63b568b1` |
+| Docker Hub v1.1.1 linux/arm64 image manifest | `sha256:8a9ff45a60bbaec9917135e0b9436887abface0a9c82ecf74715a3985cb066ec` |
+| Docker Hub & GHCR v1.1.1 multi-platform index, used by the Dockerfile's gateway stage | `sha256:0eff61885c189f43cd884c93fa086575cc61104a21cb17a5d77ee3f20de4d05c` |
 
 Standalone binaries and OCI manifests are separate artifacts; the container
 copies its gateway from the pinned platform image, not the standalone asset. See the
-[upstream release](https://github.com/ferrum-edge/ferrum-edge/releases/tag/v1.1.0)
-and the [Docker Hub version tag](https://hub.docker.com/r/ferrumedge/ferrum-edge/tags?name=v1.1.0).
+[upstream release](https://github.com/ferrum-edge/ferrum-edge/releases/tag/v1.1.1)
+and the [Docker Hub version tag](https://hub.docker.com/r/ferrumedge/ferrum-edge/tags?name=v1.1.1).
 Because the Dockerfile pins the index digest, the GitForgeOps image bundles
-this verified gateway candidate. Edge v1.1.0 was published on
-2026-12-07 at tag commit
-`2835498fa6b0f270ea3e1110553fed55e2fc3c0c` via a passing
-[release run](https://github.com/ferrum-edge/ferrum-edge/actions/runs/47757307009). The
+this verified gateway candidate. Edge v1.1.1 was published on
+2026-12-12 at tag commit
+`ff9cd8e0fc4a1456505d378d922773e9b3fbdb13` via a passing
+[release run](https://github.com/ferrum-edge/ferrum-edge/actions/runs/48974748091). The
 digests above match the published release assets, their `.sha256` files and the
 Docker Hub and GHCR registry APIs. These upstream release facts do not replace
 GitForgeOps hosted validation or exact-revision lifecycle acceptance against
 these bytes; both remain required.
 
 The standard image's signed SLSA provenance binds the index above to that
-source commit, release workflow and `refs/tags/v1.1.0`.
-Review the [v1.1.0 operator changes](https://github.com/ferrum-edge/ferrum-edge/blob/2835498fa6b0f270ea3e1110553fed55e2fc3c0c/docs/upgrade_guide.md#upgrading-to-110)
-before rollout. Upgrading from 1.0.1 replaces the binary or image in place on
-the same database (1.1.0 adds no migrations and keeps the frozen `V001`
-baseline), but the ConfigSync build identity moves to `1.1.0+configsync.r10`
+source commit, release workflow and `refs/tags/v1.1.1`.
+Review the [v1.1.1 operator changes](https://github.com/ferrum-edge/ferrum-edge/blob/ff9cd8e0fc4a1456505d378d922773e9b3fbdb13/docs/upgrade_guide.md#upgrading-to-111)
+before rollout. Upgrading from 1.1.0 replaces the binary or image in place on
+the same database (1.1.1 adds no migrations and keeps the frozen `V001`
+baseline), but the ConfigSync build identity moves to `1.1.1+configsync.r10`
 and CP and DP must match it exactly, so upgrade every CP and then every DP in
-one window. Edge 1.1.0 also refuses repeated query credentials, answers an
+one window. Edge 1.1.1 sends one `Host` header, the selected target's
+authority unless it is preserved, to native HTTP/3 backends, and updates
+`serde_json` for `RUSTSEC-2026-0649`, `RUSTSEC-2026-0650` and
+`RUSTSEC-2026-0659`. Upgrading from 1.0.1 follows the same in-place order and
+takes in the
+[v1.1.0 operator changes](https://github.com/ferrum-edge/ferrum-edge/blob/ff9cd8e0fc4a1456505d378d922773e9b3fbdb13/docs/upgrade_guide.md#upgrading-to-110):
+Edge 1.1.0 refuses repeated query credentials, answers an
 oversized `ai_rate_limiter` request with `400`, joins `backend_path` with
 exactly one `/`, and sends the target's authority as `Host` on HTTP/3 bridges.
 Upgrading from 0.9.x follows the
-[v1.0.0 operator changes](https://github.com/ferrum-edge/ferrum-edge/blob/2835498fa6b0f270ea3e1110553fed55e2fc3c0c/docs/upgrade_guide.md#upgrading-to-100)
-with the 1.1.0 artifacts: it rebuilds the gateway database onto the frozen
+[v1.0.0 operator changes](https://github.com/ferrum-edge/ferrum-edge/blob/ff9cd8e0fc4a1456505d378d922773e9b3fbdb13/docs/upgrade_guide.md#upgrading-to-100)
+with the 1.1.1 artifacts: it rebuilds the gateway database onto the frozen
 `V001` baseline and removes `health_checks.passive.gateway_error_codes` and
 `split_external_local_origin_errors` (GitForgeOps no longer models either).
 Review the
 [v0.9.21 operator changes](https://github.com/ferrum-edge/ferrum-edge/blob/f9915358c8032214f4034a17c28cdf72d14006c3/docs/upgrade_guide.md#upgrading-to-0921)
 too when upgrading from v0.9.20 or earlier. The unpublished v0.9.6, v0.9.16,
 v0.9.18 and source-only v1.0.0 tags are not distribution candidates. The scoped
-vendored Contracts pin moves to signed `contracts-edge-1.1.0`; that adoption
+vendored Contracts pin moves to signed `contracts-edge-1.1.1`; that adoption
 does not claim conformance or acceptance against the new gateway.
 
 ## Support and compatibility
 
 | Combination or profile | Initial support boundary |
 | --- | --- |
-| GitForgeOps v1.1.0 source/template with Ferrum Edge v1.1.0 | Published 1.x pairing, gated on required PR checks and automated exact-revision real-gateway lifecycle acceptance. The validator is the checked-in v1.1.0 x86_64 asset. |
-| GitForgeOps container | Linux AMD64 and ARM64 image at the immutable GitForgeOps digest published on the GitHub Release. The bundled gateway comes from the v1.1.0 OCI index above. The x86_64 standalone validator pin describes GitHub's Linux x86_64 runners, not an ARM64 binary checksum. |
-| Earlier or later Ferrum Edge versions | Not a supported pair. v0.9.4 and earlier cannot accept the resource labels GitForgeOps emits. A newer validator added to the checksum allowlist is not automatically a new supported pairing. Upstream v0.9.6, v0.9.16, v0.9.18 and v1.0.0 have no published binary/container distribution. Ferrum Edge v1.0.1, the previous pairing's gateway, is not a supported pair for GitForgeOps v1.1.0. The checked-in checksum allowlist carries the active v1.1.0 validator entry (retaining v1.0.1 and v0.9.21 for in-flight PRs). |
+| GitForgeOps v1.2.0 source/template with Ferrum Edge v1.1.1 | Published 1.x pairing, gated on required PR checks and automated exact-revision real-gateway lifecycle acceptance. The validator is the checked-in v1.1.1 x86_64 asset. |
+| GitForgeOps container | Linux AMD64 and ARM64 image at the immutable GitForgeOps digest published on the GitHub Release. The bundled gateway comes from the v1.1.1 OCI index above. The x86_64 standalone validator pin describes GitHub's Linux x86_64 runners, not an ARM64 binary checksum. |
+| Earlier or later Ferrum Edge versions | Not a supported pair. v0.9.4 and earlier cannot accept the resource labels GitForgeOps emits. A newer validator added to the checksum allowlist is not automatically a new supported pairing. Upstream v0.9.6, v0.9.16, v0.9.18 and v1.0.0 have no published binary/container distribution. Ferrum Edge v1.1.0, the previous pairing's gateway, is not a supported pair for GitForgeOps v1.2.0. The checked-in checksum allowlist carries the active v1.1.1 validator entry (retaining v1.1.0, v1.0.1 and v0.9.21 for in-flight PRs). |
 | API mode, one namespace, shared ownership, incremental apply | The first customer deployment profile. It includes PR validation/review, human-approved apply, credential delivery, traffic verification, and ownership ledger publication. See the [quickstart](../docs/quickstart.md). |
 | File mode and mesh | Supported as assembly, validation, placeholder-preserving publication, and separate encrypted materialization. File output and mesh documents are **not** delivered to nodes by the bundled workflows; mesh has no admin API. Live fleet rollout and file-mode drift monitoring need an external delivery/observation system. Set `live_review: false` for file-only environments. |
 | Multiple environments | Independent matrix jobs can run in parallel, each with its own GitHub Environment approval, concurrency group, and ledger. For ordering, set `promotion.requires: staging` and declare traffic checks in `.gitforgeops/smoke.yaml`; promotion waits for successful staging apply and verify for the same eligible revision. Parallel jobs alone provide no promotion gate. |
@@ -112,7 +118,7 @@ environments on a private repository need Pro, Team or Enterprise, and required
 reviewers on one need Enterprise.
 
 ```bash
-GFO_TAG='PASTE_TAG_FROM_GITHUB_RELEASE'   # for example v1.1.0
+GFO_TAG='PASTE_TAG_FROM_GITHUB_RELEASE'   # for example v1.2.0
 GFO_SHA='PASTE_40_HEX_SOURCE_SHA_FROM_GITHUB_RELEASE'
 git clone --no-checkout https://github.com/ferrum-edge/ferrum-edge-git-forge-ops.git gitforgeops-upstream
 test "$(git -C gitforgeops-upstream rev-parse "${GFO_TAG}^{commit}")" = "$GFO_SHA"
@@ -228,15 +234,17 @@ formats from before the first release.
 
 ## Conditional API adoption qualification (#462)
 
-The candidate pairing pins published Edge v1.1.0 to owner commit
-`2835498fa6b0f270ea3e1110553fed55e2fc3c0c`, with content-pinned (SHA-256)
+The candidate pairing pins published Edge v1.1.1 to owner commit
+`ff9cd8e0fc4a1456505d378d922773e9b3fbdb13`, with content-pinned (SHA-256)
 release artifacts, the verified x86_64 asset and default multi-platform image
 index listed above. The existing conditional API implementation is unchanged.
 Vendored Contracts are pinned to signed, published
-`contracts-edge-1.1.0` (tag object `37ca1518e7c19a93bae4d25915c9cfcbf2f4c4a8`,
-commit `d773575ae688a5c66f5a0b36949c52700d8a871c`);
+`contracts-edge-1.1.1` (tag object `711900cdedf00c5b8b5616d733854bf36f64ddc4`,
+commit `10dd907b8051372b69cac1e699ba6bada4ac8688`);
 all scoped canonical copies and PIN hashes match that tag. The re-pin changes
-only Edge provenance metadata in the vendored vocabularies, keeps the
+only Edge provenance metadata in the vendored vocabularies, adds the
+`mesh-null-virtual-service-http-routes` invalid resource fixture (which the
+strict loader already refuses), keeps the
 `vocabularies/plugin-config-sensitivity.json` parity test, and does not change
 the conditional API implementation. See the
 [contracts guide](../docs/contracts.md) for the adoption scope and authority

@@ -18,6 +18,35 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   because `attempts` never retry a wrong status. The example and guide now
   say so.
 
+### Changed
+
+- Paired the pending `v1.2.0` release baseline with Ferrum Edge `v1.1.1`
+  (`ff9cd8e0fc4a1456505d378d922773e9b3fbdb13`) and `contracts-edge-1.1.1`
+  (#857):
+  - Bumped `gitforgeops` to `1.2.0` in `Cargo.toml` and `Cargo.lock`, and
+    replaced `release/notes-v1.1.0.md` with `release/notes-v1.2.0.md`.
+  - Moved `release/baseline.json`, the Dockerfile gateway stage and
+    `.github/ferrum-edge-checksums.txt` to Ferrum Edge `v1.1.1` (the `v1.1.0`,
+    `v1.0.1` and `v0.9.21` allowlist lines stay for in-flight pull requests).
+  - Regenerated `tests/fixtures/edge-openapi/resource-fields.json` from Edge
+    `v1.1.1`'s `openapi.yaml` (SHA-256
+    `b14909f8f08ba870604110248db9fc1561e7db624b9198c3fe2318d4dfac0c4b`); the
+    Proxy and Upstream field lists are unchanged.
+  - Re-vendored `contracts/ferrum-contracts/` to `contracts-edge-1.1.1`. The
+    plugin catalog, plugin-config sensitivity and `provisioned-by`
+    vocabularies change only their Edge provenance metadata. The resource
+    schema records GitForgeOps `v1.1.0` provenance and
+    `MeshConfig.spec.virtual_service_http_routes` as an optional array, and
+    the new invalid fixture `mesh-null-virtual-service-http-routes.json`
+    (refused by the strict loader) brings the resource fixtures to 14. The
+    contract test asserts the new tag, commit and Edge version.
+  - Updated `release/README.md`, `README.md`, `CLAUDE.md`, `docs/` and
+    `tests/lifecycle/README.md` for GitForgeOps `v1.2.0` / Edge `v1.1.1`,
+    including Edge 1.1.1's operator changes: no database migration,
+    ConfigSync build identity `1.1.1+configsync.r10` (CP and DP upgrade
+    together), and a single synthesized `Host` header on native HTTP/3
+    backends.
+
 ### Fixed
 
 - `gitforgeops doctor` now checks the validator binary's digest, as the README
