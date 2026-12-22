@@ -19,10 +19,11 @@
 //! adequate *shape* — a 64-hex token, an `hmac_sha256:` digest, a
 //! syntactically valid URL on a reserved `.invalid` host, or (for a
 //! `private_key_jwt` key Edge signs with at admission) a throwaway key of the
-//! selected algorithm's family, whichever the field calls for. Every shape but
-//! the key is deterministic in the leaf's own broker slot. They exist for
-//! exactly one file — the 0600 temp spec handed to `ferrum-edge validate` —
-//! and are never exported, applied, written to state, or delivered.
+//! selected algorithm's family, or 32 hex characters for a PagerDuty routing
+//! key, whichever the field calls for. Every shape but the throwaway key is
+//! deterministic in the leaf's own broker slot. They exist for exactly one
+//! file — the 0600 temp spec handed to `ferrum-edge validate` — and are never
+//! exported, applied, written to state, or delivered.
 //! `export --materialize` still refuses to run while any slot is unresolved;
 //! `apply` still fails on `alloc=require` with no value.
 
@@ -172,7 +173,9 @@ fn slot_digest(slot: &str) -> String {
 ///   rewritten value-side only, so `headers.x-honeycomb-team` keeps its key
 ///   and a plugin that validates required header *names* still sees them.
 ///   A private-key source field gets a PEM-shaped stand-in
-///   ([`super::pem_standin`]).
+///   ([`super::pem_standin`]). A `proxy_alerts` PagerDuty `routing_key` gets
+///   32 hexadecimal characters, the only form Edge accepts for PagerDuty's
+///   own endpoint.
 /// * **Proxy and Upstream `backend_tls_client_key_path`** — Edge parses an
 ///   inline key as PEM, so it gets the PEM-shaped stand-in too.
 /// * **`PluginConfig.trigger`** — a brokered `header` / `query` / `cookie`
@@ -704,8 +707,34 @@ impl PluginStandins<'_> {
         if crate::secrets::tls_material::is_plugin_key_source(self.plugin_name, path) {
             return validation_private_key_standin(slot);
         }
+        if is_alert_routing_key(self.plugin_name, path) {
+            return routing_key_standin(slot);
+        }
         validation_standin(slot, None)
     }
+}
+
+/// Whether `path` is a `proxy_alerts` PagerDuty channel's `routing_key`.
+fn is_alert_routing_key(plugin_name: &str, path: &[ConfigPathComponent]) -> bool {
+    plugin_name == "proxy_alerts"
+        && matches!(
+            path,
+            [
+                ConfigPathComponent::Key(channels),
+                _,
+                ConfigPathComponent::Key(field),
+            ] if channels == "channels" && field == "routing_key"
+        )
+}
+
+/// The stand-in for a PagerDuty routing key: 32 hexadecimal characters.
+/// Edge 1.2.0 and later accept nothing else there while the channel uses
+/// PagerDuty's own endpoint, and accept it for a custom `api_url` too.
+fn routing_key_standin(slot: &str) -> String {
+    const ROUTING_KEY_HEX: usize = 32;
+    let mut digest = slot_digest(slot);
+    digest.truncate(ROUTING_KEY_HEX);
+    digest
 }
 
 /// Private-key sources Edge's `validate` pairs with a certificate, as

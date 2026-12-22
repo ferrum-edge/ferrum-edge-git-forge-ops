@@ -298,6 +298,11 @@ fn rules_for(plugin_name: &str) -> Vec<Rule> {
         "proxy_alerts" => vec![
             endpoint(&["channels", "*", "webhook_url"]),
             endpoint(&["channels", "*", "url"]),
+            // PagerDuty and Opsgenie channels (Edge 1.2.0 and later). The
+            // `*_env` siblings hold a variable name, not a credential.
+            endpoint(&["channels", "*", "api_url"]),
+            secret(&["channels", "*", "routing_key"]),
+            secret(&["channels", "*", "api_key"]),
             operator_value(&["channels", "*", "headers", "*"]),
             secret(&["channels", "*", "body_template"]),
         ],
@@ -319,7 +324,7 @@ fn rules_for(plugin_name: &str) -> Vec<Rule> {
 }
 
 /// Sites Ferrum Edge's `plugin_config_projection` (v0.9.21 and later,
-/// currently pinned at v1.1.1) withholds
+/// currently pinned at v1.2.0) withholds
 /// from `/config/export` that [`rules_for`] does not declare. They only extend
 /// [`export_redacted_paths`], so a fingerprint at one of them is substituted
 /// and counted as uncompared instead of reading as permanent drift; a gateway
@@ -3142,6 +3147,44 @@ mod tests {
                 "{plugin}"
             );
         }
+    }
+
+    /// The PagerDuty and Opsgenie alert channels of Edge 1.2.0: the routing
+    /// key, the API key and the endpoint override are declared rules, so
+    /// import brokers them. `routing_key` does not match the key-name
+    /// heuristic, so without its rule it would be written out as plaintext.
+    /// `routing_key_env` names a variable and stays literal.
+    #[test]
+    fn proxy_alerts_incident_channel_credentials_are_brokered() {
+        let config = serde_json::json!({"channels": {
+            "pager": {
+                "type": "pagerduty",
+                "routing_key": "synthetic-pagerduty-routing-key",
+                "api_url": "https://events.eu.pagerduty.example/v2/enqueue"
+            },
+            "ops": {"type": "opsgenie", "api_key": "synthetic-opsgenie-api-key"},
+            "env": {"type": "pagerduty", "routing_key_env": "PAGERDUTY_ROUTING_KEY"}
+        }});
+        let brokered = vec![
+            "channels.ops.api_key",
+            "channels.pager.api_url",
+            "channels.pager.routing_key",
+        ];
+        let classification = classify_plugin_config("proxy_alerts", &config);
+        assert_eq!(dotted(classification.sensitive), brokered);
+        assert!(
+            classification.unbrokered.is_empty(),
+            "{:?}",
+            dotted(classification.unbrokered)
+        );
+        assert_eq!(
+            dotted(
+                export_redacted_paths("proxy_alerts", &config)
+                    .into_iter()
+                    .collect()
+            ),
+            brokered
+        );
     }
 
     /// Every arbitrary header map is an operator value: a long value is

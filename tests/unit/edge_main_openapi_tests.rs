@@ -14,6 +14,10 @@
 //!   mirrored field) is not declared by Edge `main`'s schema at its nested
 //!   position. Edge refuses unknown keys in every nested proxy and upstream
 //!   object, so such a key would be refused by the next Edge release; or
+//! * Edge `main` declares a writable nested `Proxy` or `Upstream` property that
+//!   the companion resources never set. Import and apply refuse a live row that
+//!   carries an unmodeled nested key, so a new one must be mirrored before the
+//!   release that adds it is pinned; or
 //! * GitForgeOps' copy of an Edge envelope no longer matches the spec: the
 //!   `GET /backup` sections both backup decodes accept, the `POST /restore`
 //!   body, success seal, response fields and `rollback` / `failure_class`
@@ -152,6 +156,65 @@ fn undeclared(
     }
 }
 
+/// Record, for every object position `value` reaches, which writable
+/// properties `schema` declares (`declared`) and which of them `value` sets
+/// (`set`). Array items share one position (`[]`), so a property only one item
+/// sets counts as set.
+fn nested_properties(
+    schemas: &Map<String, Value>,
+    value: &Value,
+    schema: &Value,
+    path: &str,
+    declared: &mut BTreeSet<String>,
+    set: &mut BTreeSet<String>,
+) {
+    let shape = shape(schemas, schema, 0);
+    match value {
+        Value::Object(map) => {
+            for (name, property) in &shape.properties {
+                if resolve(schemas, property).get("readOnly") != Some(&Value::Bool(true)) {
+                    declared.insert(format!("{path}.{name}"));
+                }
+            }
+            for (key, child) in map {
+                let position = format!("{path}.{key}");
+                set.insert(position.clone());
+                if let Some(property) = shape.properties.get(key) {
+                    nested_properties(schemas, child, property, &position, declared, set);
+                }
+            }
+        }
+        Value::Array(items) => {
+            if let Some(item_schema) = shape.items {
+                for item in items {
+                    nested_properties(
+                        schemas,
+                        item,
+                        item_schema,
+                        &format!("{path}[]"),
+                        declared,
+                        set,
+                    );
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Nested properties the companion resources do not set, each for a reason.
+const UNSET_NESTED_PROPERTIES: &[&str] = &[
+    // Written by the gateway's API-spec importer, never by a repository.
+    "Proxy.api_spec_id",
+    "Upstream.api_spec_id",
+    // A write-only alias of `timeout_seconds` that Edge never returns.
+    "Proxy.circuit_breaker.cooldown_seconds",
+    // The other variant of the backoff enum (see `proxy_variant_shapes`).
+    "Proxy.retry.backoff.fixed",
+    // Mirrored; `schema_tests.rs` covers its round trip.
+    "Upstream.service_discovery.kubernetes.address_type",
+];
+
 /// Wire shapes the companion Proxy does not take on its own: an enum the
 /// mirror serializes as one of several variants is compared in every variant.
 /// The fixture sets the exponential retry backoff; a `retry` block that omits
@@ -251,6 +314,19 @@ fn edge_main_openapi_declares_every_field_gitforgeops_emits() {
         let schema = schemas
             .get(kind)
             .unwrap_or_else(|| panic!("openapi.yaml has no {kind} schema"));
+        if kind != "PluginConfig" {
+            // Plugin `config` is opaque and a trigger is a recursive tree, so
+            // only the closed Proxy and Upstream objects are compared here.
+            let (mut declared, mut set) = (BTreeSet::new(), BTreeSet::new());
+            nested_properties(schemas, &emitted, schema, kind, &mut declared, &mut set);
+            for path in declared.difference(&set) {
+                if !UNSET_NESTED_PROPERTIES.contains(&path.as_str()) {
+                    problems.push(format!(
+                        "{path}: declared by Edge main, not set by the companion {kind}"
+                    ));
+                }
+            }
+        }
         let mut shapes = vec![(kind.to_string(), emitted.clone())];
         if kind == "Proxy" {
             shapes.extend(proxy_variant_shapes(&emitted));

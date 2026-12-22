@@ -528,11 +528,17 @@ spec:
         .passive
         .expect("passive preserved");
     assert_eq!(passive.max_ejection_percent, Some(40));
-    assert!(!round.contains("gateway_error_codes"), "{round}");
-    assert!(
-        !round.contains("split_external_local_origin_errors"),
-        "{round}"
-    );
+    // Unset optional fields are not written out: an Edge release before 1.2.0
+    // refuses the four passive-health fields that release adds.
+    for unset in [
+        "gateway_error_codes",
+        "min_health_percent",
+        "consecutive_gateway_errors",
+        "consecutive_local_origin_failures",
+        "split_external_local_origin_errors",
+    ] {
+        assert!(!round.contains(unset), "{unset}: {round}");
+    }
 }
 
 #[test]
