@@ -30,7 +30,7 @@ spec:
   hash_on_cookie_config:
     path: /
     ttl_seconds: 1800
-    session_cookie: false
+    session_cookie: true
     domain: example.test
     http_only: true
     secure: true

@@ -2115,12 +2115,12 @@ fn incident_channel_stand_ins_match_the_gateway_checks() {
         )
     );
 
-    let api_key = plugin_standin(
+    let opsgenie_token = plugin_standin(
         "proxy_alerts",
         channels("pager", "ops"),
         &["channels", "ops", "api_key"],
     );
-    assert!(api_key.starts_with(VALIDATION_STANDIN_PREFIX), "{api_key}");
+    assert!(opsgenie_token.starts_with(VALIDATION_STANDIN_PREFIX));
     let api_url = plugin_standin(
         "proxy_alerts",
         channels("pager", "ops"),
