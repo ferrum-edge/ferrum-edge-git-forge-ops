@@ -89,6 +89,20 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   row was named in a response field it withheld, so the operator had to find
   the row some other way.
 
+- Deployment environments and `settings-audit` are now limited to the exact
+  default branch. `bootstrap_repo_settings.py` used GitHub's "protected
+  branches" option, which counts branch protection rules and not rulesets, while
+  the baseline protects `main` with a ruleset. It now writes a custom policy
+  with one rule for the default branch, as it already did for `<env>-monitor`,
+  and replaces any other policy on the next run. `audit_settings.py`, and so
+  `settings-audit.yml` and `gitforgeops doctor`, fail on any other policy and
+  say when the old option is the cause.
+
+  **Upgrade note:** the settings audit fails on a repository set up earlier
+  until you re-run `bootstrap_repo_settings.py --apply` with your usual flags.
+  Reviewers and secrets are kept. See `docs/github-launch-controls.md` section 3
+  for the steps, including when to rotate `SETTINGS_AUDIT_TOKEN`.
+
 - A `full_replace` restore that Ferrum Edge aborts over undecodable stored
   data (`500` with `failure_class: data_integrity`, no `rollback`) is now
   reported as `RestoreDataIntegrity`: the prior configuration is intact, the

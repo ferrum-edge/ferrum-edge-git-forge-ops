@@ -797,6 +797,13 @@ waives its required-reviewer rule for that shape). Nor may one be named `release
 `release.yml`'s registry credentials. The same holds for `settings-audit`
 (`SETTINGS_AUDIT_ENVIRONMENT`), which holds only `SETTINGS_AUDIT_TOKEN`.
 
+Every GitHub Environment uses a custom deployment policy naming the exact
+default branch (`release` adds `v*` tags). Never write or accept
+`protected_branches: true`: GitHub counts branch protection rules for it, not
+rulesets, and the baseline protects `main` with a ruleset.
+`bootstrap_repo_settings.py` (`default_branch_policy`) and `audit_settings.py`
+(`audit_environment`) must agree on this.
+
 Fences on the reviewer-free environment:
 
 - Its deployment policy admits only the repo's exact default branch.

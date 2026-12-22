@@ -24,11 +24,14 @@ jobs:
     # be a plain repository secret: any branch a write-access collaborator can
     # push is a branch they can dispatch, and a repository secret is handed to
     # whatever workflow definition that ref carries. Binding a dedicated
-    # `settings-audit` environment whose deployment-branch policy admits only
-    # the protected default branch makes the boundary non-bypassable — GitHub
-    # refuses to release the environment's secrets to a job running from any
-    # other ref, before a single step executes. The in-file ref preflight below
-    # stays as the readable, fail-loud half of the same rule.
+    # `settings-audit` environment keeps it out of those runs: GitHub refuses to
+    # release the environment's secrets to a job running from a ref its
+    # deployment-branch policy does not admit, before a single step executes.
+    # The policy must be a custom one that names the exact default branch.
+    # GitHub's "protected branches" option counts branch protection rules, not
+    # rulesets, so it does not limit a repository protected by rulesets; the
+    # audit reports it. The in-file ref preflight below stays as the readable,
+    # fail-loud half of the same rule.
     #
     # This environment deploys nothing, so it deliberately has NO required
     # reviewers: a reviewer here would park every weekly run in "waiting for

@@ -1211,8 +1211,6 @@ def audit_environment(
 
     policy = detail.get("deployment_branch_policy") or {}
     release_environment = is_release_environment_name(name) and release_tag is not None
-    branch_limited = policy.get("protected_branches") is True
-    policy_names: list[object] = []
     policy_refs: list[tuple[object, object]] = []
     if policy.get("custom_branch_policies") is True:
         pages = gh_json(
@@ -1227,36 +1225,36 @@ def audit_environment(
             for item in page.get("branch_policies", [])
             if isinstance(item, dict)
         ]
-        policy_names = [item.get("name") for item in policies]
         # A policy without `type` is a branch policy, GitHub's default.
-        policy_refs = [(item.get("type", "branch"), item.get("name")) for item in policies]
-        branch_limited = policy_names == [branch]
-    if monitoring_environment:
-        branch_limited = (
-            policy.get("protected_branches") is False
-            and policy.get("custom_branch_policies") is True
-            and policy_names == [branch]
-        )
-        scope = f"exact {branch!r}"
-    elif release_environment:
+        policy_refs = [
+            (item.get("type") or "branch", item.get("name")) for item in policies
+        ]
+    if release_environment:
         # Exactly the default branch and the protected release tags. GitHub's
         # `protected_branches` option admits no tag at all, and any other
         # branch or tag pattern would release the push token to a ref the
         # release gate and tag ruleset do not cover.
         wanted = {("branch", branch), ("tag", release_tag)}
-        branch_limited = (
-            policy.get("protected_branches") is False
-            and policy.get("custom_branch_policies") is True
-            and len(policy_refs) == len(wanted)
-            and set(policy_refs) == wanted
-        )
         scope = f"exactly branch {branch!r} and tag {release_tag!r}"
     else:
-        scope = f"protected branches or exact {branch!r}"
-    audit.require(
-        branch_limited,
-        f"environment {name!r} must restrict deployments to {scope}",
+        wanted = {("branch", branch)}
+        scope = f"exact {branch!r}"
+    branch_limited = (
+        policy.get("protected_branches") is False
+        and policy.get("custom_branch_policies") is True
+        and len(policy_refs) == len(wanted)
+        and set(policy_refs) == wanted
     )
+    violation = f"environment {name!r} must restrict deployments to {scope}"
+    if policy.get("protected_branches") is True:
+        # What this baseline used to set up. GitHub counts branch protection
+        # rules for this option and not rulesets, and the baseline protects the
+        # default branch with a ruleset.
+        violation += (
+            "; it uses GitHub's \"protected branches\" option, which does not count "
+            "rulesets (re-run bootstrap_repo_settings.py --apply to replace it)"
+        )
+    audit.require(branch_limited, violation)
     if has_reviewers and branch_limited:
         audit.evidence.append(f"environment {name}: reviewer + branch policy present")
 

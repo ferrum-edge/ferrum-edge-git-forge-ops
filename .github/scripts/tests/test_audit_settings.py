@@ -157,20 +157,28 @@ def secure_responses():
                 }
             ],
             "deployment_branch_policy": {
-                "protected_branches": True,
-                "custom_branch_policies": False,
+                "protected_branches": False,
+                "custom_branch_policies": True,
             },
         },
+        "repos/acme/repo/environments/production"
+        "/deployment-branch-policies?per_page=100": [
+            {"branch_policies": [{"id": 11, "name": "main", "type": "branch"}]}
+        ],
         # Fences the administration-read audit token to the protected branch.
         # No reviewer: it deploys nothing, and one would stall every scheduled
         # run in "waiting for approval".
         f"repos/acme/repo/environments/{audit_settings.SETTINGS_AUDIT_ENVIRONMENT}": {
             "protection_rules": [],
             "deployment_branch_policy": {
-                "protected_branches": True,
-                "custom_branch_policies": False,
+                "protected_branches": False,
+                "custom_branch_policies": True,
             },
         },
+        f"repos/acme/repo/environments/{audit_settings.SETTINGS_AUDIT_ENVIRONMENT}"
+        "/deployment-branch-policies?per_page=100": [
+            {"branch_policies": [{"id": 12, "name": "main", "type": "branch"}]}
+        ],
         # Reviewer-free, so it may hold the audit token and nothing else.
         f"repos/acme/repo/environments/{audit_settings.SETTINGS_AUDIT_ENVIRONMENT}"
         "/secrets?per_page=100": [
@@ -361,6 +369,53 @@ class SettingsAuditTests(unittest.TestCase):
                 "acme/repo", "main", REQUIRED_CHECKS, 99, "refs/tags/v*"
             )
         self.assertEqual(audit.violations, [])
+
+    def test_the_protected_branches_option_is_reported_on_every_environment(self):
+        # GitHub counts branch protection rules for this option, not rulesets,
+        # and the baseline protects the default branch with a ruleset.
+        for name in ("production", audit_settings.SETTINGS_AUDIT_ENVIRONMENT):
+            with self.subTest(name=name):
+                responses = secure_responses()
+                responses[f"repos/acme/repo/environments/{name}"][
+                    "deployment_branch_policy"
+                ] = {"protected_branches": True, "custom_branch_policies": False}
+                with patch.object(
+                    audit_settings,
+                    "gh_json",
+                    side_effect=lambda path, paginate=False: responses[path],
+                ):
+                    audit = audit_settings.run(
+                        "acme/repo", "main", REQUIRED_CHECKS, 99, "refs/tags/v*"
+                    )
+                self.assertEqual(len(audit.violations), 1, audit.violations)
+                self.assertIn(
+                    f"environment {name!r} must restrict deployments to exact 'main'",
+                    audit.violations[0],
+                )
+                self.assertIn("does not count rulesets", audit.violations[0])
+                self.assertIn("bootstrap_repo_settings.py --apply", audit.violations[0])
+                self.assertNotIn(
+                    f"environment {name}: reviewer + branch policy present",
+                    audit.evidence,
+                )
+
+    def test_a_tag_policy_named_like_the_default_branch_fails(self):
+        responses = secure_responses()
+        responses[
+            "repos/acme/repo/environments/production/deployment-branch-policies?per_page=100"
+        ] = [{"branch_policies": [{"id": 11, "name": "main", "type": "tag"}]}]
+        with patch.object(
+            audit_settings,
+            "gh_json",
+            side_effect=lambda path, paginate=False: responses[path],
+        ):
+            audit = audit_settings.run(
+                "acme/repo", "main", REQUIRED_CHECKS, 99, "refs/tags/v*"
+            )
+        self.assertTrue(
+            any("restrict deployments" in item for item in audit.violations),
+            audit.violations,
+        )
 
     def test_wrong_state_app_and_missing_tag_rule_fail(self):
         responses = secure_responses()
