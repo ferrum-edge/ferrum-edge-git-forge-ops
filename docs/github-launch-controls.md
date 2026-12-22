@@ -34,8 +34,8 @@ Useful flags:
 The script never accepts or prints a secret value. It finishes by listing the
 `gh secret set` commands you still need to run.
 
-The script reads the repository's rulesets, and each monitor environment's
-branch policies, strictly, with the settings audit's page rule. If it cannot
+The script reads the repository's rulesets, and each environment's branch
+policies, strictly, with the settings audit's page rule. If it cannot
 read a listing, a page or an entry, the run stops before anything is written.
 An unreadable answer is never treated as "absent", because that would plan a
 duplicate ruleset or branch policy. A ruleset counts as the baseline's only
@@ -223,8 +223,8 @@ ruleset. Where `release.yml` publishes (upstream, or
 secrets of a **`release`** GitHub Environment, which the `docker` job binds:
 
 - deployment branches and tags: custom rules for exactly the default branch
-  and tag `v*` (the "protected branches" option admits no tag, and any wider
-  rule releases the token to an unprotected ref);
+  and tag `v*` (the "protected branches" option admits no tag and does not
+  count rulesets, and any wider rule releases the token to an unprotected ref);
 - `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` set with
   `gh secret set NAME --repo owner/repo --env release`, and no `DOCKERHUB_*`
   repository or organization secret;
@@ -552,8 +552,9 @@ creates each one when given `--reviewer` or `--reviewer-team`):
 - require at least one reviewer;
 - prevent self-review;
 - disallow administrator bypass, where the plan exposes that setting;
-- restrict deployment branches to protected branches, or to an exact custom
-  policy for `main`;
+- restrict deployment branches with a custom policy that has one branch rule,
+  the exact default branch (`main`). Do not use the "protected branches"
+  option; see below;
 - keep gateway, TLS, credential-broker and state-App secrets only in that
   environment;
 - set its `FERRUM_GATEWAY_URL` secret to an **`https://`** URL.
@@ -561,8 +562,29 @@ creates each one when given `--reviewer` or `--reviewer-team`):
 These rules protect `apply`, `rotate`, `materialize`, drift checks and trusted
 PR live review. The manual workflows also check
 `github.ref == refs/heads/main`, but the environment branch policy is the
-boundary that cannot be bypassed: a workflow file on an unprotected branch
-could simply delete an in-file condition.
+boundary that does not depend on the workflow file: a file on another branch
+need not have the in-file condition.
+
+**Name the branch; do not select "Protected branches only".** GitHub documents
+that option as admitting
+[branches with branch protection rules](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#deployment-branches-and-tags),
+and every branch when the repository has no such rule. It does not count
+rulesets, and this baseline protects `main` with a ruleset (§2), so the option
+would not limit the environment to `main`. The bootstrap script writes the
+custom policy on every environment it manages, and the settings audit fails on
+any other policy.
+
+**If you set up the repository with an earlier version**, its deployment
+environments and `settings-audit` use the "protected branches" option:
+
+1. Re-run `bootstrap_repo_settings.py` with your usual flags and `--apply`. It
+   replaces the policy and keeps the environments' reviewers and secrets. To do
+   it by hand, open Settings → Environments, choose "Selected branches and
+   tags", and add the branch rule `main`.
+2. Dispatch `settings-audit.yml` and check that it passes.
+3. If people or tokens you do not fully trust can push branches, rotate
+   `SETTINGS_AUDIT_TOKEN`, and review past deployments of each environment
+   under the repository's Deployments page.
 
 **Credential bundles are bound by name.** No workflow reads the whole `secrets`
 context. `${{ toJSON(secrets) }}` would also hand the bundle loader the admin
@@ -1133,13 +1155,13 @@ security.
 
 ## 5. Enable settings-drift monitoring
 
-Create a GitHub Environment named **`settings-audit`** with deployment branches
-limited to **protected branches** (or an exact custom rule for `main`) and
-**no required reviewer**. Create a fine-grained PAT or read-only GitHub App
-token with **Administration: read** (plus **Secrets: read** and
-**Environments: read** where release publishing is enabled: the first lists
-repository and organization secret names, the second the `release`
-environment's secret names), and store it as a secret *of that
+Create a GitHub Environment named **`settings-audit`** with a custom deployment
+branch policy that admits only the exact default branch (`main`), not the
+"protected branches" option (§3), and **no required reviewer**. Create a
+fine-grained PAT or read-only GitHub App token with **Administration: read**
+(plus **Secrets: read** and **Environments: read** where release publishing is
+enabled: the first lists repository and organization secret names, the second
+the `release` environment's secret names), and store it as a secret *of that
 environment*:
 
 ```bash
@@ -1150,7 +1172,8 @@ Do not make it a repository secret. GitHub releases a repository secret to
 whatever workflow file a dispatched ref carries, so any branch a collaborator
 can push would reach the token. `settings-audit.yml` binds
 `environment: settings-audit`, and GitHub refuses to release that environment's
-secrets to a job from a ref the branch policy does not admit. The workflow's
+secrets to a job from a ref the branch policy does not admit. That holds only
+with the exact branch rule above. The workflow's
 "Require protected default branch" step is the readable, fail-loud half of the
 same rule.
 
@@ -1186,7 +1209,8 @@ preflight refuses it as a dispatch input.
   **Secrets: read** (repository and organization secrets) and
   **Environments: read** (the `release` environment's secrets) on the audit
   token there; values are never read;
-- every environment's reviewer, self-review and branch policy;
+- every environment's reviewer, self-review and branch policy (exactly the
+  default branch, plus `v*` tags for `release`);
 - gateway monitoring coverage, once any environment opts into unattended drift
   monitoring (below).
 

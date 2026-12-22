@@ -147,7 +147,7 @@ on September 16, 2026. Plans change, so confirm there.
 | Control | Public repository | Private or internal repository |
 |---|---|---|
 | Environments and environment secrets (gateway credentials, broker storage) | All plans, including Free | Pro, Team or Enterprise; **not Free** |
-| Deployment branch policy (apply only from protected branches) | All plans | Pro, Team or Enterprise |
+| Deployment branch policy (apply only from the default branch) | All plans | Pro, Team or Enterprise |
 | Required reviewers on environments (the human gate before apply, live review and rotate) | All plans | **Enterprise only** |
 | Actions minutes | Free on standard hosted runners | Plan allowance, then billed |
 | Requiring the trusted workflows by path (organization ruleset `workflows` rule; see [launch controls §2a](docs/github-launch-controls.md#2a-require-the-trusted-workflows-by-path)) | Organization on Team or Enterprise; **not a user-owned repository** | Organization on Team or Enterprise |
@@ -253,7 +253,9 @@ environment through to a first apply and authenticated traffic.
    ```
 
 7. **Create one GitHub Environment per entry**, each with a required
-   reviewer, prevent self-review, and deployment limited to protected branches.
+   reviewer, prevent self-review, and deployment limited to the exact default
+   branch (a custom rule, not the "protected branches" option; see
+   [launch controls §3](docs/github-launch-controls.md#3-protect-every-deployment-environment)).
    Re-running the bootstrap with `--reviewer`/`--reviewer-team` does this.
    Delete every other environment except `settings-audit`, including a
    `default` one GitHub may create: the audit holds every environment to these
@@ -292,7 +294,7 @@ environment through to a first apply and authenticated traffic.
     [Publishing your own image](#publishing-your-own-image))
     to the `settings-audit` environment, never as a repository secret. The
     environment has no reviewer, because it deploys nothing, and is limited to
-    protected branches.
+    the exact default branch.
 
     ```bash
     gh secret set SETTINGS_AUDIT_TOKEN --repo acme/gateway-config --env settings-audit

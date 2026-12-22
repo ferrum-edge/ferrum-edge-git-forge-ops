@@ -892,12 +892,15 @@ def environment_reviewers(detail: dict) -> tuple[list[dict], bool]:
     return reviewers, prevents
 
 
-def step_audit_token_environment(api: GitHubApi, repo: str) -> list[Step]:
+def step_audit_token_environment(
+    api: GitHubApi, repo: str, default_branch: str
+) -> list[Step]:
     """Create the environment that fences the administration-read audit token.
 
     `settings-audit.yml` binds it, so the token is released only to a job whose
-    ref the environment's deployment-branch policy admits. Created on every
-    repository, template included: a template still runs the settings audit.
+    ref the environment's deployment-branch policy admits: the exact default
+    branch. Created on every repository, template included: a template still
+    runs the settings audit.
 
     No reviewer, deliberately. This environment deploys nothing, and a required
     reviewer would hold every weekly run in "waiting for approval" — the
@@ -909,13 +912,13 @@ def step_audit_token_environment(api: GitHubApi, repo: str) -> list[Step]:
     body = {
         "wait_timer": 0,
         "reviewers": [],
-        "deployment_branch_policy": {
-            "protected_branches": True,
-            "custom_branch_policies": False,
-        },
+        "deployment_branch_policy": dict(CUSTOM_BRANCH_POLICY),
     }
+    policy_is_exact, policy_writes = default_branch_policy(
+        api, repo, SETTINGS_AUDIT_ENVIRONMENT, detail, default_branch
+    )
     target = f"environment {SETTINGS_AUDIT_ENVIRONMENT}"
-    summary = "audit token only, protected branches only, no reviewer"
+    summary = f"audit token only, exact {default_branch!r} branch only, no reviewer"
     if detail is None:
         return [
             Step(
@@ -923,19 +926,18 @@ def step_audit_token_environment(api: GitHubApi, repo: str) -> list[Step]:
                 target,
                 summary,
                 ["environment: <absent> -> present"],
-                [("PUT", f"repos/{repo}/environments/{encoded}", body)],
+                [("PUT", f"repos/{repo}/environments/{encoded}", body), *policy_writes],
             )
         ]
-    policy = detail.get("deployment_branch_policy") or {}
     current_reviewers, _ = environment_reviewers(detail)
     details = field_differences(
         {
             # A reviewer added here by hand would park every scheduled audit in
             # "waiting for approval" — reported as drift, and removed by the PUT.
             "reviewers": len(current_reviewers),
-            "deployment_branch_policy.protected_branches": policy.get("protected_branches") is True,
+            "deployment_branch_policy.exact_default_branch": policy_is_exact,
         },
-        {"reviewers": 0, "deployment_branch_policy.protected_branches": True},
+        {"reviewers": 0, "deployment_branch_policy.exact_default_branch": True},
     )
     return [
         Step(
@@ -943,7 +945,9 @@ def step_audit_token_environment(api: GitHubApi, repo: str) -> list[Step]:
             target,
             summary,
             details,
-            [] if not details else [("PUT", f"repos/{repo}/environments/{encoded}", body)],
+            []
+            if not details
+            else [("PUT", f"repos/{repo}/environments/{encoded}", body), *policy_writes],
         )
     ]
 
@@ -977,6 +981,46 @@ def branch_policies(pages, environment: str) -> list[dict]:
                 raise unreadable("a branch policy has no id")
             policies.append(item)
     return policies
+
+
+# Deployment refs named one by one. GitHub's other option, `protected_branches`,
+# counts branch protection rules and not rulesets, and this baseline protects the
+# default branch with a ruleset, so that option would not limit the environment
+# to it.
+CUSTOM_BRANCH_POLICY = {"protected_branches": False, "custom_branch_policies": True}
+
+
+def default_branch_policy(
+    api: GitHubApi, repo: str, name: str, detail: dict | None, default_branch: str
+) -> tuple[bool, list[tuple[str, str, dict | None]]]:
+    """Whether environment `name` admits exactly the default branch, and the fix.
+
+    The writes go after the PUT that sets `CUSTOM_BRANCH_POLICY`. They remove
+    every existing rule before adding the exact one, so an interrupted run
+    leaves the environment admitting no more refs than it did.
+    """
+    policy_path = (
+        f"repos/{repo}/environments/{quote(name, safe='')}/deployment-branch-policies"
+    )
+    policy = (detail or {}).get("deployment_branch_policy") or {}
+    current: list[dict] = []
+    if policy.get("custom_branch_policies") is True:
+        current = branch_policies(
+            api.get(f"{policy_path}?per_page=100", paginate=True), name
+        )
+    # A policy without `type` is a branch policy, GitHub's default.
+    refs = [(item.get("type") or "branch", item.get("name")) for item in current]
+    if (
+        policy.get("protected_branches") is False
+        and policy.get("custom_branch_policies") is True
+        and refs == [("branch", default_branch)]
+    ):
+        return True, []
+    writes: list[tuple[str, str, dict | None]] = [
+        ("DELETE", f"{policy_path}/{item['id']}", None) for item in current
+    ]
+    writes.append(("POST", policy_path, {"name": default_branch, "type": "branch"}))
+    return False, writes
 
 
 def release_publishing(api: GitHubApi, repo: str) -> bool:
@@ -1094,13 +1138,11 @@ def step_monitoring_environments(
         body = {
             "wait_timer": 0,
             "reviewers": [],
-            "deployment_branch_policy": {
-                "protected_branches": False,
-                "custom_branch_policies": True,
-            },
+            "deployment_branch_policy": dict(CUSTOM_BRANCH_POLICY),
         }
-        policy_path = f"repos/{repo}/environments/{encoded}/deployment-branch-policies"
-        create_policy = ("POST", policy_path, {"name": default_branch, "type": "branch"})
+        policy_is_exact, policy_writes = default_branch_policy(
+            api, repo, name, detail, default_branch
+        )
         target = f"environment {name}"
         summary = (
             f"read-only drift monitoring for {base}, exact {default_branch!r} branch only, "
@@ -1113,22 +1155,11 @@ def step_monitoring_environments(
                     target,
                     summary,
                     ["environment: <absent> -> present"],
-                    [("PUT", f"repos/{repo}/environments/{encoded}", body), create_policy],
+                    [("PUT", f"repos/{repo}/environments/{encoded}", body), *policy_writes],
                 )
             )
             continue
-        policy = detail.get("deployment_branch_policy") or {}
         current_reviewers, _ = environment_reviewers(detail)
-        current_policies = []
-        if policy.get("custom_branch_policies") is True:
-            current_policies = branch_policies(
-                api.get(f"{policy_path}?per_page=100", paginate=True), name
-            )
-        policy_is_exact = (
-            policy.get("protected_branches") is False
-            and policy.get("custom_branch_policies") is True
-            and [item.get("name") for item in current_policies] == [default_branch]
-        )
         details = field_differences(
             {
                 # A reviewer added by hand parks every scheduled check; report
@@ -1138,28 +1169,35 @@ def step_monitoring_environments(
             },
             {"reviewers": 0, "deployment_branch_policy.exact_default_branch": True},
         )
-        writes: list[tuple[str, str, dict | None]] = []
-        if details:
-            writes.append(("PUT", f"repos/{repo}/environments/{encoded}", body))
-            for item in current_policies:
-                if item.get("id") is not None:
-                    writes.append(("DELETE", f"{policy_path}/{item['id']}", None))
-            writes.append(create_policy)
         steps.append(
             Step(
                 UNCHANGED if not details else UPDATE,
                 target,
                 summary,
                 details,
-                writes,
+                []
+                if not details
+                else [
+                    ("PUT", f"repos/{repo}/environments/{encoded}", body),
+                    *policy_writes,
+                ],
             )
         )
     return steps
 
 
 def step_environments(
-    api: GitHubApi, repo: str, environments: list[str], reviewers: list[dict]
+    api: GitHubApi,
+    repo: str,
+    environments: list[str],
+    reviewers: list[dict],
+    default_branch: str,
 ) -> list[Step]:
+    """Create each deployment environment: reviewers and the exact default branch.
+
+    An environment set up with another branch policy, GitHub's
+    `protected_branches` option included, is moved to the exact one.
+    """
     steps: list[Step] = []
     for name in environments:
         encoded = quote(name, safe="")
@@ -1180,50 +1218,51 @@ def step_environments(
             "wait_timer": 0,
             "prevent_self_review": True,
             "reviewers": target_reviewers,
-            "deployment_branch_policy": {
-                "protected_branches": True,
-                "custom_branch_policies": False,
-            },
+            "deployment_branch_policy": dict(CUSTOM_BRANCH_POLICY),
         }
+        policy_is_exact, policy_writes = default_branch_policy(
+            api, repo, name, detail, default_branch
+        )
+        summary = (
+            f"{len(target_reviewers)} reviewer(s), self-review prevented, "
+            f"exact {default_branch!r} branch only"
+        )
         if detail is None:
             steps.append(
                 Step(
                     CREATE,
                     f"environment {name}",
-                    f"{len(target_reviewers)} reviewer(s), self-review prevented, "
-                    "protected branches only",
+                    summary,
                     ["environment: <absent> -> present"],
-                    [("PUT", f"repos/{repo}/environments/{encoded}", body)],
+                    [("PUT", f"repos/{repo}/environments/{encoded}", body), *policy_writes],
                 )
             )
             continue
-        policy = detail.get("deployment_branch_policy") or {}
         comparable = {
             "prevent_self_review": prevents,
             "reviewers": sorted(
                 (entry["type"], entry["id"]) for entry in current_reviewers
             ),
-            "deployment_branch_policy.protected_branches": policy.get(
-                "protected_branches"
-            )
-            is True,
+            "deployment_branch_policy.exact_default_branch": policy_is_exact,
         }
         wanted = {
             "prevent_self_review": True,
             "reviewers": sorted((entry["type"], entry["id"]) for entry in target_reviewers),
-            "deployment_branch_policy.protected_branches": True,
+            "deployment_branch_policy.exact_default_branch": True,
         }
         details = field_differences(comparable, wanted)
         steps.append(
             Step(
                 UNCHANGED if not details else UPDATE,
                 f"environment {name}",
-                f"{len(target_reviewers)} reviewer(s), self-review prevented, "
-                "protected branches only",
+                summary,
                 details,
                 []
                 if not details
-                else [("PUT", f"repos/{repo}/environments/{encoded}", body)],
+                else [
+                    ("PUT", f"repos/{repo}/environments/{encoded}", body),
+                    *policy_writes,
+                ],
             )
         )
     return steps
@@ -1270,6 +1309,7 @@ def build_plan(api: GitHubApi, args) -> Plan:
     # reviewers on a private repository need Enterprise. Say so up front, so a
     # FAILED environment step below is read as a plan limit, not a typo.
     repository = optional_get(api, f"repos/{repo}") or {}
+    default_branch = repository.get("default_branch") or "main"
     if environments and repository.get("private") is True:
         plan.warnings.append(
             f"{repo} is a private repository. GitHub Environments, environment "
@@ -1306,15 +1346,11 @@ def build_plan(api: GitHubApi, args) -> Plan:
     # there too, and its administration-read token has to be fenced to the
     # protected branch by an environment rather than left as a repository secret
     # that any pushable branch could dispatch its way to.
-    plan.steps.extend(step_audit_token_environment(api, repo))
+    plan.steps.extend(step_audit_token_environment(api, repo, default_branch))
     publishes = release_publishing(api, repo)
     if publishes:
         # Template included: upstream is a template and publishes the image.
-        plan.steps.extend(
-            step_release_environment(
-                api, repo, repository.get("default_branch") or "main"
-            )
-        )
+        plan.steps.extend(step_release_environment(api, repo, default_branch))
 
     if args.template_repo:
         plan.notes.append("")
@@ -1325,10 +1361,11 @@ def build_plan(api: GitHubApi, args) -> Plan:
             "protected-environment checks."
         )
     elif environments:
-        plan.steps.extend(step_environments(api, repo, environments, reviewers))
+        plan.steps.extend(
+            step_environments(api, repo, environments, reviewers, default_branch)
+        )
         monitoring = resolve_monitoring_environments(args, environments)
         if monitoring:
-            default_branch = repository.get("default_branch") or "main"
             plan.steps.extend(
                 step_monitoring_environments(api, repo, monitoring, default_branch)
             )

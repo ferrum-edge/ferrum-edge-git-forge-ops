@@ -185,10 +185,14 @@ def configured_responses(
         "name": bootstrap.SETTINGS_AUDIT_ENVIRONMENT,
         "protection_rules": [],
         "deployment_branch_policy": {
-            "protected_branches": True,
-            "custom_branch_policies": False,
+            "protected_branches": False,
+            "custom_branch_policies": True,
         },
     }
+    for name in (bootstrap.SETTINGS_AUDIT_ENVIRONMENT, *environments):
+        responses[
+            f"repos/{REPO}/environments/{name}/deployment-branch-policies?per_page=100"
+        ] = [{"branch_policies": [{"id": 17, "name": "main", "type": "branch"}]}]
     for name in environments:
         responses[f"repos/{REPO}/environments/{name}"] = {
             "name": name,
@@ -202,8 +206,8 @@ def configured_responses(
                 }
             ],
             "deployment_branch_policy": {
-                "protected_branches": True,
-                "custom_branch_policies": False,
+                "protected_branches": False,
+                "custom_branch_policies": True,
             },
         }
     return responses
@@ -1057,7 +1061,40 @@ class EnvironmentTests(unittest.TestCase):
             self.assertEqual(body["reviewers"], [{"type": "User", "id": REVIEWER_ID}])
             self.assertEqual(
                 body["deployment_branch_policy"],
-                {"protected_branches": True, "custom_branch_policies": False},
+                {"protected_branches": False, "custom_branch_policies": True},
+            )
+            self.assertEqual(
+                step.writes[1:],
+                [
+                    (
+                        "POST",
+                        f"{path}/deployment-branch-policies",
+                        {"name": "main", "type": "branch"},
+                    )
+                ],
+            )
+
+    def test_the_environment_policy_names_the_repositorys_default_branch(self):
+        responses = configured_responses()
+        responses[f"repos/{REPO}"] = dict(
+            responses[f"repos/{REPO}"], default_branch="trunk"
+        )
+        plan = bootstrap.build_plan(
+            FakeApi(responses), namespace(environment=["production"], reviewer=["octocat"])
+        )
+        for name, action in (
+            ("production", bootstrap.CREATE),
+            (bootstrap.SETTINGS_AUDIT_ENVIRONMENT, bootstrap.UPDATE),
+        ):
+            step = next(step for step in plan.steps if step.target == f"environment {name}")
+            self.assertEqual(step.action, action)
+            self.assertEqual(
+                step.writes[-1],
+                (
+                    "POST",
+                    f"repos/{REPO}/environments/{name}/deployment-branch-policies",
+                    {"name": "trunk", "type": "branch"},
+                ),
             )
 
     def test_an_environment_without_a_reviewer_is_blocked_not_silently_created(self):
@@ -1079,10 +1116,7 @@ class EnvironmentTests(unittest.TestCase):
         responses = configured_responses(environments=("production",))
         detail = responses[f"repos/{REPO}/environments/production"]
         detail["protection_rules"][0]["prevent_self_review"] = False
-        detail["deployment_branch_policy"] = {
-            "protected_branches": False,
-            "custom_branch_policies": True,
-        }
+        detail["deployment_branch_policy"] = None
         api = FakeApi(responses)
         plan = bootstrap.build_plan(
             api, namespace(environment=["production"], reviewer=["octocat"])
@@ -1091,7 +1125,74 @@ class EnvironmentTests(unittest.TestCase):
         self.assertEqual(step.action, bootstrap.UPDATE)
         joined = "\n".join(step.details)
         self.assertIn("prevent_self_review: false -> true", joined)
-        self.assertIn("deployment_branch_policy.protected_branches: false -> true", joined)
+        self.assertIn(
+            "deployment_branch_policy.exact_default_branch: false -> true", joined
+        )
+
+    def test_the_protected_branches_option_is_replaced_and_reviewers_kept(self):
+        # GitHub counts branch protection rules for that option, not rulesets.
+        responses = configured_responses(environments=("production",))
+        path = f"repos/{REPO}/environments/production"
+        responses[path]["deployment_branch_policy"] = {
+            "protected_branches": True,
+            "custom_branch_policies": False,
+        }
+        plan = bootstrap.build_plan(
+            FakeApi(responses), namespace(environment=["production"])
+        )
+        step = next(step for step in plan.steps if step.target == "environment production")
+        self.assertEqual(step.action, bootstrap.UPDATE)
+        self.assertEqual(
+            [write[:2] for write in step.writes],
+            [("PUT", path), ("POST", f"{path}/deployment-branch-policies")],
+        )
+        body = step.writes[0][2]
+        self.assertEqual(body["reviewers"], [{"type": "User", "id": REVIEWER_ID}])
+        self.assertEqual(
+            body["deployment_branch_policy"],
+            {"protected_branches": False, "custom_branch_policies": True},
+        )
+
+    def test_a_wider_or_mistyped_custom_policy_is_replaced(self):
+        path = f"repos/{REPO}/environments/production"
+        policies = f"{path}/deployment-branch-policies"
+        for listed in (
+            [],
+            [{"id": 5, "name": "*", "type": "branch"}],
+            [{"id": 5, "name": "main", "type": "tag"}],
+            [
+                {"id": 5, "name": "main", "type": "branch"},
+                {"id": 6, "name": "v*", "type": "tag"},
+            ],
+        ):
+            with self.subTest(listed=listed):
+                responses = configured_responses(environments=("production",))
+                responses[f"{policies}?per_page=100"] = [{"branch_policies": listed}]
+                plan = bootstrap.build_plan(
+                    FakeApi(responses), namespace(environment=["production"])
+                )
+                step = next(
+                    step for step in plan.steps if step.target == "environment production"
+                )
+                self.assertEqual(step.action, bootstrap.UPDATE)
+                self.assertEqual(
+                    [write[:2] for write in step.writes],
+                    [
+                        ("PUT", path),
+                        *(("DELETE", f"{policies}/{item['id']}") for item in listed),
+                        ("POST", policies),
+                    ],
+                )
+
+    def test_reviewer_drift_alone_leaves_an_exact_policy_in_place(self):
+        responses = configured_responses(environments=("production",))
+        path = f"repos/{REPO}/environments/production"
+        responses[path]["protection_rules"][0]["prevent_self_review"] = False
+        plan = bootstrap.build_plan(
+            FakeApi(responses), namespace(environment=["production"])
+        )
+        step = next(step for step in plan.steps if step.target == "environment production")
+        self.assertEqual([write[:2] for write in step.writes], [("PUT", path)])
 
     def test_no_environments_resolved_is_reported_as_a_note(self):
         api = FakeApi(configured_responses())
@@ -1125,7 +1226,17 @@ class AuditTokenEnvironmentTests(unittest.TestCase):
         self.assertEqual(body["reviewers"], [])
         self.assertEqual(
             body["deployment_branch_policy"],
-            {"protected_branches": True, "custom_branch_policies": False},
+            {"protected_branches": False, "custom_branch_policies": True},
+        )
+        self.assertEqual(
+            step.writes[1:],
+            [
+                (
+                    "POST",
+                    f"{path}/deployment-branch-policies",
+                    {"name": "main", "type": "branch"},
+                )
+            ],
         )
 
     def test_a_template_repository_gets_it_too(self):
@@ -1135,20 +1246,34 @@ class AuditTokenEnvironmentTests(unittest.TestCase):
         )
         self.assertEqual(self.audit_step(plan).action, bootstrap.CREATE)
 
-    def test_an_unrestricted_audit_environment_is_updated(self):
-        responses = configured_responses()
-        responses[
-            f"repos/{REPO}/environments/{bootstrap.SETTINGS_AUDIT_ENVIRONMENT}"
-        ]["deployment_branch_policy"] = {
-            "protected_branches": False,
-            "custom_branch_policies": True,
-        }
-        step = self.audit_step(bootstrap.build_plan(FakeApi(responses), namespace()))
-        self.assertEqual(step.action, bootstrap.UPDATE)
-        self.assertIn(
-            "deployment_branch_policy.protected_branches: false -> true",
-            "\n".join(step.details),
+    def test_a_configured_audit_environment_is_unchanged(self):
+        step = self.audit_step(
+            bootstrap.build_plan(FakeApi(configured_responses()), namespace())
         )
+        self.assertEqual(step.action, bootstrap.UNCHANGED)
+        self.assertEqual(step.writes, [])
+
+    def test_an_audit_environment_with_another_policy_is_updated(self):
+        path = f"repos/{REPO}/environments/{bootstrap.SETTINGS_AUDIT_ENVIRONMENT}"
+        for policy in (
+            None,
+            {"protected_branches": True, "custom_branch_policies": False},
+        ):
+            with self.subTest(policy=policy):
+                responses = configured_responses()
+                responses[path]["deployment_branch_policy"] = policy
+                step = self.audit_step(
+                    bootstrap.build_plan(FakeApi(responses), namespace())
+                )
+                self.assertEqual(step.action, bootstrap.UPDATE)
+                self.assertIn(
+                    "deployment_branch_policy.exact_default_branch: false -> true",
+                    "\n".join(step.details),
+                )
+                self.assertEqual(
+                    [write[:2] for write in step.writes],
+                    [("PUT", path), ("POST", f"{path}/deployment-branch-policies")],
+                )
 
     def test_a_reviewer_on_the_audit_environment_is_reported_and_removed(self):
         # A reviewer here holds every scheduled audit in "waiting for approval",
