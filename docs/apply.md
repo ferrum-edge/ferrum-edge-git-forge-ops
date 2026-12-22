@@ -208,7 +208,7 @@ referential integrity:
 | Rank | Operations |
 |---|---|
 | 0 | Add/Modify Upstream, Add/Modify Consumer |
-| 1 | Add/Modify PluginConfig |
+| 1 | Add PluginConfig, then Modify PluginConfig |
 | 2 | Add/Modify Proxy (including new proxy + scoped-plugin create batches) |
 | 3 | Delete Proxy |
 | 4 | Delete PluginConfig |
@@ -245,8 +245,10 @@ so the proxy change must land first.
   namespace.
 - **Proxy deletes send `cleanup_orphaned_upstream=false`**, so the gateway
   never deletes an upstream behind the repository's back.
-- **Plugin retention.** Proxies are deleted before plugins, and plugins
-  referenced by a proxy whose delete failed are kept.
+- **Plugin retention.** Proxies are deleted before plugins. Plugins that a
+  proxy whose delete failed references are kept, and so are `global` plugins
+  that still guard it.
+- **Routes stay guarded.** See [Guarded routes](#guarded-routes).
 
 When a namespace's diff is **only adds**, apply uses `POST /batch`: one
 transaction per chunk, chunked under the gateway's 1 MiB body limit. A new
@@ -265,6 +267,42 @@ Retargeting an existing plugin to a brand-new proxy cannot use a create-only
 batch; the gateway rejects that plugin update, so apply withholds the proxy
 create and defers pruning. Create the proxy in an earlier apply, or use
 exclusive `full_replace`.
+
+## Guarded routes
+
+Incremental apply writes one row at a time, so it checks at every step that no
+route is served without a guard the plan keeps. A guard is authentication (the
+`require_auth_plugin` allowlist, or the built-in authenticators without a
+policy) and any other plugin that can refuse a request: authorization,
+security, traffic and AI plugins, and custom plugins. `cors`, transformation
+and telemetry plugins are not guards.
+
+- **A proxy waits for the plugins it depends on.** A proxy create or update is
+  withheld when a plugin config it references failed to write, and when an
+  enabled `global` guard that covers it failed to write. A `global` guard does
+  not cover a proxy with its own instance of the same plugin. This holds for
+  single writes, for later `POST /batch` chunks and for the individual creates
+  after a rejected batch. Batches carry `global` plugin configs before any
+  proxy.
+- **A plugin write must not uncover a route.** Ferrum Edge detaches a plugin
+  config from its proxies when its scope becomes `global`, or `proxy` with
+  another target, and a config that stops being `global` stops covering every
+  proxy at once. If the plan would take a guard off a live proxy with one write
+  and restore it with a later one, or delete the proxy later, apply refuses the
+  namespace before writing anything. `plan` lists the writes under
+  `=== Apply Blockers ===`, sets `apply_blocked` and
+  `unprotected_transitions` in its JSON and exits 1, and the PR review's
+  verdict says apply is blocked. An example is changing a `key_auth` config
+  from `global` to `proxy_group` under the same id.
+- **An earlier failure stops the writes that relied on it.** Disabling an old
+  guard is not sent when the write of its replacement failed.
+
+To make such a change with incremental apply, declare the replacement under a
+new plugin config id, attach it to the proxies, and remove the old config in the
+same change. Apply creates the replacement, attaches it, and deletes the old
+config last; if any write fails, the delete is deferred. Two separate applies
+also work. `full_replace` (exclusive ownership only) makes the change
+atomically per namespace and is not affected by this check.
 
 ## Changes made during an apply
 

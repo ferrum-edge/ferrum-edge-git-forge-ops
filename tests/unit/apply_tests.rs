@@ -3100,6 +3100,358 @@ async fn failed_plugin_withholds_only_its_own_cyclic_create_group() {
     assert!(result.into_result().is_err());
 }
 
+fn guard_plugin(
+    id: &str,
+    plugin_name: &str,
+    scope: gitforgeops::config::schema::PluginScope,
+) -> gitforgeops::config::schema::PluginConfig {
+    let mut plugin = plugin_config(id, "team-alpha", "unused", None);
+    plugin.plugin_name = plugin_name.to_string();
+    plugin.scope = scope;
+    plugin.proxy_id = None;
+    plugin
+}
+
+fn listing(mut proxy: Proxy, plugin_ids: &[&str]) -> Proxy {
+    proxy.plugins = plugin_ids
+        .iter()
+        .map(|id| gitforgeops::config::schema::PluginAssociation {
+            plugin_config_id: (*id).to_string(),
+        })
+        .collect();
+    proxy
+}
+
+fn on_port(mut proxy: Proxy, port: u16) -> Proxy {
+    proxy.backend_port = port;
+    proxy
+}
+
+/// Apply `desired` over `actual` in namespace `team-alpha`; `routes` take
+/// precedence over the tagged single-row reads of `actual`.
+async fn apply_over(
+    desired: &GatewayConfig,
+    actual: GatewayConfig,
+    mut routes: Vec<RecordingRoute>,
+) -> (ApplyResult, Vec<String>) {
+    routes.push(("GET /health".into(), 200, HEALTHY.into(), vec![]));
+    routes.extend(tagged_rows(&actual));
+    let (url, requests) = spawn_recording_gateway(routes);
+    let planned_actuals = BTreeMap::from([("team-alpha".into(), actual)]);
+    let result = apply_api(
+        desired,
+        &stub_client(url),
+        &["team-alpha".into()],
+        OwnershipScope::Exclusive,
+        Some(&planned_actuals),
+        Some(&no_extras(&planned_actuals)),
+        &ApplyOptions::default(),
+    )
+    .await
+    .unwrap();
+    let lines = mutation_lines(&requests);
+    (result, lines)
+}
+
+fn refused(needle: &str) -> RecordingRoute {
+    (
+        needle.into(),
+        400,
+        r#"{"error":"invalid config"}"#.into(),
+        vec![],
+    )
+}
+
+/// No proxy lists a `global` config, so the dependency has to be found by
+/// scope: neither a new nor an updated route goes out without it.
+#[tokio::test]
+async fn failed_global_guard_withholds_the_proxies_it_covers() {
+    use gitforgeops::config::schema::PluginScope;
+
+    let existing = proxy("p0", "team-alpha", None);
+    let own = guard_plugin("own", "key_auth", PluginScope::ProxyGroup);
+    let covered_by_own = listing(proxy("p2", "team-alpha", None), &["own"]);
+    let actual = GatewayConfig {
+        proxies: vec![existing.clone(), covered_by_own.clone()],
+        plugin_configs: vec![own.clone()],
+        ..Default::default()
+    };
+    let desired = GatewayConfig {
+        proxies: vec![
+            on_port(existing, 9090),
+            proxy("p1", "team-alpha", None),
+            // Its own instance displaces the global one, so it goes ahead.
+            on_port(covered_by_own, 9090),
+        ],
+        plugin_configs: vec![guard_plugin("g", "key_auth", PluginScope::Global), own],
+        ..Default::default()
+    };
+    let (result, writes) =
+        apply_over(&desired, actual, vec![refused("POST /plugins/config")]).await;
+    assert_eq!(
+        writes,
+        vec!["POST /plugins/config HTTP/1.1", "PUT /proxies/p2 HTTP/1.1"]
+    );
+    assert_eq!(result.errors.len(), 3, "{:?}", result.errors);
+    for (error, write) in result.errors[1..]
+        .iter()
+        .zip(["Proxy p0 update", "Proxy p1 create"])
+    {
+        assert!(
+            error.contains(write)
+                && error.contains("global PluginConfig g, which guards it, failed to write"),
+            "{error}"
+        );
+    }
+    assert!(result.into_result().is_err());
+}
+
+#[tokio::test]
+async fn failed_global_guard_withholds_new_proxies_when_a_batch_is_replayed() {
+    use gitforgeops::config::schema::PluginScope;
+
+    let desired = GatewayConfig {
+        proxies: vec![proxy("p1", "team-alpha", None)],
+        plugin_configs: vec![guard_plugin("g", "key_auth", PluginScope::Global)],
+        ..Default::default()
+    };
+    let (result, writes) = apply_over(
+        &desired,
+        GatewayConfig::default(),
+        vec![refused("POST /batch"), refused("POST /plugins/config")],
+    )
+    .await;
+    assert_eq!(
+        writes,
+        vec!["POST /batch HTTP/1.1", "POST /plugins/config HTTP/1.1"]
+    );
+    assert_eq!(result.created, 0);
+    assert_eq!(result.errors.len(), 2, "{:?}", result.errors);
+    assert!(
+        result.errors[1].contains("Proxy p1 create")
+            && result.errors[1].contains("global PluginConfig g"),
+        "{:?}",
+        result.errors
+    );
+}
+
+/// The namespace needs two requests. The one with the global config did not
+/// commit, so the one with the proxy is not sent.
+#[tokio::test]
+async fn uncommitted_batch_chunk_with_a_global_guard_withholds_later_chunks() {
+    use gitforgeops::config::schema::PluginScope;
+
+    let padding = "x".repeat(700_000);
+    let mut global = guard_plugin("z-guard", "key_auth", PluginScope::Global);
+    global.config = serde_json::json!({ "padding": padding });
+    let mut new_proxy = proxy("p1", "team-alpha", None);
+    new_proxy.name = Some(padding);
+    // A scoped config whose id sorts first must not pull its proxy's chunk
+    // ahead of the global config.
+    let new_proxy = listing(new_proxy, &["a-scoped"]);
+    let desired = GatewayConfig {
+        proxies: vec![new_proxy],
+        plugin_configs: vec![global, plugin_config("a-scoped", "team-alpha", "p1", None)],
+        ..Default::default()
+    };
+    let (result, writes) = apply_over(
+        &desired,
+        GatewayConfig::default(),
+        vec![
+            (
+                "GET /backup".into(),
+                200,
+                serde_json::to_string(&GatewayConfig::default()).unwrap(),
+                vec![],
+            ),
+            (
+                "POST /batch".into(),
+                502,
+                r#"{"error":"bad gateway"}"#.into(),
+                vec![],
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(writes, vec!["POST /batch HTTP/1.1"], "{:?}", result.errors);
+    assert!(result.fatal_error.is_none(), "{:?}", result.fatal_error);
+    assert_eq!(result.errors.len(), 2, "{:?}", result.errors);
+    assert!(result.errors[0].contains("did not commit"));
+    assert!(
+        result.errors[1].contains("Proxy p1 create")
+            && result.errors[1].contains("global PluginConfig z-guard")
+            && result.errors[1].contains("a-scoped"),
+        "{:?}",
+        result.errors
+    );
+}
+
+#[tokio::test]
+async fn failed_global_telemetry_does_not_withhold_proxies() {
+    use gitforgeops::config::schema::PluginScope;
+
+    let existing = proxy("p0", "team-alpha", None);
+    let desired = GatewayConfig {
+        proxies: vec![on_port(existing.clone(), 9090)],
+        plugin_configs: vec![guard_plugin("log", "stdout_logging", PluginScope::Global)],
+        ..Default::default()
+    };
+    let actual = GatewayConfig {
+        proxies: vec![existing],
+        ..Default::default()
+    };
+    let (result, writes) =
+        apply_over(&desired, actual, vec![refused("POST /plugins/config")]).await;
+    assert_eq!(
+        writes,
+        vec!["POST /plugins/config HTTP/1.1", "PUT /proxies/p0 HTTP/1.1"]
+    );
+    assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
+}
+
+/// `global` to `proxy_group` under the same id takes the plugin off every
+/// proxy until each proxy write attaches it again.
+#[tokio::test]
+async fn in_place_narrowing_of_a_global_guard_is_refused_before_any_write() {
+    use gitforgeops::apply::unprotected_transitions;
+    use gitforgeops::config::schema::PluginScope;
+
+    let route = proxy("p1", "team-alpha", None);
+    let actual = GatewayConfig {
+        proxies: vec![route.clone()],
+        plugin_configs: vec![guard_plugin("auth", "key_auth", PluginScope::Global)],
+        ..Default::default()
+    };
+    let desired = GatewayConfig {
+        proxies: vec![listing(route, &["auth"])],
+        plugin_configs: vec![guard_plugin("auth", "key_auth", PluginScope::ProxyGroup)],
+        ..Default::default()
+    };
+    let diffs = gitforgeops::diff::compute_diff(&desired, &actual).unwrap();
+    for (strategy, blocked) in [
+        (ApplyStrategy::Incremental, true),
+        (ApplyStrategy::FullReplace, false),
+    ] {
+        let preview = unprotected_transitions(
+            &strategy,
+            [("team-alpha", &desired, &actual)],
+            &diffs,
+            &Default::default(),
+        );
+        assert_eq!(preview.contains_key("team-alpha"), blocked, "{preview:?}");
+    }
+
+    let (result, writes) = apply_over(&desired, actual, vec![]).await;
+    assert!(writes.is_empty(), "{writes:?}");
+    assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
+    for expected in ["`auth`", "`p1`", "new PluginConfig id", "full_replace"] {
+        assert!(result.errors[0].contains(expected), "{:?}", result.errors);
+    }
+}
+
+/// The replacement the refusal above asks for: attach first, delete last, and
+/// keep the old config when attaching fails.
+#[tokio::test]
+async fn guard_replacement_under_a_new_id_attaches_before_it_deletes() {
+    use gitforgeops::config::schema::PluginScope;
+
+    let route = proxy("p1", "team-alpha", None);
+    let actual = GatewayConfig {
+        proxies: vec![route.clone()],
+        plugin_configs: vec![guard_plugin("auth", "key_auth", PluginScope::Global)],
+        ..Default::default()
+    };
+    let desired = GatewayConfig {
+        proxies: vec![listing(route, &["auth-group"])],
+        plugin_configs: vec![guard_plugin(
+            "auth-group",
+            "key_auth",
+            PluginScope::ProxyGroup,
+        )],
+        ..Default::default()
+    };
+    let (result, writes) = apply_over(&desired, actual.clone(), vec![]).await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(writes.len(), 3, "{writes:?}");
+    assert_eq!(writes[0], "POST /plugins/config HTTP/1.1");
+    assert_eq!(writes[1], "PUT /proxies/p1 HTTP/1.1");
+    assert!(writes[2].starts_with("DELETE /plugins/config/auth"));
+
+    let (result, writes) = apply_over(&desired, actual, vec![refused("PUT /proxies/p1")]).await;
+    assert_eq!(writes.len(), 2, "{writes:?}");
+    assert_eq!(result.deletes_deferred, 1);
+}
+
+/// Disabling one global guard while adding another is safe only when the new
+/// one landed, whatever their ids.
+#[tokio::test]
+async fn global_guard_is_not_disabled_when_its_replacement_failed() {
+    use gitforgeops::config::schema::PluginScope;
+
+    let route = proxy("p1", "team-alpha", None);
+    let old = guard_plugin("a-old", "key_auth", PluginScope::Global);
+    let mut disabled = old.clone();
+    disabled.enabled = false;
+    let actual = GatewayConfig {
+        proxies: vec![route.clone()],
+        plugin_configs: vec![old],
+        ..Default::default()
+    };
+    let desired = GatewayConfig {
+        proxies: vec![route],
+        plugin_configs: vec![
+            disabled,
+            guard_plugin("b-new", "key_auth", PluginScope::Global),
+        ],
+        ..Default::default()
+    };
+    let (result, writes) = apply_over(&desired, actual.clone(), vec![]).await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(writes.len(), 2, "{writes:?}");
+    assert_eq!(writes[0], "POST /plugins/config HTTP/1.1");
+    assert!(writes[1].starts_with("PUT /plugins/config/a-old"));
+
+    let (result, writes) =
+        apply_over(&desired, actual, vec![refused("POST /plugins/config")]).await;
+    assert_eq!(writes, vec!["POST /plugins/config HTTP/1.1"]);
+    assert_eq!(result.errors.len(), 2, "{:?}", result.errors);
+    assert!(
+        result.errors[1].contains("PluginConfig a-old update")
+            && result.errors[1].contains("not sent")
+            && result.errors[1].contains("`p1`"),
+        "{:?}",
+        result.errors
+    );
+}
+
+#[tokio::test]
+async fn global_guard_stays_while_a_proxy_it_covers_could_not_be_deleted() {
+    use gitforgeops::config::schema::PluginScope;
+
+    let actual = GatewayConfig {
+        proxies: vec![proxy("p1", "team-alpha", None)],
+        plugin_configs: vec![guard_plugin("auth", "key_auth", PluginScope::Global)],
+        ..Default::default()
+    };
+    let (result, writes) = apply_over(
+        &GatewayConfig::default(),
+        actual,
+        vec![(
+            "DELETE /proxies/p1".into(),
+            409,
+            r#"{"error":"cannot delete proxy"}"#.into(),
+            vec![],
+        )],
+    )
+    .await;
+    assert_eq!(
+        writes,
+        vec!["DELETE /proxies/p1?cleanup_orphaned_upstream=false HTTP/1.1"]
+    );
+    assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
+    assert_eq!(result.deletes_deferred, 1);
+}
+
 #[tokio::test]
 async fn failed_proxy_delete_retains_its_plugin_and_ledger() {
     let mut routes = vec![(
@@ -3637,6 +3989,7 @@ async fn mixed_cycle_preview_orders_the_same_writes_as_execution_and_explains_fa
         &[],
         &[],
         false,
+        &Default::default(),
     );
     assert!(review.contains("POST /batch"));
     assert!(review.contains("never publishes a proxy without its scoped plugin"));

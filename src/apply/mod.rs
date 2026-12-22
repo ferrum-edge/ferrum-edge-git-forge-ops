@@ -1,5 +1,6 @@
 pub mod api_target;
 pub mod file_target;
+mod route_guard;
 
 pub use api_target::{
     adoption_candidates, adoption_summary_line, all_deletes_missing_warning, apply_api,
@@ -20,6 +21,7 @@ pub use file_target::{
     publish_export, publish_private_export, reconcile_mesh_file, render_file_yaml,
     render_mesh_yaml, MeshPublication, MeshRetractionScope, MESH_DOCUMENT_VERSION,
 };
+pub use route_guard::{unprotected_transitions, COVERAGE_GAP_REMEDY};
 
 /// Ownership changes must be explicit in every apply preview.
 pub const ADOPTION_PREVIEW_NOTICE: &str = "Adoption adds matching rows to the ownership ledger. \
