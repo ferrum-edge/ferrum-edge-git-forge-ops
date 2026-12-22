@@ -154,6 +154,20 @@ class DockerfileParsingTests(unittest.TestCase):
             "https://deb.debian.org/debian/pool/main/g/gzip/gzip_1.13-1+deb13u1_amd64.deb",
         )
 
+    def test_a_dated_snapshot_mirror_is_read(self):
+        mirror = check_base_image_pin.SNAPSHOT_MIRROR.replace(
+            "<YYYYMMDDTHHMMSSZ>", "20261222T005307Z"
+        )
+        pin = check_base_image_pin.parse_dockerfile(
+            DOCKERFILE.replace("https://deb.debian.org/debian/", mirror)
+        )
+        package = next(p for p in pin.packages if p.name == "gzip" and p.arch == "arm64")
+        self.assertEqual(
+            pin.url_for(package),
+            "https://snapshot.debian.org/archive/debian-security/20261222T005307Z/"
+            "pool/main/g/gzip/gzip_1.13-1+deb13u1_arm64.deb",
+        )
+
     def test_the_install_command_is_not_mistaken_for_a_purge(self):
         pin = check_base_image_pin.parse_dockerfile(DOCKERFILE)
         self.assertNotIn("runtime-security-updates", pin.purged)
@@ -248,77 +262,28 @@ class RealDockerfileTests(unittest.TestCase):
         )
         self.assertIn("dpkg --purge", instructions)
 
-    def test_the_live_dockerfile_pins_exactly_the_fixes_the_base_lacks(self):
-        self.assertEqual(
-            self.pin.versions_by_name(),
-            {
-                "libc-bin": {"amd64": "2.41-12+deb13u6", "arm64": "2.41-12+deb13u6"},
-                "libc6": {"amd64": "2.41-12+deb13u6", "arm64": "2.41-12+deb13u6"},
-                "libzstd1": {"amd64": "1.5.7+dfsg-1+deb13u1", "arm64": "1.5.7+dfsg-1+deb13u1"},
-                # Architecture: all; the same file is listed in both blocks.
-                "login.defs": {"amd64": "4.17.4-2+deb13u1", "arm64": "4.17.4-2+deb13u1"},
-                "passwd": {"amd64": "4.17.4-2+deb13u1", "arm64": "4.17.4-2+deb13u1"},
-            },
-        )
-        self.assertEqual(
-            {(package.name, package.target): package.digest for package in self.pin.packages},
-            {
-                ("libc6", "amd64"): "e9bb3497fa0def62266ef6300d07ce830ef52d52922352723417d3719ef87f0e",
-                ("libc6", "arm64"): "ebcfd639bfc151e63d4826ea573aebc2a1cda2e0558b544fe712ea0fbd58ac30",
-                ("libc-bin", "amd64"): "dd40c7d860e114b554160c0c2834b91dd2d8f01d0ed20c7c429621aee15dd3b0",
-                ("libc-bin", "arm64"): "4974b72a1dbe563e3331c9072a670707773bd4c416cb06d3aad7c1962703e468",
-                ("libzstd1", "amd64"): "23a6f8a774d5dceda5f759b4ecdcdd652dfbefbf8271912e6a7ab0ee3250dc75",
-                ("libzstd1", "arm64"): "ab5ad90f986b315bfa12be50f438aa3453e32da3b29540844d2d847800d2ce08",
-                ("login.defs", "amd64"): "5573474d7bdfab60b27abdb6cbd5c5d4bf898e86d17fd8956eed6a4ebf1a4246",
-                ("login.defs", "arm64"): "5573474d7bdfab60b27abdb6cbd5c5d4bf898e86d17fd8956eed6a4ebf1a4246",
-                ("passwd", "amd64"): "e7f364ab275542ba9cfdf0c6bec9276fbac3ef6fe27d3a65674bd29ba3d32096",
-                ("passwd", "arm64"): "49acfe766c3dea4f760e330ff9f1142c052ba2198442a35ad7d22ecf65508f6f",
-            },
-        )
-        self.assertEqual(
-            self.pin.pools,
-            {
-                "libc6": "debian-security/pool/updates/main/g/glibc",
-                "libc-bin": "debian-security/pool/updates/main/g/glibc",
-                "libzstd1": "debian-security/pool/updates/main/libz/libzstd",
-                "login.defs": "debian-security/pool/updates/main/s/shadow",
-                "passwd": "debian-security/pool/updates/main/s/shadow",
-            },
-        )
-        self.assertEqual(self.pin.epochs, {"login.defs": 1, "passwd": 1})
-        self.assertEqual(self.pin.mirror, "https://deb.debian.org/")
-        self.assertEqual(
-            self.pin.url_for(
-                next(package for package in self.pin.packages if package.name == "libzstd1")
-            ),
-            "https://deb.debian.org/debian-security/pool/updates/main/libz/libzstd/"
-            "libzstd1_1.5.7+dfsg-1+deb13u1_amd64.deb",
-        )
-        self.assertEqual(
-            self.pin.url_for(
-                next(package for package in self.pin.packages if package.name == "passwd")
-            ),
-            "https://deb.debian.org/debian-security/pool/updates/main/s/shadow/"
-            "passwd_4.17.4-2+deb13u1_amd64.deb",
-        )
+    def test_the_live_dockerfile_relies_on_the_base_for_every_fix(self):
+        # The pinned base ships every reviewed update on both architectures, so
+        # the build downloads no .deb that the archive could later delete.
+        text = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+        self.assertEqual(self.pin.packages, [])
+        self.assertEqual(self.pin.pools, {})
+        self.assertEqual(self.pin.epochs, {})
+        self.assertEqual(self.pin.mirror, "")
         instructions = "\n".join(
-            line
-            for line in (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8").splitlines()
-            if not line.lstrip().startswith("#")
+            line for line in text.splitlines() if not line.lstrip().startswith("#")
         )
-        self.assertIn("runtime-security-updates", instructions)
-        self.assertIn("dpkg --install", instructions)
+        self.assertNotIn("runtime-security-updates", instructions)
+        self.assertNotIn("dpkg --install", instructions)
+        self.assertNotIn("debian.org", instructions)
         self.assertEqual(
             self.pin.digest,
-            "sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0",
-        )
-        self.assertIn(
-            "installed package metadata confirms it\n# already carries the fixes",
-            (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8"),
+            "sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979",
         )
 
     def test_every_pinned_package_carries_both_architectures_and_a_pool(self):
-        # Both architectures and their pool directory must stay in step.
+        # If the package stage is reintroduced, both architectures and their
+        # pool directory must stay in step. There are no pins at present.
         versions = self.pin.versions_by_name()
         for name, by_arch in versions.items():
             self.assertEqual(
@@ -752,6 +717,8 @@ class RenderTests(unittest.TestCase):
         report.uncovered = ["CVE-2026-1 HIGH perl-base 5.40.1-6 -> 5.40.1-6+deb13u2 (neither pinned nor purged)"]
         text = check_base_image_pin.render(report)
         self.assertIn("Reintroduce the reviewed `runtime-security-updates` builder stage", text)
+        self.assertIn("repin the runtime `FROM`", text)
+        self.assertIn(check_base_image_pin.SNAPSHOT_MIRROR, text)
         self.assertNotIn("SHA256SUMS", text)
 
 
