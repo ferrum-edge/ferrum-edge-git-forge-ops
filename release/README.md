@@ -240,7 +240,7 @@ The candidate pairing pins published Edge v1.2.0 to owner commit
 release artifacts, the verified x86_64 asset and default multi-platform image
 index listed above. The existing conditional API implementation is unchanged.
 Vendored Contracts are pinned to signed, published
-`contracts-edge-1.2.0` (tag object `@@CONTRACTS_TAG_OBJECT@@`,
+`contracts-edge-1.2.0` (tag object `96e98bc5935049d0175bcb95838042c555bc9994`,
 commit `119cafd9bb306fb0bad461cd97b5189134538935`);
 all scoped canonical copies and PIN hashes match that tag. The re-pin adds
 three `proxy_alerts` rules to

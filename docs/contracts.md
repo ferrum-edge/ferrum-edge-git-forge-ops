@@ -25,7 +25,7 @@ strict loader refuses each of them. The contract test fails on a re-pin to any r
 envelope is open again.
 
 The published [contracts-edge-1.2.0 release](https://github.com/ferrum-edge/ferrum-contracts/releases/tag/contracts-edge-1.2.0)
-is a signed annotated tag (`@@CONTRACTS_TAG_OBJECT@@`) that resolves to commit
+is a signed annotated tag (`96e98bc5935049d0175bcb95838042c555bc9994`) that resolves to commit
 `119cafd9bb306fb0bad461cd97b5189134538935`. Its Edge vocabulary provenance identifies published
 Edge v1.2.0 at `409d89d65fa3df52f014e669d43735337dbd9865`; the plugin catalog
 pins that source's `openapi.yaml` SHA-256 to
