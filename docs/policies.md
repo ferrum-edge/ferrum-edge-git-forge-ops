@@ -87,6 +87,19 @@ global ones with the same `plugin_name`, disabled instances dropped.
   case, and that list (read whether or not the rule is enabled) is how the
   repository declares one; the entry then matches only a plugin named exactly
   `KEY_AUTH`, never `key_auth`.
+- **An authenticator's own settings count too.** One that lets a request
+  through without an identity covers no protocol, and the finding names the
+  setting:
+  - `jwks_auth` with `allow_missing_token: true`. The gateway forwards a
+    request without a token when no other authenticator applies to it.
+  - `soap_ws_security` with none of `username_token.enabled`,
+    `x509_signature.enabled` and `saml.enabled` set to `true` (all default to
+    `false`). It then checks the message, not who sent it.
+
+  Another authenticator that runs on every request still covers the proxy. A
+  scoped instance with such a setting replaces a global instance of the same
+  `plugin_name`, so it can remove coverage. `conditional_auth_exemptions` does
+  not cover these settings. A custom authenticator's settings are not read.
 - **Per protocol.** The gateway filters each request's plugin chain by
   protocol. `http`/`https` proxies serve HTTP, gRPC and WebSocket; `tcp`/`tcps`
   get a TCP listener and `udp`/`dtls` a UDP listener. A proxy passes only when
@@ -107,7 +120,8 @@ global ones with the same `plugin_name`, disabled instances dropped.
   including when a stream proxy changes to passthrough. If enabled authenticators
   remain attached but cannot run on the resulting listener, the finding says
   there is no running authenticator; if none remain enabled, it says there is
-  no enabled authenticator.
+  no enabled authenticator. A live authenticator whose new settings let a
+  request through without an identity is reported as breaking.
 - **Conditional authenticators never count by default.** An authenticator with a
   `trigger` runs only on the requests its predicate matches (protocol, path,
   method, header, or any other match), and every other request reaches the
@@ -204,8 +218,29 @@ A proxy carrying AI traffic (any `ai_*` plugin, `mcp_gateway` or
 `a2a_gateway`) must also carry an enforcing content guardrail from
 `guardrail_plugin_names`. A guardrail with a `trigger` only runs for matching
 requests, so it does not satisfy the requirement unless an unconditional
-enforcing guardrail is also effective on that proxy. Dry-run and warn-only
-guardrails likewise do not satisfy the requirement.
+enforcing guardrail is also effective on that proxy.
+
+Nor does one whose settings keep it from refusing. The rule judges whether a
+guardrail refuses, not how much of the traffic it inspects. It counts a
+guardrail as not enforcing when its `config` has any of:
+
+- `enabled: false`. This is separate from the resource's own `enabled`: the
+  gateway loads the plugin and it does nothing.
+- `mode: dry_run` or `action: warn`.
+- For `ai_semantic_firewall`, no active rule that rejects. `default_action:
+  warn` turns the built-in packs into warnings, along with every `deny_topics`
+  and `custom_rules` entry without its own `action`; one rule that still
+  rejects in an inspected direction is enough. `allow_topics` rejects unless
+  `action_on_no_match: warn`.
+- A fail-open setting: `on_error: warn` or `allow`, `streaming_response: skip`,
+  `streaming.enforcement: detect`, `streaming.on_hold_timeout: forward`,
+  `fail_on_uninspectable_body: false`, `default_action: allow`,
+  `unknown_shape_action: allow`, `tools."*".action: allow` or `dry_run`, or
+  `approval.fail_on_error: warn` or `allow`.
+
+The security audit reports the first three groups as errors on
+`ai_prompt_shield`, `ai_semantic_firewall` and `ai_tool_governor`, whether or
+not this rule is enabled.
 
 ### `rate_limit_completeness`
 

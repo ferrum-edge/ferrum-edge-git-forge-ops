@@ -1,8 +1,8 @@
 use crate::config::schema::Proxy;
 use crate::config::{collect_namespaces, GatewayConfig};
 use crate::plugin_catalog::{
-    auth_coverage, http_family_auth_plugin_names, plugin_instance_list, AuthAllowlist,
-    AuthCoverage, EnabledPlugins, STREAM_AUTH_PLUGIN_NAMES,
+    auth_coverage, http_family_auth_plugin_names, permissive_instance_list, plugin_instance_list,
+    AuthAllowlist, AuthCoverage, EnabledPlugins, STREAM_AUTH_PLUGIN_NAMES,
 };
 use crate::policy::config::RequireAuthPluginRuleConfig;
 use crate::policy::{PolicyCheck, PolicyFinding};
@@ -28,7 +28,9 @@ impl RequireAuthPluginRule {
     /// gateway runs it on) are delegated to the shared `auth_coverage`
     /// classification. So is the trigger guard: an authenticator carrying a
     /// `trigger` only runs on the requests it matches, so it never counts,
-    /// and an intentionally public route needs a code-owned exemption.
+    /// and an intentionally public route needs a code-owned exemption. One
+    /// whose own settings let a request through without an identity never
+    /// counts either, and no exemption covers it.
     ///
     /// `enabled` and `auth` are built once per evaluation, not per proxy.
     fn coverage<'a>(
@@ -63,14 +65,35 @@ fn conditional_suffix(coverage: &AuthCoverage<'_>) -> String {
     )
 }
 
-/// Remediation clause for a proxy whose authenticators carry a trigger, or
-/// nothing.
-fn conditional_remedy(coverage: &AuthCoverage<'_>) -> &'static str {
-    if coverage.conditional.is_empty() {
-        return "";
+/// `; authenticators whose settings … were not counted: …`, or nothing.
+fn permissive_suffix(coverage: &AuthCoverage<'_>) -> String {
+    if coverage.permissive.is_empty() {
+        return String::new();
     }
-    ". Remove the trigger from the authenticator; an intentionally public route needs an exact \
-     code-owned conditional-auth exemption"
+    format!(
+        "; authenticators whose settings let a request through without an identity were not counted: {}",
+        permissive_instance_list(&coverage.permissive)
+    )
+}
+
+/// Remediation clauses for a proxy whose authenticators carry a trigger or a
+/// permissive setting, or nothing.
+fn uncounted_remedy(coverage: &AuthCoverage<'_>) -> String {
+    let mut remedy = String::new();
+    if !coverage.conditional.is_empty() {
+        remedy.push_str(
+            ". Remove the trigger from the authenticator; an intentionally public route needs an \
+             exact code-owned conditional-auth exemption",
+        );
+    }
+    if !coverage.permissive.is_empty() {
+        remedy.push_str(
+            ". Or make the attached authenticator refuse a request without an identity: remove \
+             allow_missing_token from jwks_auth, or enable username_token, x509_signature or saml \
+             on soap_ws_security",
+        );
+    }
+    remedy
 }
 
 /// Finding text and remediation for a proxy that is not authenticated.
@@ -81,8 +104,12 @@ fn describe(proxy: &Proxy, coverage: &AuthCoverage<'_>) -> (String, String) {
     let http_family = http_family_auth_plugin_names().join(", ");
     let custom = "or declare a custom authenticator's protocols under \
                   require_auth_plugin.custom_auth_plugin_protocols";
-    let conditional = conditional_suffix(coverage);
-    let remedy = conditional_remedy(coverage);
+    let uncounted = format!(
+        "{}{}",
+        conditional_suffix(coverage),
+        permissive_suffix(coverage)
+    );
+    let remedy = uncounted_remedy(coverage);
 
     if !coverage.transport.is_stream() {
         if proxy.passthrough {
@@ -103,7 +130,10 @@ fn describe(proxy: &Proxy, coverage: &AuthCoverage<'_>) -> (String, String) {
                 ),
             );
         }
-        if coverage.applicable.is_empty() && coverage.conditional.is_empty() {
+        if coverage.applicable.is_empty()
+            && coverage.conditional.is_empty()
+            && coverage.permissive.is_empty()
+        {
             let skipped = ignored_suffix(coverage, "its requests");
             return (
                 format!(
@@ -116,19 +146,28 @@ fn describe(proxy: &Proxy, coverage: &AuthCoverage<'_>) -> (String, String) {
         }
         if coverage.applicable.is_empty() {
             let skipped = ignored_suffix(coverage, "its requests");
+            let (missing, attach) = if coverage.conditional.is_empty() {
+                (
+                    "refuses every request without an identity",
+                    "an authenticator that does",
+                )
+            } else {
+                (
+                    "runs on every request",
+                    "an authenticator without a trigger",
+                )
+            };
             return (
                 format!(
-                    "proxy {id} in namespace {ns} has no enabled authentication plugin that runs on every request{conditional}{skipped}"
+                    "proxy {id} in namespace {ns} has no enabled authentication plugin that {missing}{uncounted}{skipped}"
                 ),
-                format!(
-                    "Attach an authenticator without a trigger ({http_family}) to proxy {id}{remedy}"
-                ),
+                format!("Attach {attach} ({http_family}) to proxy {id}{remedy}"),
             );
         }
         let uncovered = crate::plugin_catalog::protocol_list(&coverage.uncovered);
         return (
             format!(
-                "proxy {id} in namespace {ns} has no enabled authentication plugin that runs on its {uncovered} requests; the gateway skips its authenticators ({}) for them, so they reach the backend unauthenticated{conditional}",
+                "proxy {id} in namespace {ns} has no enabled authentication plugin that runs on its {uncovered} requests; the gateway skips its authenticators ({}) for them, so they reach the backend unauthenticated{uncounted}",
                 plugin_instance_list(&coverage.applicable)
             ),
             format!(
@@ -142,7 +181,7 @@ fn describe(proxy: &Proxy, coverage: &AuthCoverage<'_>) -> (String, String) {
         let skipped = ignored_suffix(coverage, &format!("{transport} connections"));
         return (
             format!(
-                "{transport} stream proxy {id} in namespace {ns} has no enabled authentication plugin that runs on every connection to its listener{conditional}{skipped}"
+                "{transport} stream proxy {id} in namespace {ns} has no enabled authentication plugin that runs on every connection to its listener{uncounted}{skipped}"
             ),
             format!(
                 "Attach a stream authenticator ({}) to proxy {id} and {terminate}, {custom}{remedy}",
