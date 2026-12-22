@@ -2076,6 +2076,62 @@ fn plugin_standin(plugin_name: &str, config: serde_json::Value, path: &[&str]) -
     cursor.as_str().expect("string stand-in").to_string()
 }
 
+/// Edge 1.2.0 accepts only a 32-character hexadecimal `routing_key` for a
+/// PagerDuty channel on PagerDuty's own endpoint, so the opaque token would be
+/// refused there. An Opsgenie `api_key` has no fixed form and keeps the token;
+/// both channels' `api_url` get a URL.
+#[test]
+fn incident_channel_stand_ins_match_the_gateway_checks() {
+    use gitforgeops::validate::{VALIDATION_STANDIN_HOST, VALIDATION_STANDIN_PREFIX};
+
+    let channels = |first: &str, second: &str| {
+        serde_json::json!({"channels": {
+            first: {"type": "pagerduty", "routing_key": BROKERED},
+            second: {"type": "opsgenie", "api_key": BROKERED, "api_url": BROKERED},
+        }})
+    };
+    let key = plugin_standin(
+        "proxy_alerts",
+        channels("pager", "ops"),
+        &["channels", "pager", "routing_key"],
+    );
+    assert_eq!(key.len(), 32, "{key}");
+    assert!(key.bytes().all(|byte| byte.is_ascii_hexdigit()), "{key}");
+    // Distinct per slot, stable across calls.
+    assert_eq!(
+        key,
+        plugin_standin(
+            "proxy_alerts",
+            channels("pager", "ops"),
+            &["channels", "pager", "routing_key"],
+        )
+    );
+    assert_ne!(
+        key,
+        plugin_standin(
+            "proxy_alerts",
+            channels("pager-2", "ops"),
+            &["channels", "pager-2", "routing_key"],
+        )
+    );
+
+    let opsgenie_token = plugin_standin(
+        "proxy_alerts",
+        channels("pager", "ops"),
+        &["channels", "ops", "api_key"],
+    );
+    assert!(opsgenie_token.starts_with(VALIDATION_STANDIN_PREFIX));
+    let api_url = plugin_standin(
+        "proxy_alerts",
+        channels("pager", "ops"),
+        &["channels", "ops", "api_url"],
+    );
+    assert!(
+        api_url.starts_with(&format!("https://{VALIDATION_STANDIN_HOST}/")),
+        "{api_url}"
+    );
+}
+
 /// The host label in front of the reserved stand-in host.
 fn standin_host_label(url: &url::Url) -> String {
     use gitforgeops::validate::VALIDATION_STANDIN_HOST;

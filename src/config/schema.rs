@@ -327,10 +327,28 @@ pub struct PassiveHealthCheck {
     /// `None` means no cap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_ejection_percent: Option<u8>,
-    // `gateway_error_codes` and `split_external_local_origin_errors` were
-    // accepted by Ferrum Edge through v0.9.21 and never applied; Edge 1.0.0
-    // removes them and refuses either key. They are not modeled, so the
-    // strict loader refuses a repository document that still sets them.
+    /// Panic threshold (0-100): when a smaller share of targets than this is
+    /// healthy, passive ejections are ignored. `None` or `0` disables it.
+    /// Ferrum Edge 1.2.0 and later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_health_percent: Option<u8>,
+    /// Consecutive gateway failures (HTTP 502/503/504 and local-origin
+    /// failures) before ejection. `None` or `0` disables the detector.
+    /// Ferrum Edge 1.2.0 and later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consecutive_gateway_errors: Option<u32>,
+    /// Consecutive local-origin failures before ejection. `None` or `0`
+    /// disables the detector. Ferrum Edge 1.2.0 and later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consecutive_local_origin_failures: Option<u32>,
+    /// Keep local-origin failures out of the detectors that count response
+    /// statuses. Ferrum Edge 0.9.x accepted this key without applying it and
+    /// 1.0.x and 1.1.x refuse it; 1.2.0 applies it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub split_external_local_origin_errors: bool,
+    // `gateway_error_codes` was accepted by Ferrum Edge through v0.9.21 and
+    // never applied; Edge 1.0.0 and later refuse it. It is not modeled, so
+    // the strict loader refuses a repository document that still sets it.
     /// Count `unhealthy_threshold` against the consecutive failure streak
     /// instead of the sliding window (Istio `consecutive5xxErrors`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

@@ -5,8 +5,27 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-22
+
 ### Added
 
+- The four passive-health fields Ferrum Edge 1.2.0 adds are modeled:
+  `min_health_percent`, `consecutive_gateway_errors`,
+  `consecutive_local_origin_failures` and
+  `split_external_local_origin_errors`. Resources and overlays can set them,
+  and `import`, `diff` and `apply` keep them. They are left out of the output
+  unless set. Before this, the loader refused all four, and `import` and
+  `apply` refused an upstream that stored one. `gateway_error_codes` is still
+  refused.
+- `import` brokers the credentials of the PagerDuty and Opsgenie channels
+  Ferrum Edge 1.2.0 adds to `proxy_alerts`: `channels.*.routing_key`,
+  `channels.*.api_key` and `channels.*.api_url`. For a brokered `routing_key`,
+  validation without a credential bundle uses a stand-in of 32 hexadecimal
+  characters, the form Edge requires for PagerDuty's own endpoint.
+- The Edge Main Drift and lifecycle OpenAPI comparison also reports a writable
+  nested Proxy or Upstream field that Ferrum Edge declares and the companion
+  fixtures do not set. Before this, it compared new fields only at the top
+  level.
 - Traffic verification can wait for configuration propagation before its
   checks (#836). An optional per-environment `readiness:` probe in
   `.gitforgeops/smoke.yaml` (a `GET`/`HEAD` route, literal headers only, with
@@ -17,6 +36,39 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   deployment failed on the data plane's `404` although the write was stored,
   because `attempts` never retry a wrong status. The example and guide now
   say so.
+
+### Changed
+
+- Paired the `v1.2.0` release baseline with Ferrum Edge `v1.2.0`
+  (`409d89d65fa3df52f014e669d43735337dbd9865`) and `contracts-edge-1.2.0`
+  (#857):
+  - Bumped `gitforgeops` to `1.2.0` in `Cargo.toml` and `Cargo.lock`, and
+    replaced `release/notes-v1.1.0.md` with `release/notes-v1.2.0.md`.
+  - Moved `release/baseline.json`, the Dockerfile gateway stage and
+    `.github/ferrum-edge-checksums.txt` to Ferrum Edge `v1.2.0` (the `v1.1.1`,
+    `v1.1.0`, `v1.0.1` and `v0.9.21` allowlist lines stay for in-flight pull
+    requests).
+  - Regenerated `tests/fixtures/edge-openapi/resource-fields.json` from Edge
+    `v1.2.0`'s `openapi.yaml` (SHA-256
+    `95d5f304aa8a7293b45e73d4be30a03f49ebc57a452f6afc5949f0bb4287a52b`); the
+    top-level Proxy and Upstream field lists are unchanged.
+  - Re-vendored `contracts/ferrum-contracts/` to `contracts-edge-1.2.0`. The
+    plugin-config sensitivity vocabulary adds the three `proxy_alerts` rules
+    above. The plugin catalog changes only metadata GitForgeOps does not
+    mirror, and `provisioned-by` only its Edge provenance. Since
+    `contracts-edge-1.1.0`, the resource schema also lists
+    `MeshConfig.spec.virtual_service_http_routes` as an optional array, and the
+    invalid fixture `mesh-null-virtual-service-http-routes.json` (refused by
+    the strict loader) brings the resource fixtures to 14.
+  - Updated `release/README.md`, `README.md`, `CLAUDE.md`, `docs/` and
+    `tests/lifecycle/README.md` for GitForgeOps `v1.2.0` / Edge `v1.2.0`.
+
+  **Upgrade note:** Edge 1.2.0 needs no database migration, but its ConfigSync
+  build identity is `1.2.0+configsync.r12`, so upgrade every CP and then every
+  DP in one window. It refuses some configuration that 1.1.x accepted, for
+  example a `backend_path` with `?`, `#` or whitespace. Run
+  `gitforgeops validate` with the 1.2.0 binary before you move the pin, and see
+  "Edge 1.2.0 upgrade notes" in the README.
 
 ### Fixed
 
@@ -141,6 +193,12 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   rejects it, with labelled diagnostics. Only the empty-slice check depends on
   the namespace, so a document that passed before still passes. A mesh
   document without a namespaced resource keeps its one default pass.
+
+- `import` no longer fails the whole migration when one Edge-valid id is 251
+  to 254 bytes long (#834). `<id>.yaml` would exceed the 255-byte filename
+  limit, so such a resource is written to a deterministic
+  `%23<id prefix>~<sha256 of id>.yaml` file instead; `spec.id` and every
+  reference keep the full id, and ids that fit keep their `<id>.yaml` name.
 
 - `import` no longer reverses overlapping regex routes (#835). Edge serves the
   first matching regex route in configuration order, and the loader assembles
@@ -370,11 +428,6 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- `import` no longer fails the whole migration when one Edge-valid id is 251
-  to 254 bytes long (#834). `<id>.yaml` would exceed the 255-byte filename
-  limit, so such a resource is written to a deterministic
-  `%23<id prefix>~<sha256 of id>.yaml` file instead; `spec.id` and every
-  reference keep the full id, and ids that fit keep their `<id>.yaml` name.
 - `gitforgeops import --from-file` now rejects redacted `GET /config/export`
   envelopes (`"redaction"` field present) at ingress before credential capture
   or output staging, directing operators to an unredacted `GET /backup` snapshot

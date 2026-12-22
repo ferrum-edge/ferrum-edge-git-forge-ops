@@ -609,35 +609,65 @@ fn loader_rejects_yaml_merge_keys_as_an_unknown_field() {
     assert!(error.contains(".spec.<<"), "{error}");
 }
 
-/// Ferrum Edge 1.0.0 removes the passive-health `gateway_error_codes` and
-/// `split_external_local_origin_errors` fields (accepted through v0.9.21 and
-/// never applied) and refuses either key. GitForgeOps no longer models them,
-/// so the strict loader refuses a document that still sets one, naming it,
-/// instead of rendering a configuration Edge 1.0.0 would refuse.
+/// An Upstream document whose passive health check also sets `fields`.
+fn upstream_with_passive_fields(fields: &str) -> String {
+    format!(
+        "kind: Upstream\nspec:\n  id: pool\n  targets:\n    - host: h\n      port: 80\n  \
+         health_checks:\n    passive:\n      unhealthy_threshold: 3\n{fields}"
+    )
+}
+
+/// Ferrum Edge 1.0.0 and later refuse the passive-health
+/// `gateway_error_codes` field (accepted through v0.9.21 and never applied).
+/// GitForgeOps does not model it, so the strict loader refuses a document that
+/// still sets it, naming it, instead of rendering a configuration the gateway
+/// would refuse.
 #[test]
-fn loader_refuses_the_removed_passive_health_fields() {
-    for field in [
-        "gateway_error_codes: [502, 504]",
-        "split_external_local_origin_errors: true",
-    ] {
-        let tmp = tempfile::tempdir().unwrap();
-        write_resource(
-            tmp.path(),
-            "upstreams",
-            "pool.yaml",
-            &format!(
-                "kind: Upstream\nspec:\n  id: pool\n  targets:\n    - host: h\n      port: 80\n  \
-                 health_checks:\n    passive:\n      unhealthy_threshold: 3\n      {field}\n"
-            ),
-        );
-        let error = load_resources(tmp.path()).unwrap_err().to_string();
-        let name = field.split(':').next().unwrap();
-        assert!(error.contains("unknown configuration field"), "{error}");
-        assert!(
-            error.contains(&format!(".spec.health_checks.passive.{name}")),
-            "{field}: {error}"
-        );
-    }
+fn loader_refuses_the_removed_passive_health_field() {
+    let tmp = tempfile::tempdir().unwrap();
+    write_resource(
+        tmp.path(),
+        "upstreams",
+        "pool.yaml",
+        &upstream_with_passive_fields("      gateway_error_codes: [502, 504]\n"),
+    );
+    let error = load_resources(tmp.path()).unwrap_err().to_string();
+    assert!(error.contains("unknown configuration field"), "{error}");
+    assert!(
+        error.contains(".spec.health_checks.passive.gateway_error_codes"),
+        "{error}"
+    );
+}
+
+/// The passive-health fields Ferrum Edge 1.2.0 adds load under strict mode.
+/// `split_external_local_origin_errors` was refused before, because Edge 1.0.x
+/// and 1.1.x refuse it.
+#[test]
+fn loader_accepts_the_edge_1_2_passive_health_fields() {
+    let tmp = tempfile::tempdir().unwrap();
+    write_resource(
+        tmp.path(),
+        "upstreams",
+        "pool.yaml",
+        &upstream_with_passive_fields(
+            "      min_health_percent: 30\n      consecutive_gateway_errors: 5\n      \
+             consecutive_local_origin_failures: 7\n      \
+             split_external_local_origin_errors: true\n",
+        ),
+    );
+    let resources = load_resources(tmp.path()).unwrap();
+    let Resource::Upstream { spec } = &resources[0].1 else {
+        panic!("expected Upstream");
+    };
+    let passive = spec
+        .health_checks
+        .as_ref()
+        .and_then(|checks| checks.passive.as_ref())
+        .expect("passive health check");
+    assert_eq!(passive.min_health_percent, Some(30));
+    assert_eq!(passive.consecutive_gateway_errors, Some(5));
+    assert_eq!(passive.consecutive_local_origin_failures, Some(7));
+    assert!(passive.split_external_local_origin_errors);
 }
 
 /// Pads `body` with a trailing YAML comment so the file is exactly `len` bytes.

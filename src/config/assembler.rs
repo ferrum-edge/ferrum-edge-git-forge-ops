@@ -542,7 +542,7 @@ pub fn normalize_proxy_backend_schemes(config: &mut GatewayConfig) {
 
 /// The response amplification budget ferrum-edge stores for a UDP or DTLS
 /// proxy that names none: `DEFAULT_UDP_AMPLIFICATION_FACTOR` in Edge's
-/// `src/udp_amplification.rs` (8.0 at the pinned v1.1.0 and at v1.1.1).
+/// `src/udp_amplification.rs` (8.0 from v1.1.0 to the pinned v1.2.0).
 pub const EDGE_DEFAULT_UDP_AMPLIFICATION_FACTOR: f32 = 8.0;
 
 /// Give every UDP or DTLS proxy that omits
