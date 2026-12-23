@@ -31,7 +31,7 @@ path = "src/main.rs"
 [profile.release]
 # Symbols are dropped: the binary is about 22% smaller for no extra build time.
 # LTO and `codegen-units = 1` are left off on purpose. They save about 2.5 MB
-# more but make the build about 50% longer, and the apply, drift and validate
+# more but make the build 50-90% longer, and the apply, drift and validate
 # workflows run `cargo install` on every run. Panics keep unwinding (the
 # default) so that `tempfile` still deletes files holding resolved credentials.
 strip = "symbols"

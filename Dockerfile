@@ -6,10 +6,14 @@ FROM rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623
 # including its loader, so Bookworm libraries never mix with Trixie's libc.
 # No network helpers, templates, package installs, or new image inputs.
 # The copied libraries have no dpkg record in the runtime image, so its Trivy
-# scan cannot see them. Libraries in the copy with an open Debian advisory are
+# scan cannot see them. Anything in the copy with an open Debian advisory is
 # assessed here by hand; the rest (glibc and the loader included) track the
 # builder digest that Dependabot bumps. Revisit on every builder bump and
 # whenever bookworm-security ships a listed fix.
+# - git itself, 1:2.39.5-0+deb12u3: Debian lists CVE-2026-105437, -111760,
+#   -113408, -114466, -114467 and -114469 as open in Bookworm, with no fix yet.
+#   They need a merge, a clone, `fast-import`/`fast-export` or `apply`, and the
+#   CLI runs none of those (its Git calls are listed below).
 # - zlib1g: CVE-2026-85091 (DLA-4951-1, fixed in Bookworm
 #   1:1.2.13.dfsg-1+deb12u1) is in zlib's gzFile write layer (gz_write, reached
 #   through gzwrite/gzprintf). The pinned builder's dpkg metadata lists
@@ -20,22 +24,22 @@ FROM rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623
 #   10.42-1+deb12u2) needs an attacker-controlled pattern compiled with JIT
 #   (`git grep -P`, `--perl-regexp`). The pinned builder's dpkg metadata
 #   lists 10.42-1+deb12u2, so it carries the fix; the verdict holds either way.
-# Both verdicts hold only while the CLI's Git calls compile no regular
-# expression and write no gzFile: fixed `rev-parse`, `merge-base`, `ls-tree`,
-# `ls-files` and `hash-object` calls (src/policy/override_input.rs,
-# src/state.rs), whose variable operands are hex-validated revisions or file
-# paths after `--`. tests/unit/git_invocation_tests.rs is a tripwire, not a
-# proof: it pins this builder's FROM line (so a digest bump fails until the
-# assessment is redone), each process's construction chain and every Git call
-# in src/ as exact text, and the hex check on the merge-base operands, and it
-# checks that doctor runs exactly the bundled settings auditor and that it
-# runs only `gh`. Its header lists what it cannot see and is reviewed by hand:
-# arguments the validator launch adds in later statements, spawns hidden
-# behind an alias or macro, build.rs (the build host's Git; the image build
-# context excludes .git), and code-scanning.yml's fixed CI uses of this Git
-# (`config` and `rev-parse HEAD` probes, and the override regression
-# fixtures' `init`, `config`, `add`, `commit`, `ls-tree`, `rev-parse`,
-# `status` and `update-index`).
+# These verdicts hold only while the CLI's Git calls compile no regular
+# expression, write no gzFile and stay on these subcommands: fixed `rev-parse`,
+# `merge-base`, `ls-tree`, `ls-files` and `hash-object` calls
+# (src/policy/override_input.rs, src/state.rs), whose variable operands are
+# hex-validated revisions or file paths after `--`.
+# tests/unit/git_invocation_tests.rs is a tripwire, not a proof: it pins this
+# builder's FROM line (so a digest bump fails until the assessment is redone),
+# each process's construction chain and every Git call in src/ as exact text,
+# and the hex check on the merge-base operands, and it checks that doctor runs
+# exactly the bundled settings auditor and that it runs only `gh`. Its header
+# lists what it cannot see and is reviewed by hand: arguments the validator
+# launch adds in later statements, spawns hidden behind an alias or macro,
+# build.rs (the build host's Git; the image build context excludes .git), and
+# code-scanning.yml's fixed CI uses of this Git (`config` and `rev-parse HEAD`
+# probes, and the override regression fixtures' `init`, `config`, `add`,
+# `commit`, `ls-tree`, `rev-parse`, `status` and `update-index`).
 # A new Bookworm advisory against the unchanged libraries would otherwise wait
 # for the next builder bump, so the assessment is dated: the daily base image
 # pin canary (.github/scripts/check_base_image_pin.py) fails and opens its
@@ -79,7 +83,7 @@ RUN cargo build --release --locked
 # CVE-2026-150246), libc6 and libc-bin 2.41-12+deb13u6 (CVE-2026-136270),
 # libpcre2-8-0 10.46-1~deb13u3 (CVE-2026-103111), liblzma5 5.8.1-1+deb13u2
 # (DSA-6549-1 / GHSA-5qpq-xqfv-j9pg) and zlib1g
-# 1:1.3.dfsg+really1.3.1-1+deb13u1 (CVE-2026-76844 and CVE-2026-85091).
+# 1:1.3.dfsg+really1.3.1-1+deb13u1 (CVE-2026-27171 and CVE-2026-85091).
 # When a later fix is missing from the pinned base, first check whether a newer
 # `debian:trixie-slim` digest has it and repin the `FROM`. Only if none does,
 # add a builder stage that installs the exact version by the SHA-256 in

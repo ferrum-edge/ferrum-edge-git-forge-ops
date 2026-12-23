@@ -5696,12 +5696,12 @@ result=$(python3 trusted-scope/.github/scripts/changed_files.py
     def test_rust_toolchain_channel_requires_one_stable_pin(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "rust-toolchain.toml"
-            path.write_text('[toolchain]\nchannel = "1.99.1"\n', encoding="utf-8")
+            path.write_text('[toolchain]\nchannel = "1.100.1"\n', encoding="utf-8")
             self.assertEqual(
-                check_supply_chain.read_rust_toolchain_channel(path), "1.99.1"
+                check_supply_chain.read_rust_toolchain_channel(path), "1.100.1"
             )
             # Below the configured floor is refused, not read as a channel.
-            path.write_text('[toolchain]\nchannel = "1.99.0"\n', encoding="utf-8")
+            path.write_text('[toolchain]\nchannel = "1.100.0"\n', encoding="utf-8")
             self.assertIsNone(check_supply_chain.read_rust_toolchain_channel(path))
             path.write_text(
                 '[toolchain]\nchannel = "stable"\n', encoding="utf-8"
@@ -5928,28 +5928,28 @@ result=$(python3 trusted-scope/.github/scripts/changed_files.py
     def test_main_rejects_invalid_rust_toolchain_files(self):
         invalid_files = {
             "nightly": ('[toolchain]\nchannel = "nightly"\n', None),
-            "missing patch": ('[toolchain]\nchannel = "1.99"\n', None),
+            "missing patch": ('[toolchain]\nchannel = "1.100"\n', None),
             "non-string channel": ('[toolchain]\nchannel = 198\n', None),
-            "leading zero": ('[toolchain]\nchannel = "01.99.1"\n', None),
-            "unicode digits": ('[toolchain]\nchannel = "١.99.0"\n', None),
+            "leading zero": ('[toolchain]\nchannel = "01.100.1"\n', None),
+            "unicode digits": ('[toolchain]\nchannel = "١.100.1"\n', None),
             "duplicate table": (
-                '[toolchain]\nchannel = "1.99.1"\n'
-                '[toolchain]\nchannel = "1.99.1"\n',
+                '[toolchain]\nchannel = "1.100.1"\n'
+                '[toolchain]\nchannel = "1.100.1"\n',
                 None,
             ),
             "decoy table": (
-                '[toolchain]\nchannel = "1.99.1"\n'
+                '[toolchain]\nchannel = "1.100.1"\n'
                 '[decoy]\nchannel = "1.98.0"\n',
                 None,
             ),
             "path key": (
-                '[toolchain]\nchannel = "1.99.1"\npath = "../rust"\n', None
+                '[toolchain]\nchannel = "1.100.1"\npath = "../rust"\n', None
             ),
             "unknown key": (
-                '[toolchain]\nchannel = "1.99.1"\ncustom = "value"\n', None
+                '[toolchain]\nchannel = "1.100.1"\ncustom = "value"\n', None
             ),
             "below floor": ('[toolchain]\nchannel = "1.97.9"\n', None),
-            "legacy file": ('[toolchain]\nchannel = "1.99.1"\n', "legacy"),
+            "legacy file": ('[toolchain]\nchannel = "1.100.1"\n', "legacy"),
             "missing file": (None, None),
         }
         for label, (contents, legacy) in invalid_files.items():
@@ -5961,7 +5961,7 @@ result=$(python3 trusted-scope/.github/scripts/changed_files.py
                 else:
                     toolchain.write_text(contents, encoding="utf-8")
                 if legacy is not None:
-                    (root / "rust-toolchain").write_text("1.99.1\n", encoding="utf-8")
+                    (root / "rust-toolchain").write_text("1.100.1\n", encoding="utf-8")
                 violations = self._violations(root)
                 self.assertTrue(
                     any(
@@ -5979,7 +5979,7 @@ result=$(python3 trusted-scope/.github/scripts/changed_files.py
             )
             violations = self._violations(root)
             self.assertTrue(
-                any("channel at or above 1.99.1" in item for item in violations),
+                any("channel at or above 1.100.1" in item for item in violations),
                 violations,
             )
 
