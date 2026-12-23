@@ -6,10 +6,11 @@ FROM rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623
 # including its loader, so Bookworm libraries never mix with Trixie's libc.
 # No network helpers, templates, package installs, or new image inputs.
 # The copied libraries have no dpkg record in the runtime image, so its Trivy
-# scan cannot see them. Anything in the copy with an open Debian advisory is
-# assessed here by hand; the rest (glibc and the loader included) track the
-# builder digest that Dependabot bumps. Revisit on every builder bump and
-# whenever bookworm-security ships a listed fix.
+# scan cannot see them. Git, zlib and pcre2 are assessed here by hand. The rest
+# only track the builder digest that Dependabot bumps. That includes glibc and
+# its loader: Debian lists open Bookworm CVEs for them, and those are not
+# assessed one by one. Revisit on every builder bump and whenever
+# bookworm-security ships a listed fix.
 # - git itself, 1:2.39.5-0+deb12u3: Debian lists CVE-2026-105437, -111760,
 #   -113408, -114466, -114467 and -114469 as open in Bookworm, with no fix yet.
 #   They need a merge, a clone, `fast-import`/`fast-export` or `apply`, and the

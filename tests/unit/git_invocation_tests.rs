@@ -1,7 +1,7 @@
 //! The runtime image runs Git from a copied Bookworm build whose libraries the
 //! image scan cannot see (`Dockerfile`, override Git). Its CVE assessment holds
-//! only while the CLI's Git calls compile no regular expression and never
-//! write through zlib's gzFile layer.
+//! only while the CLI's Git calls compile no regular expression, never write
+//! through zlib's gzFile layer and stay on the assessed subcommands.
 //!
 //! This is a tripwire, not a proof. It pins, as exact whitespace-free text,
 //! every `Command::new(` builder chain in `src/` up to its first terminator
