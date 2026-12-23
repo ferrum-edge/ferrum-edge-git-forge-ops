@@ -1,6 +1,6 @@
 ---
 name: opus-agents
-description: Dispatch and orchestrate external Claude Code Opus 5.5 1M agents from Codex for Ferrum Edge Git Forge Ops issue, PR, review-feedback, CI-repair, and shepherding work, with optional fast mode only when the user explicitly requests it. Use when the user asks GPT or Codex to delegate to Claude or Opus agents, run multiple Claude Code workers, select low/medium/high/xhigh/max effort, resume interrupted Claude runs, or drive agent-owned branches and PRs. Do not use for Codex-native subagents or ordinary single-agent edits.
+description: Dispatch and orchestrate external Claude Code Opus 5.6 1M agents from Codex for Ferrum Edge Git Forge Ops issue, PR, review-feedback, CI-repair, and shepherding work, with optional fast mode only when the user explicitly requests it. Use when the user asks GPT or Codex to delegate to Claude or Opus agents, run multiple Claude Code workers, select low/medium/high/xhigh/max effort, resume interrupted Claude runs, or drive agent-owned branches and PRs. Do not use for Codex-native subagents or ordinary single-agent edits.
 ---
 
 # Opus agents
@@ -34,8 +34,8 @@ effort. This skill is only for sessions where the USER asked Codex to delegate t
    - `~/.local/bin/claude`, `/opt/homebrew/bin/claude`, `/usr/local/bin/claude`,
    - `claude` on `PATH`.
 3. Confirm that the installed CLI exposes `--effort` with `low`, `medium`, `high`, `xhigh`, and `max`.
-4. Use the pinned model `claude-opus-5-5[1m]`. Use `opus[1m]` only when the user explicitly asks
-   for the rolling latest Opus rather than Opus 5.
+4. Use the pinned model `claude-opus-5-6[1m]`. Use `opus[1m]` only when the user explicitly asks
+   for the rolling latest Opus rather than Opus 5.6.
 5. If the user explicitly requests fast mode, confirm the CLI accepts the `fastMode` setting and
    that the account and selected Opus model are eligible. Fast mode requires separate usage-credit
    availability and can be disabled by organization policy.
@@ -107,7 +107,7 @@ for the dispatch or fleet. Never infer it from urgency, deadlines, task size, or
 Omit it for every other run, including continuations unless they remain within the same explicit
 request. Record the selected mode beside each worker.
 
-The launcher pins `claude-opus-5-5[1m]`, clears environment variables that can override the provider,
+The launcher pins `claude-opus-5-6[1m]`, clears environment variables that can override the provider,
 authentication, model, effort, context, or thinking, omits fallback models, enables verbose text
 output, ignores user/project/local settings, and closes stdin at the prompt file's EOF. It passes
 `fastMode: false` by default and `fastMode: true` only with `--fast`.

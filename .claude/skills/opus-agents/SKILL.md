@@ -1,13 +1,13 @@
 ---
 name: opus-agents
-description: Dispatch and orchestrate standalone Claude Code Opus 5.5 1M CLI subagents (claude-opus-5-5[1m], low/medium/high/xhigh/max effort) for ferrum-edge-git-forge-ops issue/PR work — implementer, fix-round, and shepherd modes, with worktree isolation and the review loop. Fast mode is optional and requires an explicit user request. Use when the user asks Claude to spawn separate Opus CLI agents on issues, PRs, review findings, or red CI.
+description: Dispatch and orchestrate standalone Claude Code Opus 5.6 1M CLI subagents (claude-opus-5-6[1m], low/medium/high/xhigh/max effort) for ferrum-edge-git-forge-ops issue/PR work — implementer, fix-round, and shepherd modes, with worktree isolation and the review loop. Fast mode is optional and requires an explicit user request. Use when the user asks Claude to spawn separate Opus CLI agents on issues, PRs, review findings, or red CI.
 ---
 
-# Claude Code Opus 5.5 1M agents
+# Claude Code Opus 5.6 1M agents
 
 You are the ORCHESTRATOR. Opus agents implement/fix; you verify their diffs, drive/merge
 decisions, and never let an unreviewed PR merge. This skill drives separate standalone `claude`
-CLI processes headless (`claude -p`), pinned to `claude-opus-5-5[1m]`, each in its own linked
+CLI processes headless (`claude -p`), pinned to `claude-opus-5-6[1m]`, each in its own linked
 worktree. Use it instead of Claude Code's built-in subagents when the user wants independent Opus
 workers with a pinned model, a selected effort, and their own worktree and branch.
 
@@ -52,7 +52,7 @@ Non-negotiables:
   `/opt/homebrew/bin/claude` / `/usr/local/bin/claude`, then `PATH`. Any candidate under
   `com.conductor.app` is refused — Conductor's bundle lags the standalone release.
 - The launcher clears inherited API-key, token, base-URL, Bedrock, Vertex, and model overrides,
-  and runs `claude -p --model 'claude-opus-5-5[1m]' --effort <effort> --setting-sources ''
+  and runs `claude -p --model 'claude-opus-5-6[1m]' --effort <effort> --setting-sources ''
   --permission-mode bypassPermissions`. Ignoring settings also stops automatic loading of
   `CLAUDE.md` and `.claude/rules` in the worker, so the briefs tell it to read them explicitly.
   Worktree isolation prevents git collisions; it is not a host sandbox.
