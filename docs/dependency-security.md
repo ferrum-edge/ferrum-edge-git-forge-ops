@@ -53,9 +53,10 @@ policy change from ever taking effect.
 
 `validate-pr.yml` builds pull-request code, including build scripts and proc
 macros, into a cached `target/`. It saves that cache under the
-`<os>-pr-cargo-<Cargo.lock hash>` key. The privileged workflows
-(`apply-on-merge.yml`, `drift-check.yml`, `materialize-file.yml`, `rotate.yml`)
-use the `<os>-cargo-<rust-toolchain.toml hash>-<Cargo.lock hash>` key with no
+`<os>-pr-cargo-<rust-toolchain.toml hash>-<Cargo.lock hash>` key. The
+privileged workflows (`apply-on-merge.yml`, `drift-check.yml`,
+`materialize-file.yml`, `rotate.yml`) use the
+`<os>-cargo-<rust-toolchain.toml hash>-<Cargo.lock hash>` key with no
 `restore-keys`, and `trusted-pr-review.yml` uses its own `<os>-trusted-pr-`
 family. The toolchain hash gives each Rust version its own `target/`: cargo
 cannot reuse another compiler's output, and an exact hit is never saved again.

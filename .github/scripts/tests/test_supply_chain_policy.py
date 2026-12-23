@@ -7698,7 +7698,10 @@ result=$(python3 trusted-scope/.github/scripts/changed_files.py
             "          key: ${{ runner.os }}-cargo-"
             "${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('**/Cargo.lock') }}\n"
         )
-        pr_key = "key: ${{ runner.os }}-pr-cargo-${{ hashFiles('**/Cargo.lock') }}\n"
+        pr_key = (
+            "key: ${{ runner.os }}-pr-cargo-"
+            "${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('**/Cargo.lock') }}\n"
+        )
         cases = (
             ("validate-pr.yml", pr_key,
              "key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}\n",
@@ -7734,8 +7737,8 @@ result=$(python3 trusted-scope/.github/scripts/changed_files.py
              "on:\n  pull_request:\n  push:\n",
              "apply-on-merge.yml: trigger 'pull_request' is not reviewed"),
             ("validate-pr.yml", pr_key,
-             "key: ${{ runner.os }}-pr-cargo-${{ hashFiles('**/Cargo.lock') }}\n"
-             "      - uses: actions/cache@" + "c" * 40 + "\n"
+             pr_key
+             + "      - uses: actions/cache@" + "c" * 40 + "\n"
              "        with: ${{ fromJSON('{\"path\":\"target\",\"key\":\"Linux-cargo-x\"}') }}\n",
              "validate-pr.yml: a cache step must spell"),
             ("drift-check.yml", "on:\n  schedule:\n",
@@ -7789,7 +7792,10 @@ result=$(python3 trusted-scope/.github/scripts/changed_files.py
     def test_pr_cache_inside_nested_local_actions_is_compared(self):
         # #547: moving the cache step into a composite action (here two levels
         # deep) keeps the caller's trust, so its key family still counts.
-        pr_key = "          key: ${{ runner.os }}-pr-cargo-${{ hashFiles('**/Cargo.lock') }}\n"
+        pr_key = (
+            "          key: ${{ runner.os }}-pr-cargo-"
+            "${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('**/Cargo.lock') }}\n"
+        )
         with tempfile.TemporaryDirectory() as directory:
             root = self._mirror_repo(Path(directory))
             path = root / ".github/workflows/validate-pr.yml"
@@ -7911,11 +7917,8 @@ result=$(python3 trusted-scope/.github/scripts/changed_files.py
         # does not save again after an exact hit. A key that ignores the
         # toolchain therefore makes every run after a bump a full build, so it
         # must hash the rust-toolchain.toml beside the `target/` it stores.
-        # validate-pr.yml is not covered yet: the checker pins its key lines.
         checked = set()
         for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
-            if path.name == "validate-pr.yml":
-                continue
             document = check_supply_chain.parse_workflow(path.read_text(encoding="utf-8"))
             for name, job in document["jobs"].items():
                 for step in job.get("steps", []):
@@ -7940,6 +7943,7 @@ result=$(python3 trusted-scope/.github/scripts/changed_files.py
                 "rotate.yml",
                 "rust-ci.yml",
                 "trusted-pr-review.yml",
+                "validate-pr.yml",
             },
         )
 
