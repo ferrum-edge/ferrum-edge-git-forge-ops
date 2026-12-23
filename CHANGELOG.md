@@ -5,6 +5,14 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Builds use Rust 1.100.1. The builder image moves to `rust:1.100.1-bookworm`,
+  whose zlib carries the fix for CVE-2026-85091 (DLA-4951-1).
+- The release binary is stripped of symbols, which makes it about 22% smaller.
+  Panic messages keep their source location, but a `RUST_BACKTRACE` backtrace
+  no longer names functions.
+
 ## [1.2.0] - 2026-12-22
 
 ### Added

@@ -1,6 +1,6 @@
 FROM ferrumedge/ferrum-edge:v1.2.0@sha256:c9bc8fad24a31737db1e265c99f166a2ea313beea39e2bccb1d15ce374af7add AS ferrum-edge
 
-FROM rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94 AS builder
+FROM rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS builder
 # Override verification needs only Git's built-in local inspection commands.
 # Reuse the reviewed builder's Git and its complete ELF dependency closure,
 # including its loader, so Bookworm libraries never mix with Trixie's libc.
@@ -10,11 +10,12 @@ FROM rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf324871604
 # assessed here by hand; the rest (glibc and the loader included) track the
 # builder digest that Dependabot bumps. Revisit on every builder bump and
 # whenever bookworm-security ships a listed fix.
-# - zlib1g 1:1.2.13.dfsg-1: CVE-2026-76844 and CVE-2026-85091 (DSA-6613-1,
-#   fixed for Trixie only) are in zlib's gzFile write layer (gz_write and
-#   gz_vacate, reached through gzwrite/gzprintf). Git 2.39.5 calls no gz* file
-#   function; it compresses only through deflate/inflate streams, so the
-#   flawed code is unreachable, and no fixed Bookworm build exists to copy.
+# - zlib1g: CVE-2026-85091 (DLA-4951-1, fixed in Bookworm
+#   1:1.2.13.dfsg-1+deb12u1) is in zlib's gzFile write layer (gz_write, reached
+#   through gzwrite/gzprintf). The pinned builder's dpkg metadata lists
+#   1:1.2.13.dfsg-1+deb12u1, so it carries the fix. Git 2.39.5 calls no gz*
+#   file function either; it compresses only through deflate/inflate streams,
+#   so the verdict holds either way.
 # - libpcre2-8-0: CVE-2026-103111 (DLA-4816-1, fixed in Bookworm
 #   10.42-1+deb12u2) needs an attacker-controlled pattern compiled with JIT
 #   (`git grep -P`, `--perl-regexp`). The pinned builder's dpkg metadata
@@ -40,7 +41,7 @@ FROM rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf324871604
 # pin canary (.github/scripts/check_base_image_pin.py) fails and opens its
 # tracking issue once the review-by date passes. Redo the assessment against
 # Debian's security tracker before moving the dates, at most 92 days apart.
-# Override Git assessment: last reviewed 2026-11-16, review by 2027-02-14.
+# Override Git assessment: last reviewed 2026-12-23, review by 2027-03-23.
 RUN set -eu; \
     mkdir -p /opt/override-git/lib; \
     cp /usr/bin/git /opt/override-git/git; \

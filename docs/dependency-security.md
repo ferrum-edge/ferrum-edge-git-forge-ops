@@ -296,7 +296,7 @@ gitforgeops -> ssh-key 0.6.7 (ed25519) -> ed25519-dalek 2.2.0 -> curve25519-dale
 Two independent premises keep the flaw unreachable:
 
 - In 4.0.0-4.1.3 the AVX-512 backend is selected only by a nightly build.
-  `rust-toolchain.toml` pins stable 1.100.0, and `check_supply_chain.py`
+  `rust-toolchain.toml` pins stable 1.100.1, and `check_supply_chain.py`
   accepts only a numeric `x.y.z` channel and requires every
   `dtolnay/rust-toolchain` step and the Dockerfile's Rust builder to match it.
   Nothing sets `RUSTFLAGS`, `target-cpu` or a `curve25519_dalek_backend` cfg.
