@@ -7691,10 +7691,13 @@ result=$(python3 trusted-scope/.github/scripts/changed_files.py
 
     def test_pr_code_cache_cannot_share_a_privileged_key_family(self):
         # #547: validate-pr builds PR code into `target/`; the privileged
-        # workflows restore `<os>-cargo-<lock>`. Reusing that family in any
+        # workflows restore `<os>-cargo-<toolchain>-<lock>`. Reusing that family in any
         # spelling, or a privileged restore prefix covering a PR family in any
         # YAML form, must fail.
-        privileged_key = "          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}\n"
+        privileged_key = (
+            "          key: ${{ runner.os }}-cargo-"
+            "${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('**/Cargo.lock') }}\n"
+        )
         pr_key = "key: ${{ runner.os }}-pr-cargo-${{ hashFiles('**/Cargo.lock') }}\n"
         cases = (
             ("validate-pr.yml", pr_key,
@@ -7745,7 +7748,8 @@ result=$(python3 trusted-scope/.github/scripts/changed_files.py
              "on:\n  push:\n    branches: [main, 'feature/**']\n",
              "apply-on-merge.yml: a privileged cache workflow's push trigger"),
             ("lifecycle.yml",
-             "key: ${{ runner.os }}-lifecycle-cargo-${{ hashFiles('**/Cargo.lock') }}\n",
+             "key: ${{ runner.os }}-lifecycle-cargo-"
+             "${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('**/Cargo.lock') }}\n",
              "key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}\n",
              "lifecycle.yml: cache key family"),
             ("alloy-consumer.yml", "      - name: Install Rust toolchain\n",
@@ -7901,6 +7905,43 @@ result=$(python3 trusted-scope/.github/scripts/changed_files.py
         self.assertIsNotNone(family("${{ inputs.prefix }}-cargo-")[1])
         self.assertIsNotNone(family("${{ runner.os -cargo-")[1])
         self.assertEqual(family("${{ hashFiles('x') }}"), ("", None))
+
+    def test_build_caches_change_with_the_rust_toolchain(self):
+        # Cargo never reuses another compiler's `target/`, and actions/cache
+        # does not save again after an exact hit. A key that ignores the
+        # toolchain therefore makes every run after a bump a full build, so it
+        # must hash the rust-toolchain.toml beside the `target/` it stores.
+        # validate-pr.yml is not covered yet: the checker pins its key lines.
+        checked = set()
+        for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+            if path.name == "validate-pr.yml":
+                continue
+            document = check_supply_chain.parse_workflow(path.read_text(encoding="utf-8"))
+            for name, job in document["jobs"].items():
+                for step in job.get("steps", []):
+                    if not str(step.get("uses", "")).startswith("actions/cache"):
+                        continue
+                    inputs = step["with"]
+                    for stored in inputs["path"].split():
+                        if stored.rsplit("/", 1)[-1] != "target":
+                            continue
+                        toolchain = stored.removesuffix("target") + "rust-toolchain.toml"
+                        for key in [inputs["key"], *inputs.get("restore-keys", "").splitlines()]:
+                            with self.subTest(workflow=path.name, job=name, key=key):
+                                self.assertIn(f"hashFiles('{toolchain}')", key)
+                        checked.add(path.name)
+        self.assertEqual(
+            checked,
+            {
+                "apply-on-merge.yml",
+                "drift-check.yml",
+                "lifecycle.yml",
+                "materialize-file.yml",
+                "rotate.yml",
+                "rust-ci.yml",
+                "trusted-pr-review.yml",
+            },
+        )
 
     def test_mirrored_repository_is_a_clean_baseline(self):
         # Every mutation test above asserts the checker FAILS. That only proves
