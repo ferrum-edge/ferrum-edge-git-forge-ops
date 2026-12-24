@@ -7929,17 +7929,21 @@ result=$(python3 trusted-scope/.github/scripts/changed_files.py
                         for key in [inputs["key"], *inputs.get("restore-keys", "").splitlines()]:
                             with self.subTest(workflow=path.name, job=name, key=key):
                                 self.assertIn(f"hashFiles('{toolchain}')", key)
-                        checked.add(path.name)
+                        checked.add((path.name, name))
         self.assertEqual(
             checked,
             {
-                "apply-on-merge.yml",
-                "drift-check.yml",
-                "lifecycle.yml",
-                "materialize-file.yml",
-                "rotate.yml",
-                "rust-ci.yml",
-                "trusted-pr-review.yml",
+                ("apply-on-merge.yml", "apply"),
+                ("apply-on-merge.yml", "list-envs"),
+                ("apply-on-merge.yml", "promote"),
+                ("drift-check.yml", "drift"),
+                ("drift-check.yml", "list-envs"),
+                ("lifecycle.yml", "lifecycle-acceptance"),
+                ("materialize-file.yml", "materialize"),
+                ("rotate.yml", "rotate"),
+                ("rust-ci.yml", "coverage"),
+                ("rust-ci.yml", "rust-ci-check"),
+                ("trusted-pr-review.yml", "prepare"),
             },
         )
 
