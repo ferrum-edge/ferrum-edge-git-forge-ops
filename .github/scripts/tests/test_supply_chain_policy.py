@@ -7916,7 +7916,7 @@ result=$(python3 trusted-scope/.github/scripts/changed_files.py
         # Cargo never reuses another compiler's `target/`, and actions/cache
         # does not save again after an exact hit. A key that ignores the
         # toolchain therefore makes every run after a bump a full build, so it
-        # must hash the rust-toolchain.toml beside the `target/` it stores.
+        # must hash the rust-toolchain.toml of the checkout it builds.
         checked = set()
         for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
             document = check_supply_chain.parse_workflow(path.read_text(encoding="utf-8"))
@@ -7928,10 +7928,11 @@ result=$(python3 trusted-scope/.github/scripts/changed_files.py
                     for stored in inputs["path"].split():
                         if stored.rsplit("/", 1)[-1] != "target":
                             continue
-                        toolchain = stored.removesuffix("target") + "rust-toolchain.toml"
+                        checkout = "trusted/" if path.name == "trusted-pr-review.yml" else ""
+                        toolchain = f"${{{{ hashFiles('{checkout}rust-toolchain.toml') }}}}"
                         for key in [inputs["key"], *inputs.get("restore-keys", "").splitlines()]:
                             with self.subTest(workflow=path.name, job=name, key=key):
-                                self.assertIn(f"hashFiles('{toolchain}')", key)
+                                self.assertIn(toolchain, key)
                         checked.add((path.name, name))
         self.assertEqual(
             checked,
@@ -7951,6 +7952,26 @@ result=$(python3 trusted-scope/.github/scripts/changed_files.py
                 ("validate-pr.yml", "validate"),
             },
         )
+
+    def test_trusted_review_restores_the_cache_the_default_branch_saves(self):
+        # A `workflow_run` job cannot save a cache. Its key and `path` text must
+        # therefore match those of a job that runs on the default branch.
+        def cache_step(workflow, job):
+            text = (ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8")
+            steps = check_supply_chain.parse_workflow(text)["jobs"][job]["steps"]
+            (step,) = [s for s in steps if str(s.get("uses", "")).startswith("actions/cache")]
+            return step
+
+        restore = cache_step("trusted-pr-review.yml", "prepare")
+        self.assertTrue(restore["uses"].startswith("actions/cache/restore@"))
+        for workflow in ("apply-on-merge.yml", "drift-check.yml"):
+            with self.subTest(workflow=workflow):
+                saved = cache_step(workflow, "list-envs")["with"]
+                self.assertEqual(restore["with"]["path"], saved["path"])
+                self.assertEqual(
+                    restore["with"]["key"].replace("'trusted/", "'"),
+                    saved["key"].replace("'**/", "'"),
+                )
 
     def test_mirrored_repository_is_a_clean_baseline(self):
         # Every mutation test above asserts the checker FAILS. That only proves

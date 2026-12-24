@@ -5500,6 +5500,83 @@ fn lenient_report_carries_the_endpoint_refusal_to_the_allocator_policy() {
         .expect("opaque plugin secrets stay generatable");
 }
 
+/// PagerDuty issues a routing key, and Edge refuses anything but 32 hexadecimal
+/// characters at PagerDuty's own endpoint. Generation is refused in both walks
+/// and by the allocator policy; a seeded slot and a custom relay are not.
+#[test]
+fn generate_on_a_native_pagerduty_routing_key_is_refused() {
+    use gitforgeops::config::GatewayMode;
+    use gitforgeops::secrets::{
+        report_secrets_lenient, report_secrets_with_mode_and_options,
+        resolve_secrets_with_mode_and_options, ResolveOptions,
+    };
+
+    const SLOT: &str = "ferrum/alerts/@plugin/proxy_alerts/config/channels/pager/routing_key";
+    let alerts = |routing_key: &str, api_url: Option<&str>| -> GatewayConfig {
+        let mut channel = serde_json::json!({"type": "pagerduty", "routing_key": routing_key});
+        if let Some(url) = api_url {
+            channel["api_url"] = url.into();
+        }
+        serde_json::from_value(serde_json::json!({
+            "version": "1",
+            "plugin_configs": [{
+                "id": "alerts",
+                "namespace": "ferrum",
+                "plugin_name": "proxy_alerts",
+                "scope": "global",
+                "config": {"channels": {"pager": channel}}
+            }]
+        }))
+        .unwrap()
+    };
+    let resolve = |cfg: &GatewayConfig, bundle: &BTreeMap<String, String>| {
+        resolve_secrets_with_mode_and_options(
+            &mut cfg.clone(),
+            bundle,
+            GatewayMode::Api,
+            ResolveOptions::default(),
+        )
+    };
+
+    for placeholder in [GENERATE, "${gh-env-secret:alloc=rotate}"] {
+        let cfg = alerts(placeholder, None);
+        let err = report_secrets_with_mode_and_options(
+            &cfg,
+            &BTreeMap::new(),
+            GatewayMode::Api,
+            ResolveOptions::default(),
+        )
+        .expect_err("a routing key cannot be generated")
+        .to_string();
+        assert!(err.contains(SLOT) && err.contains("alloc=require"), "{err}");
+        assert!(resolve(&cfg, &BTreeMap::new()).is_err());
+
+        let report = report_secrets_lenient(&cfg, &BTreeMap::new()).expect("lenient");
+        assert!(report
+            .check_generation_allowed_for(&report.results[0], &GatewayMode::Api)
+            .is_err());
+    }
+
+    let seeded = BTreeMap::from([(SLOT.to_string(), "0123456789abcdef".repeat(2))]);
+    assert!(resolve(&alerts(GENERATE, None), &seeded)
+        .expect("a seeded slot resolves")
+        .needs_allocation()
+        .is_empty());
+    assert!(resolve(
+        &alerts("${gh-env-secret:alloc=require}", None),
+        &BTreeMap::new()
+    )
+    .is_ok());
+    let relay = alerts(GENERATE, Some("https://relay.example/enqueue"));
+    assert_eq!(
+        resolve(&relay, &BTreeMap::new())
+            .expect("a relay may take any key")
+            .needs_allocation()
+            .len(),
+        1
+    );
+}
+
 /// An already-seeded endpoint slot resolves whatever its allocation mode says.
 #[test]
 fn seeded_plugin_endpoint_resolves_regardless_of_allocation_mode() {

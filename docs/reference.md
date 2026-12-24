@@ -443,6 +443,7 @@ gets a fake value of the right shape:
 |---|---|
 | `basicauth` `password_hash` | `hmac_sha256:<64 hex>` |
 | other credentials, token/header/secret plugin config, and plugin trigger operands (also a valid literal `regex`) | `gitforgeops-validation-standin-<64 hex>` |
+| `proxy_alerts` PagerDuty `routing_key` | `<32 hex>`, with no prefix |
 | endpoint plugin config (`ldap_url`, `jwks_uri`, `endpoint_url`, ...) | `<scheme>://gitforgeops-validation-standin.invalid/<64 hex>` |
 | a Redis-backed plugin's `redis_url` | `redis://<32 hex>.gitforgeops-validation-standin.invalid/0` |
 | `serverless_function` `aws_endpoint_url` | `https://<32 hex>.gitforgeops-validation-standin.invalid/` |
@@ -531,8 +532,9 @@ possible secret.
 
 The same holds for `api_key_env` in `proxy_alerts` channels and in the
 `ai_semantic_firewall` provider: a `FERRUM_PLUGIN_SECRET_<NAME>` reference the
-gateway accepts names a variable and stays literal, and any other value is
-treated as a possible secret.
+gateway accepts names a variable and stays literal, and any other string is
+treated as a possible secret. The gateway trims the `ai_semantic_firewall` value
+first, so whitespace around that name is accepted too.
 
 Resolved values are validated unchanged, except that api-mode `basicauth`
 passwords are checked against Edge's password admission rules and replaced by a

@@ -577,10 +577,13 @@ any other policy.
 **If you set up the repository with an earlier version**, its deployment
 environments and `settings-audit` use the "protected branches" option:
 
-1. Re-run `bootstrap_repo_settings.py` with your usual flags and `--apply`. It
-   replaces the policy and keeps the environments' reviewers and secrets. To do
-   it by hand, open Settings → Environments, choose "Selected branches and
-   tags", and add the branch rule `main`.
+1. Re-run `bootstrap_repo_settings.py`, first without `--apply` to read the
+   plan, then with it. It replaces the policy and keeps the secrets. Leave out
+   `--reviewer` and `--reviewer-team` to keep each deployment environment's
+   reviewers; a list you pass replaces them. Reviewers on `settings-audit` and
+   on a `<env>-monitor` environment are removed, because they would hold every
+   scheduled run. To do it by hand, open Settings → Environments, choose
+   "Selected branches and tags", and add the branch rule `main`.
 2. Dispatch `settings-audit.yml` and check that it passes.
 3. If people or tokens you do not fully trust can push branches, rotate
    `SETTINGS_AUDIT_TOKEN`, and review past deployments of each environment

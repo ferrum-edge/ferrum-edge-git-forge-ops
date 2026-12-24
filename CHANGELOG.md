@@ -23,13 +23,26 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   secret: `import` refused the plugin config without
   `--allow-plaintext-plugin-config`, `plan` and `apply` were blocked, and the
   suggested `${gh-env-secret:...}` placeholder failed the gateway's own check.
-  Any other value there is still refused.
+  Any other string there is still refused. As on the gateway, whitespace around
+  the name is accepted for `ai_semantic_firewall` only.
+- `plan` and `apply` refuse `alloc=generate` and `alloc=rotate` on an empty
+  `routing_key` slot of a `proxy_alerts` PagerDuty channel that uses PagerDuty's
+  own endpoint. PagerDuty issues that key, as 32 hexadecimal characters. Before
+  this, `apply` saved a random value to the GitHub Environment, the gateway
+  refused the plugin, and a retry reused the value. Use `alloc=require` and seed
+  the slot. If such a value is already stored, replace it with the real key.
 - The build caches of `apply-on-merge.yml`, `drift-check.yml`,
   `materialize-file.yml`, `rotate.yml`, `lifecycle.yml`,
   `trusted-pr-review.yml` and `validate-pr.yml` now depend on
   `rust-toolchain.toml` as well as `Cargo.lock`. Before this, a Rust update that
   left `Cargo.lock` alone kept restoring the old compiler's `target/`, which
   cargo cannot reuse, so every run did a full build until `Cargo.lock` changed.
+- `trusted-pr-review.yml` restores the build cache that `apply-on-merge.yml` and
+  `drift-check.yml` save on the default branch. It used a cache of its own that
+  it could never save, because GitHub gives a `workflow_run` job read-only cache
+  access, so every trusted review compiled all dependencies.
+- The weekly comparison with Edge `main` also reports a new field of the fixed
+  retry backoff.
 
 ## [1.2.0] - 2026-12-22
 
@@ -177,9 +190,12 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   say when the old option is the cause.
 
   **Upgrade note:** the settings audit fails on a repository set up earlier
-  until you re-run `bootstrap_repo_settings.py --apply` with your usual flags.
-  Reviewers and secrets are kept. See `docs/github-launch-controls.md` section 3
-  for the steps, including when to rotate `SETTINGS_AUDIT_TOKEN`.
+  until you re-run `bootstrap_repo_settings.py --apply`. Preview it without
+  `--apply` first, and leave out `--reviewer` and `--reviewer-team` to keep each
+  deployment environment's reviewers: a list you pass replaces them. Reviewers
+  on `settings-audit` are removed. Secrets are kept. See
+  `docs/github-launch-controls.md` section 3 for the steps, including when to
+  rotate `SETTINGS_AUDIT_TOKEN`.
 
 - A `full_replace` restore that Ferrum Edge aborts over undecodable stored
   data (`500` with `failure_class: data_integrity`, no `rollback`) is now

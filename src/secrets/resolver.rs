@@ -9,7 +9,8 @@ use crate::diagnostics::safe_line;
 use super::bundle::CredentialBundle;
 use super::placeholder::{parse_placeholder, PlaceholderAlloc, SecretPlaceholder};
 use super::plugin_config::{
-    classify_plugin_config, endpoint_paths, render_config_path, ConfigPathComponent,
+    classify_plugin_config, endpoint_paths, native_routing_key_paths, render_config_path,
+    ConfigPathComponent,
 };
 use super::plugin_trigger::{
     render_trigger_path, secret_trigger_operands, trigger_from_json, trigger_json,
@@ -332,14 +333,18 @@ pub struct ResolveReport {
     /// endpoint-generation refusal the resolver applies at plan time
     /// ([`Self::check_generation_allowed_for`]).
     pub endpoint_slots: std::collections::BTreeSet<String>,
+    /// Plugin-config slots of a PagerDuty routing key sent to PagerDuty's own
+    /// endpoint (see [`crate::secrets::plugin_config::native_routing_key_paths`]),
+    /// carried to the allocator the same way.
+    pub native_routing_key_slots: std::collections::BTreeSet<String>,
 }
 
 impl ResolveReport {
     /// The complete generation policy for one entry of this report: the
     /// shared slot-string policy ([`check_generation_allowed`]) plus the
-    /// structural facts only the walk could capture (credential type and
-    /// endpoint classification). The allocator validates its whole batch with
-    /// this, so `plan` and allocation reach the same verdict.
+    /// structural facts only the walk could capture (credential type, endpoint
+    /// and routing key classification). The allocator validates its whole batch
+    /// with this, so `plan` and allocation reach the same verdict.
     pub fn check_generation_allowed_for(
         &self,
         result: &ResolveResult,
@@ -351,7 +356,11 @@ impl ResolveReport {
             result.placeholder.length_bytes,
             mode,
         )?;
-        check_endpoint_generation(&result.slot, self.endpoint_slots.contains(&result.slot))
+        check_endpoint_generation(&result.slot, self.endpoint_slots.contains(&result.slot))?;
+        check_routing_key_generation(
+            &result.slot,
+            self.native_routing_key_slots.contains(&result.slot),
+        )
     }
 
     /// Explain comparison uncertainty without claiming the entire bundle is absent.
@@ -2081,6 +2090,21 @@ pub(crate) fn check_endpoint_generation(slot: &str, endpoint: bool) -> crate::er
     )))
 }
 
+/// Refuse `alloc=generate` / `alloc=rotate` for a PagerDuty routing key sent to
+/// PagerDuty's own endpoint: PagerDuty issues the key, and Edge refuses anything
+/// but 32 hexadecimal characters. An already-seeded slot never reaches this
+/// check.
+pub(crate) fn check_routing_key_generation(slot: &str, native: bool) -> crate::error::Result<()> {
+    if !native {
+        return Ok(());
+    }
+    Err(crate::error::Error::Config(format!(
+        "plugin config slot '{slot}': the broker cannot generate a PagerDuty routing key — \
+         PagerDuty issues it with the integration, as 32 hexadecimal characters. Use \
+         '${{gh-env-secret:alloc=require}}' and seed the slot with the real key."
+    )))
+}
+
 /// The one implementation of ferrum-edge's ≥32-character secret floor for
 /// `jwt` / `hmac_auth` and the plugin-config leaves in
 /// [`MIN32_PLUGIN_CONFIG_SECRETS`].
@@ -2819,6 +2843,9 @@ struct PluginWalk<'a> {
     /// ([`crate::secrets::plugin_config::endpoint_paths`]), classified before
     /// any leaf is replaced; replacing a string never moves a path.
     endpoints: std::collections::BTreeSet<Vec<ConfigPathComponent>>,
+    /// Routing keys PagerDuty's own endpoint checks
+    /// ([`crate::secrets::plugin_config::native_routing_key_paths`]).
+    native_routing_keys: std::collections::BTreeSet<Vec<ConfigPathComponent>>,
     bundle: &'a CredentialBundle,
     mode: &'a GatewayMode,
     constraints: ConstraintMode,
@@ -2839,6 +2866,7 @@ impl<'a> PluginWalk<'a> {
             plugin_id,
             plugin_name,
             endpoints: endpoint_paths(plugin_name, config),
+            native_routing_keys: native_routing_key_paths(plugin_name, config),
             bundle,
             mode,
             constraints,
@@ -3052,6 +3080,8 @@ impl<'a> PluginWalk<'a> {
         // Endpoint rules classify config paths; a trigger operand is never a
         // URL the gateway dials.
         let endpoint = section == PluginSlotSection::Config && self.endpoints.contains(path);
+        let native_routing_key =
+            section == PluginSlotSection::Config && self.native_routing_keys.contains(path);
         if matches!(self.constraints, ConstraintMode::Enforce)
             && matches!(status, SlotStatus::NeedsAllocation)
         {
@@ -3062,9 +3092,13 @@ impl<'a> PluginWalk<'a> {
                 self.mode,
             )?;
             check_endpoint_generation(&slot, endpoint)?;
+            check_routing_key_generation(&slot, native_routing_key)?;
         }
         if endpoint {
             report.endpoint_slots.insert(slot.clone());
+        }
+        if native_routing_key {
+            report.native_routing_key_slots.insert(slot.clone());
         }
         report
             .slot_credential_types

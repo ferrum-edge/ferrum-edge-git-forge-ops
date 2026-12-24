@@ -209,8 +209,6 @@ const UNSET_NESTED_PROPERTIES: &[&str] = &[
     "Upstream.api_spec_id",
     // A write-only alias of `timeout_seconds` that Edge never returns.
     "Proxy.circuit_breaker.cooldown_seconds",
-    // The other variant of the backoff enum (see `proxy_variant_shapes`).
-    "Proxy.retry.backoff.fixed",
     // Mirrored; `schema_tests.rs` covers its round trip.
     "Upstream.service_discovery.kubernetes.address_type",
 ];
@@ -314,11 +312,18 @@ fn edge_main_openapi_declares_every_field_gitforgeops_emits() {
         let schema = schemas
             .get(kind)
             .unwrap_or_else(|| panic!("openapi.yaml has no {kind} schema"));
+        let mut shapes = vec![(kind.to_string(), emitted.clone())];
+        if kind == "Proxy" {
+            shapes.extend(proxy_variant_shapes(&emitted));
+        }
         if kind != "PluginConfig" {
             // Plugin `config` is opaque and a trigger is a recursive tree, so
-            // only the closed Proxy and Upstream objects are compared here.
+            // only the closed Proxy and Upstream objects are compared here. A
+            // property that any variant sets counts as set.
             let (mut declared, mut set) = (BTreeSet::new(), BTreeSet::new());
-            nested_properties(schemas, &emitted, schema, kind, &mut declared, &mut set);
+            for (_, shape) in &shapes {
+                nested_properties(schemas, shape, schema, kind, &mut declared, &mut set);
+            }
             for path in declared.difference(&set) {
                 if !UNSET_NESTED_PROPERTIES.contains(&path.as_str()) {
                     problems.push(format!(
@@ -326,10 +331,6 @@ fn edge_main_openapi_declares_every_field_gitforgeops_emits() {
                     ));
                 }
             }
-        }
-        let mut shapes = vec![(kind.to_string(), emitted.clone())];
-        if kind == "Proxy" {
-            shapes.extend(proxy_variant_shapes(&emitted));
         }
         for (label, shape) in shapes {
             let mut found = Vec::new();

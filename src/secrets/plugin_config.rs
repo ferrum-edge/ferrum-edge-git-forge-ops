@@ -1050,9 +1050,9 @@ const ENUMERATED_SELECTORS: &[(&str, &[&str], &[&str])] = &[
 /// credential, and whose own name trips the credential heuristics (`api_key_env`
 /// contains `apikey`). `routing_key_env` does not, so it needs no entry.
 ///
-/// Holding a reference Edge accepts ([`is_plugin_secret_env_name`]), the leaf is
+/// Holding a reference Edge accepts ([`is_env_reference`]), the leaf is
 /// an ordinary setting. It is not a secret, and brokering it could never work:
-/// Edge refuses a stand-in that is not such a name. Any other value (a pasted
+/// Edge refuses a stand-in that is not such a name. Any other string (a pasted
 /// key, a variable outside the namespace) still falls to the heuristics, fail
 /// closed.
 const ENV_REFERENCE_FIELDS: &[(&str, &[&str])] = &[
@@ -1077,6 +1077,17 @@ fn is_plugin_secret_env_name(name: &str) -> bool {
                     .bytes()
                     .all(|byte| byte == b'_' || byte.is_ascii_uppercase() || byte.is_ascii_digit())
         })
+}
+
+/// Whether Edge accepts `value` at an [`ENV_REFERENCE_FIELDS`] leaf of
+/// `plugin_name`. The AI firewall trims it first and reads a blank value as
+/// unset; an alert channel takes it as written.
+fn is_env_reference(plugin_name: &str, value: &str) -> bool {
+    if plugin_name == "ai_semantic_firewall" {
+        let name = value.trim();
+        return name.is_empty() || is_plugin_secret_env_name(name);
+    }
+    is_plugin_secret_env_name(value)
 }
 
 /// Built-in fields that hold the *name* of the header, query parameter or body
@@ -1385,7 +1396,11 @@ fn env_reference_paths(plugin_name: &str, config: &Value) -> BTreeSet<Vec<Config
         .filter(|(plugin, _)| *plugin == plugin_name)
     {
         walk_rule(config, path, &[], &mut |node, at, complete| {
-            if complete && node.as_str().is_some_and(is_plugin_secret_env_name) {
+            if complete
+                && node
+                    .as_str()
+                    .is_some_and(|value| is_env_reference(plugin_name, value))
+            {
                 found.insert(at.to_vec());
             }
         });
@@ -1482,6 +1497,47 @@ pub(crate) fn endpoint_paths(
         }
     }
     found
+}
+
+/// `routing_key` leaves of the `proxy_alerts` PagerDuty channels that use
+/// PagerDuty's own endpoint, where Edge 1.2.0 and later accept only a
+/// 32-character hexadecimal integration key. A channel with another `api_url`,
+/// or one not readable here (a placeholder, `api_url_env`), is left out.
+pub(crate) fn native_routing_key_paths(
+    plugin_name: &str,
+    config: &Value,
+) -> BTreeSet<Vec<ConfigPathComponent>> {
+    let mut found = BTreeSet::new();
+    if plugin_name != "proxy_alerts" {
+        return found;
+    }
+    walk_rule(config, &["channels", "*"], &[], &mut |channel, at, _| {
+        let native = match channel.get("api_url") {
+            Some(url) => url.as_str().is_some_and(is_native_pagerduty_endpoint),
+            None => channel.get("api_url_env").is_none(),
+        };
+        if native
+            && channel.get("type").and_then(Value::as_str) == Some("pagerduty")
+            && channel.get("routing_key").is_some()
+        {
+            let mut path = at.to_vec();
+            path.push(ConfigPathComponent::Key("routing_key".to_string()));
+            found.insert(path);
+        }
+    });
+    found
+}
+
+/// Edge's `is_native_pagerduty_endpoint`: the US or EU Events API host.
+fn is_native_pagerduty_endpoint(raw: &str) -> bool {
+    url::Url::parse(raw).is_ok_and(|url| {
+        url.host_str().is_some_and(|host| {
+            matches!(
+                host.trim_end_matches('.').to_ascii_lowercase().as_str(),
+                "events.pagerduty.com" | "events.eu.pagerduty.com"
+            )
+        })
+    })
 }
 
 /// The leaves a builtin plugin's schema rules name explicitly: its declared
@@ -3209,6 +3265,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn native_routing_keys_are_those_sent_to_pagerduty() {
+        let channel = |extra: &str, value: Value| {
+            let mut channel = serde_json::json!({"type": "pagerduty", "routing_key": "key"});
+            if !extra.is_empty() {
+                channel[extra] = value;
+            }
+            let config = serde_json::json!({"channels": {"pager": channel}});
+            !native_routing_key_paths("proxy_alerts", &config).is_empty()
+        };
+        assert!(channel("", Value::Null));
+        assert!(channel("region", "eu".into()));
+        assert!(channel(
+            "api_url",
+            "https://EVENTS.eu.pagerduty.com./v2/enqueue".into()
+        ));
+        assert!(!channel("api_url", "https://relay.example/enqueue".into()));
+        assert!(!channel("api_url", "${gh-env-secret:alloc=require}".into()));
+        assert!(!channel(
+            "api_url_env",
+            "FERRUM_PLUGIN_SECRET_RELAY_URL".into()
+        ));
+        assert!(!channel("type", "slack".into()));
+    }
+
     /// The PagerDuty and Opsgenie alert channels of Edge 1.2.0: the routing
     /// key, the API key and the endpoint override are declared rules, so
     /// import brokers them. `routing_key` does not match the key-name
@@ -3289,6 +3370,18 @@ mod tests {
                     "{plugin}: {name}"
                 );
             }
+        }
+        // Edge trims the firewall's value (blank is unset), not the channel's.
+        for value in [" FERRUM_PLUGIN_SECRET_EMBEDDINGS ", " "] {
+            let [(alerts, channel, path), (firewall, provider, _)] = cases(value);
+            let classification = classify_plugin_config(firewall, &provider);
+            assert!(classification.sensitive.is_empty(), "{value:?}");
+            assert!(classification.unbrokered.is_empty(), "{value:?}");
+            assert_eq!(
+                dotted(classify_plugin_config(alerts, &channel).unbrokered),
+                vec![path],
+                "{value:?}"
+            );
         }
         let too_long = format!("{longest}A");
         for value in [

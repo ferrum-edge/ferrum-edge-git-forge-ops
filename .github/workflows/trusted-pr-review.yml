@@ -253,19 +253,26 @@ jobs:
         with:
           toolchain: 1.100.1
 
-      - name: Cache trusted build
+      # GitHub gives a `workflow_run` job read-only cache access, so this job can
+      # never save a cache of its own. It restores the one that the apply and
+      # drift-check jobs save on the default branch: same key, and the same
+      # `path` text, which is part of a cache's identity.
+      - name: Restore the default branch's build cache
         if: steps.metadata.outputs.privileged == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            trusted/target
-          key: ${{ runner.os }}-trusted-pr-${{ hashFiles('trusted/rust-toolchain.toml') }}-${{ hashFiles('trusted/Cargo.lock') }}
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('trusted/rust-toolchain.toml') }}-${{ hashFiles('trusted/Cargo.lock') }}
 
       - name: Build trusted gitforgeops
         if: steps.metadata.outputs.privileged == 'true'
-        run: cargo build --release --locked --manifest-path trusted/Cargo.toml
+        run: |
+          set -euo pipefail
+          if [ -d target ]; then mv target trusted/target; fi
+          cargo build --release --locked --manifest-path trusted/Cargo.toml
 
       - name: Record trusted binary digest
         if: steps.metadata.outputs.privileged == 'true'
