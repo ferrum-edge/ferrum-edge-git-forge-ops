@@ -85,6 +85,9 @@ Plan and apply check these before any GitHub call or secret write:
 - `basicauth` `password_hash`, in either mode.
 - Plugin-config **endpoints** (`ldap_auth.ldap_url`, a `redis_url`, an OIDC
   `discovery_url`, ...). Use `alloc=require` and seed the real endpoint.
+- The `routing_key` of a `proxy_alerts` PagerDuty channel that uses PagerDuty's
+  own endpoint. PagerDuty issues it (32 hexadecimal characters); use
+  `alloc=require` and seed the slot.
 - Consul ACL tokens. They are minted by the Consul cluster; use
   `alloc=require` and seed the slot.
 - `mtls_auth.identity`. It is refused as a placeholder in every mode, even
