@@ -794,6 +794,7 @@ pub(crate) fn classify_plugin_config(
     collect_credential_named_parameters(plugin_name, config, &mut heuristic);
     let selectors = enumerated_selector_paths(plugin_name, config);
     let names = name_field_paths(plugin_name, config);
+    let env_references = env_reference_paths(plugin_name, config);
     let unbrokered = heuristic
         .into_iter()
         .filter(|path| {
@@ -801,6 +802,7 @@ pub(crate) fn classify_plugin_config(
                 && !ordinary.contains(path)
                 && !selectors.contains(path)
                 && !names.contains(path)
+                && !env_references.contains(path)
                 && !unbrokerable.contains(path)
         })
         .collect();
@@ -960,6 +962,14 @@ pub(crate) fn export_redacted_paths(
     {
         walk_rule(config, path, &[], &mut site);
     }
+    // Edge fingerprints these by name too, although the value is only the name
+    // of a variable.
+    for (_, path) in ENV_REFERENCE_FIELDS
+        .iter()
+        .filter(|(plugin, _)| *plugin == plugin_name)
+    {
+        walk_rule(config, path, &[], &mut site);
+    }
     // The gateway's own name heuristic still fingerprints every field spelled
     // `key` in `/config/export`, including the rule names [`name_field_paths`]
     // keeps out of the secret classification. A `new_key` that is a name is
@@ -1035,6 +1045,39 @@ const ENUMERATED_SELECTORS: &[(&str, &[&str], &[&str])] = &[
         &["static", "default_chain"],
     ),
 ];
+
+/// Built-in fields that name the gateway environment variable holding a
+/// credential, and whose own name trips the credential heuristics (`api_key_env`
+/// contains `apikey`). `routing_key_env` does not, so it needs no entry.
+///
+/// Holding a reference Edge accepts ([`is_plugin_secret_env_name`]), the leaf is
+/// an ordinary setting. It is not a secret, and brokering it could never work:
+/// Edge refuses a stand-in that is not such a name. Any other value (a pasted
+/// key, a variable outside the namespace) still falls to the heuristics, fail
+/// closed.
+const ENV_REFERENCE_FIELDS: &[(&str, &[&str])] = &[
+    ("ai_semantic_firewall", &["provider", "api_key_env"]),
+    ("proxy_alerts", &["channels", "*", "api_key_env"]),
+];
+
+/// Whether Edge accepts `name` as a plugin config's reference to an environment
+/// variable: `FERRUM_PLUGIN_SECRET_<NAME>` with an uppercase `<NAME>`, at most
+/// 256 bytes, and not one of the `_FILE`, `_VAULT`, `_AWS`, `_AZURE` or `_GCP`
+/// keys Edge reads an external secret from.
+fn is_plugin_secret_env_name(name: &str) -> bool {
+    const MAX_BYTES: usize = 256;
+    const SOURCE_SUFFIXES: &[&str] = &["_FILE", "_VAULT", "_AWS", "_AZURE", "_GCP"];
+    if name.len() > MAX_BYTES || SOURCE_SUFFIXES.iter().any(|suffix| name.ends_with(suffix)) {
+        return false;
+    }
+    name.strip_prefix("FERRUM_PLUGIN_SECRET_")
+        .is_some_and(|rest| {
+            rest.starts_with(|first: char| first == '_' || first.is_ascii_uppercase())
+                && rest
+                    .bytes()
+                    .all(|byte| byte == b'_' || byte.is_ascii_uppercase() || byte.is_ascii_digit())
+        })
+}
 
 /// Built-in fields that hold the *name* of the header, query parameter or body
 /// field a rule acts on, never its value: a `request_transformer` or
@@ -1326,6 +1369,23 @@ fn enumerated_selector_paths(
     {
         walk_rule(config, path, &[], &mut |node, at, complete| {
             if complete && node.as_str().is_some_and(|value| accepted.contains(&value)) {
+                found.insert(at.to_vec());
+            }
+        });
+    }
+    found
+}
+
+/// [`ENV_REFERENCE_FIELDS`] leaves of this plugin that hold a reference Edge
+/// accepts.
+fn env_reference_paths(plugin_name: &str, config: &Value) -> BTreeSet<Vec<ConfigPathComponent>> {
+    let mut found = BTreeSet::new();
+    for (_, path) in ENV_REFERENCE_FIELDS
+        .iter()
+        .filter(|(plugin, _)| *plugin == plugin_name)
+    {
+        walk_rule(config, path, &[], &mut |node, at, complete| {
+            if complete && node.as_str().is_some_and(is_plugin_secret_env_name) {
                 found.insert(at.to_vec());
             }
         });
@@ -3185,6 +3245,73 @@ mod tests {
             ),
             brokered
         );
+    }
+
+    /// `api_key_env` names an environment variable of the gateway. A reference
+    /// Edge accepts stays literal without an allowance, and stays an export site
+    /// because Edge fingerprints the field by its name. Anything else there keeps
+    /// the heuristic's verdict.
+    #[test]
+    fn environment_references_are_not_literal_secrets() {
+        let cases = |value: &str| {
+            [
+                (
+                    "proxy_alerts",
+                    serde_json::json!({"channels": {
+                        "ops": {"type": "opsgenie", "api_key_env": value},
+                    }}),
+                    "channels.ops.api_key_env",
+                ),
+                (
+                    "ai_semantic_firewall",
+                    serde_json::json!({"provider": {"api_key_env": value}}),
+                    "provider.api_key_env",
+                ),
+            ]
+        };
+        let longest = format!("FERRUM_PLUGIN_SECRET_{}", "A".repeat(256 - 21));
+        for name in [
+            "FERRUM_PLUGIN_SECRET_OPSGENIE_KEY",
+            "FERRUM_PLUGIN_SECRET__2",
+            longest.as_str(),
+        ] {
+            for (plugin, config, path) in cases(name) {
+                let classification = classify_plugin_config(plugin, &config);
+                assert!(classification.sensitive.is_empty(), "{plugin}: {name}");
+                assert!(classification.unbrokered.is_empty(), "{plugin}: {name}");
+                assert!(
+                    sensitive_string_paths(plugin, &config).is_empty(),
+                    "{plugin}: {name}"
+                );
+                assert_eq!(
+                    dotted(export_redacted_paths(plugin, &config).into_iter().collect()),
+                    vec![path],
+                    "{plugin}: {name}"
+                );
+            }
+        }
+        let too_long = format!("{longest}A");
+        for value in [
+            "synthetic-opsgenie-api-key",
+            "OPSGENIE_API_KEY",
+            "FERRUM_ADMIN_JWT_SECRET",
+            "FERRUM_PLUGIN_SECRET_",
+            "FERRUM_PLUGIN_SECRET_2FA",
+            "FERRUM_PLUGIN_SECRET_opsgenie",
+            "FERRUM_PLUGIN_SECRET_OPSGENIE-KEY",
+            "FERRUM_PLUGIN_SECRET_OPSGENIE_FILE",
+            "FERRUM_PLUGIN_SECRET_OPSGENIE_VAULT",
+            too_long.as_str(),
+        ] {
+            for (plugin, config, path) in cases(value) {
+                let classification = classify_plugin_config(plugin, &config);
+                assert_eq!(
+                    dotted(classification.unbrokered),
+                    vec![path],
+                    "{plugin}: {value}"
+                );
+            }
+        }
     }
 
     /// Every arbitrary header map is an operator value: a long value is

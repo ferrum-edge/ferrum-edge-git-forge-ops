@@ -529,6 +529,11 @@ settings: import keeps them, the literal-secret check passes them, and they
 are not scrubbed from validator output. Any other value is still treated as a
 possible secret.
 
+The same holds for `api_key_env` in `proxy_alerts` channels and in the
+`ai_semantic_firewall` provider: a `FERRUM_PLUGIN_SECRET_<NAME>` reference the
+gateway accepts names a variable and stays literal, and any other value is
+treated as a possible secret.
+
 Resolved values are validated unchanged, except that api-mode `basicauth`
 passwords are checked against Edge's password admission rules and replaced by a
 `password_hash` stand-in in the file-mode validator's temp spec. Stand-ins are
