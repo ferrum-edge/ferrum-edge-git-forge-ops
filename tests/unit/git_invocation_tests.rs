@@ -1,7 +1,7 @@
 //! The runtime image runs Git from a copied Bookworm build whose libraries the
 //! image scan cannot see (`Dockerfile`, override Git). Its CVE assessment holds
-//! only while the CLI's Git calls compile no regular expression and never
-//! write through zlib's gzFile layer.
+//! only while the CLI's Git calls compile no regular expression, never write
+//! through zlib's gzFile layer and stay on the assessed subcommands.
 //!
 //! This is a tripwire, not a proof. It pins, as exact whitespace-free text,
 //! every `Command::new(` builder chain in `src/` up to its first terminator
@@ -627,9 +627,9 @@ fn the_bundled_auditor_runs_only_gh() {
 }
 
 /// The builder whose Git and libraries the Dockerfile's override Git
-/// assessment describes (Git 2.39.5, zlib1g 1:1.2.13.dfsg-1).
-const ASSESSED_BUILDER: &str = "FROM rust:1.100.0-bookworm@sha256:\
-75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94 AS builder";
+/// assessment describes (Git 2.39.5, zlib1g 1:1.2.13.dfsg-1+deb12u1).
+const ASSESSED_BUILDER: &str = "FROM rust:1.100.1-bookworm@sha256:\
+ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS builder";
 
 #[test]
 fn the_assessment_names_the_pinned_builder() {

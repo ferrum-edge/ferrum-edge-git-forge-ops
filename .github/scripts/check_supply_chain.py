@@ -32,7 +32,7 @@ VALIDATOR_ASSET = "ferrum-edge-linux-x86_64"
 DIGEST_ENTRY = re.compile(r"([0-9a-f]{64})\s+" + re.escape(VALIDATOR_ASSET))
 # Floor for rust-toolchain.toml; move it with each toolchain bump so a
 # candidate cannot silently downgrade the pinned stable channel.
-MIN_RUST_TOOLCHAIN = (1, 99, 1)
+MIN_RUST_TOOLCHAIN = (1, 100, 1)
 RUST_TOOLCHAIN_CHANNEL = re.compile(
     r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", re.ASCII
 )

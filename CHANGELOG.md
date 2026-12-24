@@ -5,6 +5,16 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Builds use Rust 1.100.1, and the supply-chain check no longer accepts an older
+  toolchain. The builder image moves to `rust:1.100.1-bookworm`. The libraries
+  copied from it for the bundled Git carry the zlib fixes of DLA-4951-1
+  (CVE-2026-27171 and CVE-2026-85091) and the glibc fixes of DLA-4975-1.
+- The release binary is stripped of symbols, which makes it about 22% smaller
+  (measured on aarch64 macOS). Panic messages keep their source location.
+  Debuggers, profilers and core dumps no longer show function names.
+
 ### Fixed
 
 - The build caches of `apply-on-merge.yml`, `drift-check.yml`,
