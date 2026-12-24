@@ -17,7 +17,7 @@
         "src/secrets/delivery.rs: ssh_key::PublicKey::from_openssh and SHA-256 fingerprint only; no signature verification"
       ],
       "compensating_controls": [
-        "rust-toolchain.toml pins the stable 1.100.0 toolchain; check_supply_chain.py accepts only a numeric x.y.z channel at or above MIN_RUST_TOOLCHAIN and requires every dtolnay/rust-toolchain step and the Dockerfile's Rust builder to use that same channel, so a nightly build (the precondition for the 4.x AVX-512 backend) is refused by the required trusted-supply-chain-policy check.",
+        "rust-toolchain.toml pins the stable 1.100.1 toolchain; check_supply_chain.py accepts only a numeric x.y.z channel at or above MIN_RUST_TOOLCHAIN and requires every dtolnay/rust-toolchain step and the Dockerfile's Rust builder to use that same channel, so a nightly build (the precondition for the 4.x AVX-512 backend) is refused by the required trusted-supply-chain-policy check.",
         "The repository has no .cargo configuration, and no workflow or Dockerfile sets RUSTFLAGS, target-cpu or a curve25519_dalek_backend cfg.",
         "No call path multiplies an attacker-chosen Edwards or Ristretto point; remote keys are used only through x-only Montgomery Diffie-Hellman, which the advisory states is unaffected on every backend.",
         "The exact package, version, and advisory must match this policy and CI rejects stale or expired exceptions; a release of crypto_box and ssh-key on curve25519-dalek >= 5.1.0 removes the finding."

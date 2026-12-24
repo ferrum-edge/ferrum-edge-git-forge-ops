@@ -100,8 +100,10 @@ MAX_ASSESSMENT_WINDOW = timedelta(days=92)
 # reviewer east of UTC can write tomorrow's date. Anything later is a future
 # claim that would push the deadline out without a review.
 ASSESSMENT_CLOCK_SKEW = timedelta(days=1)
-# Where a reviewer checks the copied libraries' Bookworm advisories.
+# Where a reviewer checks the Bookworm advisories of the copied Git and the
+# libraries assessed with it.
 ASSESSMENT_TRACKERS = (
+    "https://security-tracker.debian.org/tracker/source-package/git",
     "https://security-tracker.debian.org/tracker/source-package/zlib",
     "https://security-tracker.debian.org/tracker/source-package/pcre2",
 )
