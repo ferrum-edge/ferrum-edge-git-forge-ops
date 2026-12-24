@@ -261,7 +261,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             trusted/target
-          key: ${{ runner.os }}-trusted-pr-${{ hashFiles('trusted/Cargo.lock') }}
+          key: ${{ runner.os }}-trusted-pr-${{ hashFiles('trusted/rust-toolchain.toml') }}-${{ hashFiles('trusted/Cargo.lock') }}
 
       - name: Build trusted gitforgeops
         if: steps.metadata.outputs.privileged == 'true'

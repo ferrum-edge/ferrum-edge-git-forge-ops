@@ -15,6 +15,15 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (measured on aarch64 macOS). Panic messages keep their source location.
   Debuggers, profilers and core dumps no longer show function names.
 
+### Fixed
+
+- The build caches of `apply-on-merge.yml`, `drift-check.yml`,
+  `materialize-file.yml`, `rotate.yml`, `lifecycle.yml` and
+  `trusted-pr-review.yml` now depend on `rust-toolchain.toml` as well as
+  `Cargo.lock`. Before this, a Rust update that left `Cargo.lock` alone kept
+  restoring the old compiler's `target/`, which cargo cannot reuse, so every run
+  did a full build until `Cargo.lock` changed.
+
 ## [1.2.0] - 2026-12-22
 
 ### Added
