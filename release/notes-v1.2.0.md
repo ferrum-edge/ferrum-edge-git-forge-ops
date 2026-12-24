@@ -38,8 +38,10 @@ Three changes in GitForgeOps itself can stop a run that passed on `v1.1.0`:
 
 - **Settings audit:** deployment environments and `settings-audit` must be
   limited to the exact default branch. The audit fails on a repository set up
-  earlier until you re-run `bootstrap_repo_settings.py --apply` with your usual
-  flags. Reviewers and secrets are kept. See
+  earlier until you re-run `bootstrap_repo_settings.py --apply`. Preview it
+  without `--apply` first, and leave out `--reviewer` and `--reviewer-team` to
+  keep each deployment environment's reviewers: a list you pass replaces them.
+  Reviewers on `settings-audit` are removed. Secrets are kept. See
   [launch controls](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/blob/v1.2.0/docs/github-launch-controls.md),
   section 3, also for when to rotate `SETTINGS_AUDIT_TOKEN`.
 - **Policy checks:** `require_auth_plugin`, `require_ai_guardrails`, the
