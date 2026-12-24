@@ -17,6 +17,13 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `api_key_env` of a `proxy_alerts` Opsgenie channel and of the
+  `ai_semantic_firewall` provider may hold a `FERRUM_PLUGIN_SECRET_<NAME>`
+  reference. Before this, the name of the variable was treated as a literal
+  secret: `import` refused the plugin config without
+  `--allow-plaintext-plugin-config`, `plan` and `apply` were blocked, and the
+  suggested `${gh-env-secret:...}` placeholder failed the gateway's own check.
+  Any other value there is still refused.
 - The build caches of `apply-on-merge.yml`, `drift-check.yml`,
   `materialize-file.yml`, `rotate.yml`, `lifecycle.yml`,
   `trusted-pr-review.yml` and `validate-pr.yml` now depend on
