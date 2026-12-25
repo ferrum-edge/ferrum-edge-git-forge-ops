@@ -2060,6 +2060,15 @@ Invariants:
 - Conflicts (`L ≠ B` and `L ≠ U`) are reported, never overwritten, and the
   baseline does not advance while one remains. `--keep PATH` is refused for a
   path not in conflict.
+- Every state a stopped `apply` leaves must be plannable. A path that is a
+  directory here, or lies below a regular file, reads as an absent file; an
+  adoptable file waits as a conflict while local content the same update does
+  not remove is in its way (`_file_above`, `_entries_below`). Removals are
+  written first.
+- With `core.fileMode=false` the work tree's execute bit is noise, but an
+  upstream mode change is not: it is compared with the index
+  (`Plan.index_updates`), and the baseline waits until the printed
+  `git add --chmod` has been run.
 - `detect-baseline [--write]` finds the exact upstream commit whose managed
   files match (inexact needs `--accept-closest`), because a template copy
   inherits upstream's `baseline.json`. It lists local files with `git ls-files
