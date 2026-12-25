@@ -483,6 +483,69 @@ class WorkflowWiringTests(unittest.TestCase):
             lines.append(line)
         return textwrap.dedent("\n".join(lines)).strip() + "\n"
 
+    def _routing(self, job: str, mode: str, name: str, envs, promotions):
+        with tempfile.TemporaryDirectory() as directory:
+            outputs = Path(directory) / "outputs"
+            outputs.write_text("", encoding="utf-8")
+            completed = subprocess.run(
+                ["bash", "-c", self._run_script(job, "Validate deployment routing")],
+                env={
+                    "PATH": os.environ.get("PATH", ""),
+                    "RAW_MODE": mode,
+                    "ENVIRONMENT": name,
+                    "INDEPENDENT": json.dumps(envs),
+                    "PROMOTED": json.dumps(promotions),
+                    "GITHUB_OUTPUT": str(outputs),
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            return completed, outputs.read_text(encoding="utf-8")
+
+    @unittest.skipUnless(
+        shutil.which("bash") and shutil.which("jq"), "bash and jq run the step scripts"
+    )
+    def test_file_mode_environments_never_share_an_output_file(self):
+        # #884: `staging`'s mesh document is `staging-mesh`'s gateway document.
+        for job in self._jobs():
+            for envs, promotions in (
+                (["staging", "staging-mesh"], []),
+                (["staging-mesh", "staging"], []),
+                (["staging"], [{"environment": "staging-mesh", "requires": "staging"}]),
+                (["staging-mesh"], [{"environment": "staging", "requires": "staging-mesh"}]),
+                (["Staging", "staging-MESH"], []),
+            ):
+                names = envs + [entry["environment"] for entry in promotions]
+                for name, other in (names, reversed(names)):
+                    with self.subTest(name=name, envs=envs, promotions=promotions):
+                        refused, outputs = self._routing(job, "file", name, envs, promotions)
+                        self.assertEqual(refused.returncode, 1, refused.stderr)
+                        self.assertIn("::error::", refused.stdout)
+                        self.assertIn(f"environment '{other}'", refused.stdout)
+                        self.assertEqual(outputs, "")
+                        # API mode writes neither file.
+                        allowed, outputs = self._routing(job, "", name, envs, promotions)
+                        self.assertEqual(allowed.returncode, 0, allowed.stdout)
+                        self.assertEqual(outputs, "mode=api\n")
+            for envs in (["staging"], ["staging-mesh"], ["staging", "production"],
+                         ["staging", "prod-mesh", "staging-mesh-2"]):
+                for name in envs:
+                    with self.subTest(name=name, envs=envs):
+                        allowed, outputs = self._routing(job, "file", name, envs, [])
+                        self.assertEqual(allowed.returncode, 0, allowed.stdout)
+                        self.assertEqual(outputs, "mode=file\n")
+
+    def test_the_output_file_check_reads_every_declared_environment(self):
+        for job, name in zip(
+            self._jobs(), ("matrix.environment", "matrix.scope.environment"), strict=True
+        ):
+            step = job[job.index("- name: Validate deployment routing"):]
+            step = step[: step.index("run: |")]
+            self.assertIn(f"ENVIRONMENT: ${{{{ {name} }}}}", step)
+            self.assertIn("INDEPENDENT: ${{ needs.list-envs.outputs.envs }}", step)
+            self.assertIn("PROMOTED: ${{ needs.list-envs.outputs.promotions }}", step)
+
     def _verify_step(self, job: str, exit_code: int, bundle: bool = True):
         # Run the job's `Verify traffic` script with a `gitforgeops` stub that
         # exits `exit_code`. Returns the step's exit status and its outputs.

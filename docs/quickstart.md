@@ -224,6 +224,11 @@ it becomes a GitHub Actions matrix value, an `environment:` binding and a
 `.state/<name>.json` path. It must also equal the GitHub Environment name the
 bootstrap script created.
 
+In file mode, do not declare both `<env>` and `<env>-mesh` (`staging` and
+`staging-mesh`, say). The mesh document of the first and the gateway document
+of the second are the same file, `assembled/<env>-mesh.yaml`, so
+`apply-on-merge.yml` refuses a file-mode apply of either until one is renamed.
+
 Never put a URL, secret name or credential in this file.
 
 Make sure the overlay directory exists (the template ships it with a

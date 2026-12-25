@@ -161,6 +161,9 @@ jobs:
         id: deployment-mode
         env:
           RAW_MODE: ${{ vars.FERRUM_GATEWAY_MODE }}
+          ENVIRONMENT: ${{ matrix.environment }}
+          INDEPENDENT: ${{ needs.list-envs.outputs.envs }}
+          PROMOTED: ${{ needs.list-envs.outputs.promotions }}
         run: |
           set -euo pipefail
           mode=$(printf '%s' "${RAW_MODE:-api}" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
@@ -172,6 +175,23 @@ jobs:
               exit 1
               ;;
           esac
+          # File mode publishes `assembled/<env>.yaml` and, for the mesh
+          # document, `assembled/<env>-mesh.yaml`. The second is also the
+          # gateway document of an environment named `<env>-mesh`, so the two
+          # would overwrite each other in whichever order they ran (#884).
+          # Refuse both before anything is written. Names are compared without
+          # case because the files have to coexist in any checkout.
+          if [ "$mode" = file ]; then
+            clash=$(jq -rn '
+              (env.ENVIRONMENT | ascii_downcase) as $name
+              | [(env.INDEPENDENT | fromjson)[], (env.PROMOTED | fromjson)[].environment]
+              | map(select(ascii_downcase | . == $name + "-mesh" or . + "-mesh" == $name))
+              | join(", ")')
+            if [ -n "$clash" ]; then
+              echo "::error::File-mode environment '$ENVIRONMENT' and environment '$clash' share an output file: the mesh document of <env> is assembled/<env>-mesh.yaml, which is the gateway document of <env>-mesh. Rename one of them in .gitforgeops/config.yaml. See docs/quickstart.md."
+              exit 1
+            fi
+          fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
 
       # The App token itself is minted only after the untrusted build has run
@@ -789,6 +809,9 @@ jobs:
         id: deployment-mode
         env:
           RAW_MODE: ${{ vars.FERRUM_GATEWAY_MODE }}
+          ENVIRONMENT: ${{ matrix.scope.environment }}
+          INDEPENDENT: ${{ needs.list-envs.outputs.envs }}
+          PROMOTED: ${{ needs.list-envs.outputs.promotions }}
         run: |
           set -euo pipefail
           mode=$(printf '%s' "${RAW_MODE:-api}" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
@@ -800,6 +823,23 @@ jobs:
               exit 1
               ;;
           esac
+          # File mode publishes `assembled/<env>.yaml` and, for the mesh
+          # document, `assembled/<env>-mesh.yaml`. The second is also the
+          # gateway document of an environment named `<env>-mesh`, so the two
+          # would overwrite each other in whichever order they ran (#884).
+          # Refuse both before anything is written. Names are compared without
+          # case because the files have to coexist in any checkout.
+          if [ "$mode" = file ]; then
+            clash=$(jq -rn '
+              (env.ENVIRONMENT | ascii_downcase) as $name
+              | [(env.INDEPENDENT | fromjson)[], (env.PROMOTED | fromjson)[].environment]
+              | map(select(ascii_downcase | . == $name + "-mesh" or . + "-mesh" == $name))
+              | join(", ")')
+            if [ -n "$clash" ]; then
+              echo "::error::File-mode environment '$ENVIRONMENT' and environment '$clash' share an output file: the mesh document of <env> is assembled/<env>-mesh.yaml, which is the gateway document of <env>-mesh. Rename one of them in .gitforgeops/config.yaml. See docs/quickstart.md."
+              exit 1
+            fi
+          fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
 
       # The App token itself is minted only after the untrusted build has run

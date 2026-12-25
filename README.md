@@ -425,7 +425,9 @@ default_environment: staging
 
 Environment names must equal the GitHub Environment names and are 1–64 ASCII
 letters, digits, `-` or `_`, starting with a letter or digit
-(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`); a name ending in `-monitor` is reserved. Without
+(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`); a name ending in `-monitor` is reserved. In file
+mode, `<env>` and `<env>-mesh` cannot both be environments, because `<env>`'s
+mesh document is `assembled/<env>-mesh.yaml`: the apply refuses both. Without
 the file, the CLI falls back to one implicit local environment driven by
 `FERRUM_*` variables, and the workflows deploy nothing.
 

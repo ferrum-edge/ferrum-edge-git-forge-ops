@@ -425,7 +425,10 @@ you distribute other config.
 
 The gateway and mesh output paths must differ. File-mode `validate`, `plan`
 and `apply` (and `export --output`) refuse before writing when they resolve to
-the same file, whether or not the repository declares mesh fragments.
+the same file, whether or not the repository declares mesh fragments. For the
+same reason `apply-on-merge.yml` refuses a file-mode environment `<env>` while
+`<env>-mesh` is also declared, and the reverse: `assembled/<env>-mesh.yaml`
+would be the output of both.
 
 ### Retraction
 

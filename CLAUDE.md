@@ -634,6 +634,9 @@ gateway resources.
 - `validate` / `plan` / `apply` run a second pass, `ferrum-edge validate -m
   mesh`, over the rendered bytes.
 - Mesh never appears in `diff`; there is no live API to compare.
+- `apply-on-merge.yml` publishes it to `assembled/<env>-mesh.yaml`, also the
+  gateway document of an environment `<env>-mesh`. `Validate deployment
+  routing` (both jobs) refuses file mode for either while both are declared.
 
 **Publication reconciles.** `apply::reconcile_mesh_file` is total over
 `Option<&MeshConfigSpec>`. Removing the last fragment **retracts** the
