@@ -1,6 +1,6 @@
-tag contracts-edge-1.2.0
-commit 119cafd9bb306fb0bad461cd97b5189134538935
-edge_version v1.2.0
+tag contracts-edge-1.4.0
+commit PENDING-CONTRACTS-1.4.0-commit
+edge_version v1.4.0
 76ab80b5556083d451e213f6764619d28b4ff5c4e43bfa91ca312d81d41f91a1  fixtures/gitforgeops-resource/invalid/consumer-missing-username.json
 54e01060c01ef659794667e4c53a207269bb7ba46e20142576ef9e2b2b94652d  fixtures/gitforgeops-resource/invalid/lowercase-kind.json
 f80b73e8ab66039650eb85ce2615586dc787cf6746c4ef1cf0a627ff759b3498  fixtures/gitforgeops-resource/invalid/mesh-null-virtual-service-http-routes.json
@@ -16,6 +16,6 @@ bd4d6bf890da8353131907400282e19bb7f3e137e1e821453f59843649ca88b6  fixtures/gitfo
 e9e1e8a5907560931dd33bb3e7310c85735b1550cc56d3ef7cf0a6aa0d1d1d14  fixtures/gitforgeops-resource/valid/quickstart-proxy.json
 acaf75dc9c1427a5ccbf71d864ab432e28803c26b34a2e51001285a9ac638ce2  fixtures/gitforgeops-resource/valid/quickstart-upstream.json
 dded2aa694a022ad71b114356e9a96d0bd1804b9fdb1acae760896e7a8e617c4  schemas/gitforgeops-resource/v1.schema.json
-02e1f26dcfbf0b98da56e8e06648b095040703762ca226c7b646ec1b4e4f4c26  vocabularies/plugin-catalog.json
-08f56c2a68a9837bd98b92a7365265b1d7541010b5dcd9a4b99f60829d6e23c0  vocabularies/plugin-config-sensitivity.json
-bdf5635f5be2450b431da8bccc0069e970cfdcb81f0f8bc27f29b98952969b90  vocabularies/provisioned-by.json
+d5fbc6349a6736cb523b975542f6d25cc4e66a48f010e8a2cbc06acbeca501c2  vocabularies/plugin-catalog.json
+5af9e8236790f74b66dba717a38133cfd64d808246e01c4e5e2147c7fbfc360f  vocabularies/plugin-config-sensitivity.json
+625f6f23b4c15e7816acb42c8efb7148e8b9e7f93b0b51820b02ed35f0d5485a  vocabularies/provisioned-by.json

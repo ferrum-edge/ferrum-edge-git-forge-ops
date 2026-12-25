@@ -5,8 +5,22 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-25
+
+There is no 1.3.0: all Ferrum products move to 1.4.0 together. To update a
+template copy from 1.2.0, follow
+[When the supply-chain check refuses the update](docs/template-updates.md#when-the-supply-chain-check-refuses-the-update).
+
 ### Changed
 
+- GitForgeOps pairs with Ferrum Edge v1.4.0 and `contracts-edge-1.4.0`. The
+  validator, the lifecycle suite's gateway and the gateway in the container image
+  move from v1.2.0 to v1.4.0. No resource field, sensitivity rule or plugin name
+  changes. The README upgrade notes cover Edge 1.2.1, 1.3.0 and 1.4.0.
+- When the gateway refuses a `full_replace` payload with `400`, the error says
+  that nothing was changed and how to find the cause. Ferrum Edge 1.4.0 refuses,
+  for example, a `proxy`-scoped plugin on a proxy that does not support it.
+  Before this, the error said only that details were withheld.
 - Builds use Rust 1.100.1, and the supply-chain check no longer accepts an older
   toolchain. The builder image moves to `rust:1.100.1-bookworm`. The libraries
   copied from it for the bundled Git carry the zlib fixes of DLA-4951-1

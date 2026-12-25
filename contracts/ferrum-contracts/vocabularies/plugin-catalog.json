@@ -2,13 +2,13 @@
   "$schema": "https://github.com/ferrum-edge/ferrum-contracts/schemas/vocabulary-plugin-catalog/v1.schema.json",
   "vocabulary": "plugin-catalog",
   "version": 1,
-  "edge_release": "v1.2.0",
-  "description": "Index of every built-in Ferrum Edge plugin at v1.2.0: name, registration failure policy, documented priority, phases and protocol surface, and a pointer to the plugin's config schema in Edge's published openapi.yaml. Build-time custom plugins are not listed.",
+  "edge_release": "v1.4.0",
+  "description": "Index of every built-in Ferrum Edge plugin at v1.4.0: name, registration failure policy, documented priority, phases and protocol surface, and a pointer to the plugin's config schema in Edge's published openapi.yaml. Build-time custom plugins are not listed.",
   "provenance": [
     {
       "repo": "ferrum-edge/ferrum-edge",
-      "ref": "v1.2.0",
-      "commit": "409d89d65fa3df52f014e669d43735337dbd9865",
+      "ref": "v1.4.0",
+      "commit": "51db83be5d135b3d0351914a5555d52622a98865",
       "path": "src/plugins/mod.rs",
       "symbols": [
         "BUILTIN_PLUGIN_REGISTRATIONS",
@@ -23,8 +23,8 @@
     },
     {
       "repo": "ferrum-edge/ferrum-edge",
-      "ref": "v1.2.0",
-      "commit": "409d89d65fa3df52f014e669d43735337dbd9865",
+      "ref": "v1.4.0",
+      "commit": "51db83be5d135b3d0351914a5555d52622a98865",
       "path": "src/plugins/builtin_parity.rs",
       "symbols": [
         "BUILTIN_PLUGIN_PARITY_META",
@@ -43,8 +43,8 @@
     },
     {
       "repo": "ferrum-edge/ferrum-edge",
-      "ref": "v1.2.0",
-      "commit": "409d89d65fa3df52f014e669d43735337dbd9865",
+      "ref": "v1.4.0",
+      "commit": "51db83be5d135b3d0351914a5555d52622a98865",
       "path": "openapi.yaml",
       "symbols": [
         "components.schemas.PluginConfigBase"
@@ -52,15 +52,15 @@
       "fields": [
         "config_schema"
       ],
-      "note": "v1.0.0 retains the 82 registered types, two removed names, registration failure policies, parity metadata, protocols, response-body producer and WebSocket framing membership, and every PluginConfigBase pointer, config_required_when_enabled and scope_constraint conditional from v0.9.21. PluginConfigBase adds additionalProperties: false (matching runtime behavior; Edge #7524), MeshAuthzConfig adds optional read-only node_waypoint_route_destination_workloads and node_waypoint_route_destination_policies (Edge #7499), MeshRouteDispatchConfig adds optional fault.secondary_abort (with its own optional body) and explicit fault.allOf rules (Edge #7538), and AiSemanticCacheConfig updates description text only (Edge #7531). See docs/plugin-config-admission.md for v1.0.0 admission rules. Re-read at v1.0.1: unchanged from v1.0.0 (only openapi.yaml info.version and example version strings bump 1.0.0 to 1.0.1). Re-read at v1.1.0: BUILTIN_PLUGIN_REGISTRATIONS, REMOVED_PLUGIN_REGISTRATIONS, ProxyProtocol, src/plugins/builtin_parity.rs and every PluginConfigBase pointer and conditional are unchanged from v1.0.1; openapi.yaml changes only description text (AiRateLimiterConfig, AiFederationConfig providers[].base_url, Proxy backend_path, ConsumerCredentialsInput, KeyAuthCredential key), info.version and example version strings (1.0.1 to 1.1.0). Re-read at v1.1.1: BUILTIN_PLUGIN_REGISTRATIONS, REMOVED_PLUGIN_REGISTRATIONS, ProxyProtocol, src/plugins/builtin_parity.rs and every PluginConfigBase pointer and conditional are unchanged from v1.1.0; openapi.yaml bumps only info.version and five example version strings (1.1.0 to 1.1.1). Re-read at v1.2.0: BUILTIN_PLUGIN_REGISTRATIONS, REMOVED_PLUGIN_REGISTRATIONS and ProxyProtocol are unchanged, so the 82 registered types, two removed names and failure policies stay. In src/plugins/builtin_parity.rs only a2a_gateway changes: it adds the on_backend_path_resolved phase (Edge #8131). Every PluginConfigBase pointer and scope_constraint conditional is unchanged; config_required_when_enabled becomes true for a2a_gateway, api_chargeback, body_validator, cors, graphql, grpc_deadline, grpc_method_router, mesh_outbound_registry, request_transformer and response_transformer (57 plugins, 47 at v1.1.1; Edge #7953). The config schema changes behind the pointers are listed in docs/plugin-config-admission.md."
+      "note": "v1.0.0 retains the 82 registered types, two removed names, registration failure policies, parity metadata, protocols, response-body producer and WebSocket framing membership, and every PluginConfigBase pointer, config_required_when_enabled and scope_constraint conditional from v0.9.21. PluginConfigBase adds additionalProperties: false (matching runtime behavior; Edge #7524), MeshAuthzConfig adds optional read-only node_waypoint_route_destination_workloads and node_waypoint_route_destination_policies (Edge #7499), MeshRouteDispatchConfig adds optional fault.secondary_abort (with its own optional body) and explicit fault.allOf rules (Edge #7538), and AiSemanticCacheConfig updates description text only (Edge #7531). See docs/plugin-config-admission.md for v1.0.0 admission rules. Re-read at v1.0.1: unchanged from v1.0.0 (only openapi.yaml info.version and example version strings bump 1.0.0 to 1.0.1). Re-read at v1.1.0: BUILTIN_PLUGIN_REGISTRATIONS, REMOVED_PLUGIN_REGISTRATIONS, ProxyProtocol, src/plugins/builtin_parity.rs and every PluginConfigBase pointer and conditional are unchanged from v1.0.1; openapi.yaml changes only description text (AiRateLimiterConfig, AiFederationConfig providers[].base_url, Proxy backend_path, ConsumerCredentialsInput, KeyAuthCredential key), info.version and example version strings (1.0.1 to 1.1.0). Re-read at v1.1.1: BUILTIN_PLUGIN_REGISTRATIONS, REMOVED_PLUGIN_REGISTRATIONS, ProxyProtocol, src/plugins/builtin_parity.rs and every PluginConfigBase pointer and conditional are unchanged from v1.1.0; openapi.yaml bumps only info.version and five example version strings (1.1.0 to 1.1.1). Re-read at v1.2.0: BUILTIN_PLUGIN_REGISTRATIONS, REMOVED_PLUGIN_REGISTRATIONS and ProxyProtocol are unchanged, so the 82 registered types, two removed names and failure policies stay. In src/plugins/builtin_parity.rs only a2a_gateway changes: it adds the on_backend_path_resolved phase (Edge #8131). Every PluginConfigBase pointer and scope_constraint conditional is unchanged; config_required_when_enabled becomes true for a2a_gateway, api_chargeback, body_validator, cors, graphql, grpc_deadline, grpc_method_router, mesh_outbound_registry, request_transformer and response_transformer (57 plugins, 47 at v1.1.1; Edge #7953). The config schema changes behind the pointers are listed in docs/plugin-config-admission.md. Re-read at v1.3.0: BUILTIN_PLUGIN_REGISTRATIONS, REMOVED_PLUGIN_REGISTRATIONS, ProxyProtocol, src/plugins/builtin_parity.rs and every PluginConfigBase pointer and conditional are unchanged from v1.2.1. Behind the pointers, JwksAuthConfig adds the optional cache_verified_tokens (Edge #8223) and AiSemanticCacheConfig adds the optional redis_local_copy_max_bytes (Edge #8218); v1.2.1 refuses both as unknown keys, on a disabled plugin config only once it is enabled. Re-read at v1.4.0: BUILTIN_PLUGIN_REGISTRATIONS, REMOVED_PLUGIN_REGISTRATIONS, ProxyProtocol, src/plugins/builtin_parity.rs and every PluginConfigBase pointer and conditional are unchanged from v1.3.0. Behind the pointers only the description of JwksAuthConfig cache_verified_tokens changes. Changed plugin behavior without a config key is in docs/plugin-config-admission.md."
     }
   ],
   "config_schema_document": {
     "repo": "ferrum-edge/ferrum-edge",
-    "ref": "v1.2.0",
-    "commit": "409d89d65fa3df52f014e669d43735337dbd9865",
+    "ref": "v1.4.0",
+    "commit": "51db83be5d135b3d0351914a5555d52622a98865",
     "path": "openapi.yaml",
-    "sha256": "95d5f304aa8a7293b45e73d4be30a03f49ebc57a452f6afc5949f0bb4287a52b",
+    "sha256": "c45256e3a74d1bd97105ac03a9005ef12f11eb46bf0ffb2946052477ff818823",
     "openapi": "3.1.0",
     "note": "Each config_schema.pointer is a JSON Pointer into this exact file. The schemas are OpenAPI 3.1 (JSON Schema 2020-12 dialect) and may $ref other components in the same document. They apply to `config` only when the plugin config is enabled. ci/plugin_config_schemas.py also publishes each pointer's schema, with every component it references, as a standalone JSON Schema 2020-12 document in plugin-config-schemas/<plugin>.schema.json, generated from this exact file; CI checks the generated files against it."
   },
@@ -2000,7 +2000,7 @@
   "main_branch_delta": {
     "repo": "ferrum-edge/ferrum-edge",
     "ref": "main",
-    "commit": "409d89d65fa3df52f014e669d43735337dbd9865",
-    "summary": "No contract-visible changes beyond v1.2.0 (409d89d65fa3df52f014e669d43735337dbd9865) at Edge main 409d89d65fa3df52f014e669d43735337dbd9865."
+    "commit": "51db83be5d135b3d0351914a5555d52622a98865",
+    "summary": "No contract-visible changes beyond v1.4.0 (51db83be5d135b3d0351914a5555d52622a98865) at Edge main 51db83be5d135b3d0351914a5555d52622a98865."
   }
 }

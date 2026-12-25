@@ -387,6 +387,39 @@ first. A `validate` failure tagged `validator-resource-labels` (an unknown
 `labels` field) means the validator predates resource labels; the message
 names the remedy.
 
+### When the supply-chain check refuses the update
+
+`trusted-supply-chain-policy` judges a pull request with the
+`check_supply_chain.py` on your `main`, not with the one in the pull request.
+The checker pins the exact text of some jobs. When upstream changed such a job,
+your old checker refuses the new text, and the update stays red whatever you do
+in it. Updating from `v1.2.0` or older to `v1.4.0` is such a case: the check
+names `validate-pr.yml`.
+
+Do not merge past the red check. Update in two pull requests:
+
+1. Take only the new checker, on its own branch:
+
+   ```bash
+   git switch -c chore/adopt-upstream-checker
+   git fetch https://github.com/ferrum-edge/ferrum-edge-git-forge-ops.git v1.4.0
+   git checkout FETCH_HEAD -- .github/scripts/check_supply_chain.py
+   git commit -m 'Adopt the upstream supply-chain checker'
+   ```
+
+   Read the difference first; it decides what your repository accepts. The
+   required checks pass. `security-workflow-scripts` fails, because the new
+   checker does not accept your old workflows yet. It is not a required check,
+   unless an organization ruleset requires `security.yml` by path
+   ([launch controls §2a](github-launch-controls.md#2a-require-the-trusted-workflows-by-path)).
+   Then ask the ruleset's owner how to land this step.
+2. Merge it, update your branch from `main`, and run `apply --to v1.4.0` as
+   above. The updater sees that the checker is already adopted. The rest now
+   passes.
+
+Merge both soon after each other. Between them, the check refuses every other
+pull request, because `main` still has the old workflows.
+
 ## Then merge it like any other change
 
 The update is a pull request on your own repository, so it goes through your

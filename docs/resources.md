@@ -177,7 +177,7 @@ instead of disappearing. Deliberately opaque values are kept verbatim: plugin
 `config`, consumer credential maps, and per-item mesh objects.
 
 A few modeled fields first shipped in Ferrum Edge v0.9.21 (included in the
-pinned v1.2.0 release). GitForgeOps and the pinned validator both handle them;
+pinned v1.4.0 release). GitForgeOps and the pinned validator both handle them;
 an older gateway does not:
 
 - The plugin `trigger` predicates `external_identity` and
@@ -503,7 +503,7 @@ adoption, reconciliation and deletion.
 ## Removed gateway fields
 
 The minimum supported Ferrum Edge is the pinned release (`validator.version` in
-`release/baseline.json`, currently v1.2.0). Fields an older Edge accepted and
+`release/baseline.json`, currently v1.4.0). Fields an older Edge accepted and
 that release removed are not modeled, so a resource file that still sets one
 is refused with an `unknown configuration field(s)` error naming it:
 
@@ -529,11 +529,11 @@ model:
   remedy.
 
 `split_external_local_origin_errors` in the same passive block was removed in
-Ferrum Edge 1.0.0 too, but 1.2.0 accepts it again and now applies it.
-GitForgeOps v1.2.0 models it together with the three other passive-health
+Ferrum Edge 1.0.0 too, but 1.2.0 and later accept it again and apply it.
+GitForgeOps models it since v1.2.0 together with the three other passive-health
 fields Ferrum Edge 1.2.0 adds: `min_health_percent`,
 `consecutive_gateway_errors` and `consecutive_local_origin_failures`. All four
 are left out of the output unless a resource sets them, because Ferrum Edge
 1.0.x and 1.1.x refuse them. A 0.9.x upstream that still stores
-`split_external_local_origin_errors: true` had no effect from it; on 1.2.0 it
+`split_external_local_origin_errors: true` had no effect from it; since 1.2.0 it
 does, so check such a value before you bring it into the repository.
