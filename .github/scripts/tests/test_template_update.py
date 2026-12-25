@@ -1968,6 +1968,30 @@ class UpstreamModeTests(unittest.TestCase):
         commit(self.fixture.customer, "adopt the tool")
         return target
 
+    def test_a_staged_edit_is_never_replaced_by_a_printed_command(self):
+        self.file_mode("false")
+        baseline = self.adopt_tool()
+        target = self.upstream_mode(0o755)
+        write(self.fixture.customer, {self.TOOL: "staged edit\n"})
+        git(self.fixture.customer, "add", self.TOOL)
+        write(self.fixture.customer, {self.TOOL: "#!/bin/sh\n"})
+        document, applied = self.index_state()
+        self.assert_waits(applied, "holds a staged edit")
+        self.assertEqual(document["index_updates"], [])
+        self.assertEqual(document["index_staged"], [self.TOOL])
+        self.assertNotIn("--chmod", applied.stdout)
+        detected = self.fixture.run("detect-baseline")
+        self.assertNotIn("--chmod", detected.stdout)
+        self.assertEqual(self.recorded(), baseline)
+        self.assertEqual(git(self.fixture.customer, "show", f":{self.TOOL}"), "staged edit\n")
+
+        # Once it is committed the command loses nothing.
+        git(self.fixture.customer, "commit", "--quiet", "-m", "the edit")
+        (command,) = self.index_state()[0]["index_updates"]
+        subprocess.run(command, shell=True, cwd=self.fixture.customer, check=True)
+        self.assertEqual(self.fixture.run("apply").returncode, 0)
+        self.assertEqual(self.recorded(), target)
+
     def test_an_unfinished_merge_is_its_own_case(self):
         self.file_mode("false")
         baseline = self.adopt_executable()
@@ -2187,6 +2211,26 @@ class CaseAliasTests(unittest.TestCase):
         self.assertNotIn("docs/Guide.md", self.contents())
         self.assertNotIn("docs/Old/gone.md", self.contents())
 
+    def test_a_file_that_becomes_a_directory_with_another_case(self):
+        self.shared({"docs/x": "old\n"})
+        self.fixture.customer_change({"README.md": "ours\n"})
+        target = self.upstream_tree(
+            {"docs/X/y": "new\n", "README.md": "theirs\n"}, remove=("docs/x",)
+        )
+        if self.ignores_case:
+            self.assert_refused("docs/x", "docs/X")
+            # A file of that spelling is still in the way.
+            os.rename(self.fixture.customer / "docs/x", self.fixture.customer / "docs/X")
+            self.assert_refused("docs/x", "docs/X")
+            (self.fixture.customer / "docs/X").unlink()
+        stopped = self.fixture.run("apply")
+        self.assertEqual(stopped.returncode, 1, stopped.stdout + stopped.stderr)
+        self.assertIn("CONFLICTS (1)", stopped.stdout)
+        self.assertEqual(self.fixture.read("docs/X/y"), "new\n")
+        finished = self.fixture.run("apply", "--keep", "README.md")
+        self.assertEqual(finished.returncode, 0, finished.stdout + finished.stderr)
+        self.assertEqual(self.recorded(), target)
+
     def test_the_answer_of_the_file_system_decides(self):
         # Both answers on every platform, whatever the one it runs on gives.
         entry = template_update.TreeEntry("100644", "blob", "0" * 40)
@@ -2365,6 +2409,31 @@ class ConcurrentEditTests(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertEqual(self.fixture.read(path), edited)
 
+        self.assertIn("continue with:", output)
+        self.assertIn("1 path(s) were already updated: src/main.rs", output)
+
+    def test_an_index_that_changes_during_the_update_holds_the_baseline(self):
+        tool = "docs/tool.sh"
+        customer, upstream = self.customer, self.fixture.upstream
+        git(customer, "config", "core.fileMode", "false")
+        self.fixture.upstream_change({tool: "#!/bin/sh\n"}, "tool")
+        self.assertEqual(self.apply()[0], 0)
+        commit(customer, "adopt the tool")
+        self.fixture.baseline = git(upstream, "rev-parse", "HEAD").strip()
+        (upstream / tool).chmod(0o755)
+        commit(upstream, "executable")
+        git(customer, "update-index", "--chmod=+x", tool)
+        result = self.apply(
+            self.edit_before(
+                "_require_plan_still_holds",
+                customer,
+                lambda: git(customer, "update-index", "--chmod=-x", tool),
+            )
+        )
+        self.assert_stopped(result, f"stopped recording that {tool} is executable")
+        git(customer, "update-index", "--chmod=+x", tool)
+        self.assertEqual(self.apply()[0], 0)
+
     def test_a_failure_while_preparing_changes_nothing(self):
         # A name near the limit: its temporary must not be longer than it is.
         name = "docs/" + "n" * 230
@@ -2416,9 +2485,10 @@ class ResumeCommandTests(unittest.TestCase):
 
         (fixture.upstream / "docs/new.md").unlink()
         fixture.upstream_change({}, "gone again")
-        words[words.index(".github/scripts/template_update.py")] = str(SCRIPT)
+        # As it was printed, from the directory the first run was started in.
         finished = subprocess.run(
-            [sys.executable, *words[1:], "--keep", "src/main.rs"],
+            f"{command} --keep src/main.rs",
+            shell=True,
             check=False,
             text=True,
             capture_output=True,

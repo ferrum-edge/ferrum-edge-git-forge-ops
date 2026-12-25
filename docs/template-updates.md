@@ -163,7 +163,7 @@ git --literal-pathspecs add --chmod=+x -- .github/scripts/tool.sh
 `apply` writes the file, exits 1 and **does not advance the baseline** until
 the index carries the new mode. Run the listed commands from the repository
 root, then the `apply` command below them. In `--format json` the commands are
-in `index_updates`. Two cases have their own message:
+in `index_updates`. Three cases have their own message:
 
 - The file is **not in the index**. The command adds it. If your ignore rules
   cover the file, the command says `--force`, because Git would refuse it
@@ -171,6 +171,9 @@ in `index_updates`. Two cases have their own message:
 - The index holds an **unfinished merge** of the file. Resolve that first; no
   command is printed, since `git add` would settle the merge as a side effect.
   `--format json` lists these in `index_unmerged`.
+- The index holds a **staged edit** that is neither in your file nor committed.
+  Commit or unstage it first; no command is printed, since `git add` would
+  replace it. `--format json` lists these in `index_staged`.
 
 If you keep or merge a file whose mode upstream also changed, the report says
 so; set the mode yourself if you want it. `detect-baseline` matches file

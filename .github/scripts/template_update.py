@@ -774,6 +774,9 @@ class _DiskNames:
             self._listings[directory] = names
         return self._listings[directory]
 
+    def is_directory(self, relative: str) -> bool:
+        return self._listing(relative) is not None
+
     def _exists(self, relative: str) -> bool:
         with _parent_directory(self.root, relative, any_shape=True) as (parent, name):
             return parent is not None and _lstat_at(parent, name) is not None
@@ -868,7 +871,13 @@ def _refuse_aliases(
                 # itself is gone, which is what upstream did.
                 renamed.add(path)
                 continue
-            if actual in after_tree:
+            if actual in after_tree or (
+                disk.is_directory(actual)
+                and any(name.startswith(f"{actual}/") for name in after_tree)
+            ):
+                # The file is gone. What is there now has the target's spelling:
+                # a file, or the directory upstream made of it, whose entries
+                # are checked like any other.
                 renamed.add(path)
                 continue
             raise UpdateError(
@@ -990,15 +999,15 @@ class IndexUpdate:
     """An executable bit upstream changed that Git's index here lacks."""
 
     executable: bool
-    # What the index has: another "mode", nothing ("missing"), or the sides of
-    # an unfinished merge ("unmerged").
+    # What the index has: another "mode", nothing ("missing"), the sides of an
+    # unfinished merge ("unmerged"), or an edit that is nowhere else ("staged").
     state: str
     # Missing, and the repository's ignore rules cover the path.
     ignored: bool = False
 
     def command(self, path: str) -> str | None:
-        """How to record it; None when a merge has to be finished first."""
-        if self.state == "unmerged":
+        """How to record it; None when that would replace something staged."""
+        if self.state in ("unmerged", "staged"):
             return None
         return _index_command(path, self.executable, force=self.ignored)
 
@@ -1008,6 +1017,12 @@ class IndexUpdate:
             return (
                 f"{what}, but Git's index holds an unfinished merge of it; resolve "
                 "that first"
+            )
+        if self.state == "staged":
+            return (
+                f"{what}, but Git's index holds a staged edit that is neither in the "
+                "file here nor committed, and `git add` would replace it; commit it, "
+                "or unstage it with `git restore --staged`, then run this again"
             )
         if self.ignored:
             return (
@@ -1033,6 +1048,9 @@ class Plan:
     # here does not record the new one, and `core.fileMode=false` keeps
     # `git add` from noticing.
     index_updates: dict[str, IndexUpdate] = field(default_factory=dict)
+    # The mode upstream gave each path whose mode it changed, when the index is
+    # what records it.
+    index_modes: dict[str, str] = field(default_factory=dict)
 
     @property
     def adoptable(self) -> list[Change]:
@@ -1115,10 +1133,10 @@ def _honours_file_mode(root: Path) -> bool:
     return result.stdout.strip() != "false" or not _inside_work_tree(root)
 
 
-def _index_modes(root: Path) -> dict[str, str]:
-    """The mode Git's index records for each tracked upstream-managed path.
+def _index_entries(root: Path) -> dict[str, tuple[str, str]]:
+    """The mode and blob Git's index records for each tracked managed path.
 
-    "unmerged" stands for the sides of an unfinished merge.
+    The mode is "unmerged" for the sides of an unfinished merge.
     """
     listing = subprocess.run(
         [
@@ -1141,15 +1159,41 @@ def _index_modes(root: Path) -> dict[str, str]:
             f"git ls-files failed in {root}: "
             f"{listing.stderr.decode('utf-8', 'replace').strip()}"
         )
-    modes: dict[str, str] = {}
+    entries: dict[str, tuple[str, str]] = {}
     for record in listing.stdout.split(b"\0"):
         meta, _, path = record.partition(b"\t")
         parts = meta.split()
         if len(parts) == 3:
-            modes[os.fsdecode(path)] = (
-                parts[0].decode("ascii") if parts[2] == b"0" else "unmerged"
+            entries[os.fsdecode(path)] = (
+                parts[0].decode("ascii") if parts[2] == b"0" else "unmerged",
+                parts[1].decode("ascii"),
             )
-    return modes
+    return entries
+
+
+def _staged_edits(
+    root: Path,
+    entries: dict[str, tuple[str, str]],
+    known: dict[str, set[str | None]],
+) -> set[str]:
+    """Those paths of `known` whose staged contents exist nowhere else.
+
+    `known` holds the blobs of the file here and upstream. The last commit is
+    the other place a staged blob can still be found.
+    """
+    unknown = {path for path, blobs in known.items() if entries[path][1] not in blobs}
+    if not unknown or not _git(
+        root, "rev-parse", "--quiet", "--verify", "HEAD", check=False
+    ):
+        return unknown
+    listing = _git(
+        root, "--literal-pathspecs", "ls-tree", "-z", "HEAD", "--", *sorted(unknown)
+    )
+    for record in listing.split("\0"):
+        meta, _, path = record.partition("\t")
+        if path in unknown and meta.split()[2] == entries[path][1]:
+            unknown.discard(path)
+    return unknown
 
 
 def _mode_name(executable: bool) -> str:
@@ -1237,12 +1281,12 @@ def build_plan(
     target: str,
     keep: tuple[str, ...] = (),
     *,
-    index_modes: dict[str, str] | None = None,
+    index: dict[str, tuple[str, str]] | None = None,
 ) -> Plan:
     """Classify every upstream-managed path between the baseline and `target`.
 
     Like Git, only a file's executable bit takes part in the comparison.
-    `index_modes` is given when Git ignores that bit in the work tree
+    `index` is given when Git ignores that bit in the work tree
     (`core.fileMode=false`). The bit is then noise, except where upstream
     itself changed it: such a change is adopted only once the index, the one
     place this repository records it, carries it too.
@@ -1280,17 +1324,20 @@ def build_plan(
         before_executable = before_entry is not None and before_entry.executable
         after_executable = after_entry is not None and after_entry.executable
         mode_changed = after is not None and before_executable != after_executable
-        if index_modes is None:
+        recorded = None if index is None else index.get(path, (None,))[0]
+        if index is None:
             mode_pending = mode_changed and local_executable != after_executable
         else:
             # The index either records the target's mode or it does not. No
             # entry, or an unfinished merge, records none.
-            mode_pending = mode_changed and index_modes.get(path) != after_entry.mode
-        index_pending = mode_pending and index_modes is not None
+            mode_pending = mode_changed and recorded != after_entry.mode
+        index_pending = mode_pending and index is not None
+        if mode_changed and index is not None:
+            plan.index_modes[path] = after_entry.mode
 
         def matches(content: str | None, executable: bool) -> bool:
             return local == content and (
-                index_modes is not None or local_executable == executable
+                index is not None or local_executable == executable
             )
 
         if before == after and before_executable == after_executable:
@@ -1305,7 +1352,6 @@ def build_plan(
             )
             continue
         if index_pending and (local == after or local == before):
-            recorded = index_modes.get(path)
             plan.index_updates[path] = IndexUpdate(
                 after_executable,
                 "missing"
@@ -1424,6 +1470,14 @@ def build_plan(
     ]
     for path in _ignored_paths(root, missing):
         plan.index_updates[path] = replace(plan.index_updates[path], ignored=True)
+    # `git add` records the contents of the file along with the mode.
+    replaced = {
+        path: {tree[path].object_id for tree in (before_tree, after_tree) if path in tree}
+        for path, update in plan.index_updates.items()
+        if update.state == "mode"
+    }
+    for path in _staged_edits(root, index or {}, replaced):
+        plan.index_updates[path] = replace(plan.index_updates[path], state="staged")
 
     # A `--keep` that matches no conflict is a typo or a stale decision. Either
     # way, silently ignoring it would let an operator believe they had resolved
@@ -1554,7 +1608,7 @@ def _local_managed_hashes(root: Path) -> dict[str, tuple[str, str]]:
                 continue
             if (
                 stat.S_ISDIR(info.st_mode)
-                and _index_modes(root).get(relative) != "160000"
+                and _index_entries(root).get(relative, ("",))[0] != "160000"
             ):
                 # Git still tracks the file this directory replaced. What the
                 # directory holds is listed on its own.
@@ -1573,15 +1627,18 @@ def _local_managed_hashes(root: Path) -> dict[str, tuple[str, str]]:
 
 def _mode_commands(root: Path, mirror: Path, rev: str) -> list[str]:
     """How to give each file here the executable bit upstream records at `rev`."""
-    index_modes = None if _honours_file_mode(root) else _index_modes(root)
+    index = None if _honours_file_mode(root) else _index_entries(root)
     differences: dict[str, bool] = {}
+    known: dict[str, set[str | None]] = {}
     for path, entry in _tree_entries(mirror, rev).items():
         if not entry.regular:
             continue
-        if index_modes is not None:
-            if index_modes.get(path) not in ("100644", "100755"):
+        if index is not None:
+            recorded = index.get(path, ("",))[0]
+            if recorded not in ("100644", "100755"):
                 continue
-            executable = index_modes[path] == "100755"
+            executable = recorded == "100755"
+            known[path] = {entry.object_id}
         else:
             with _parent_directory(root, path, any_shape=True) as (parent, name):
                 info = None if parent is None else _lstat_at(parent, name)
@@ -1590,9 +1647,12 @@ def _mode_commands(root: Path, mirror: Path, rev: str) -> list[str]:
             executable = bool(info.st_mode & stat.S_IXUSR)
         if executable != entry.executable:
             differences[path] = entry.executable
-    if index_modes is not None:
+    if index is not None:
+        staged = _staged_edits(root, index, {path: known[path] for path in differences})
         return [
-            _index_command(path, executable)
+            f"# {shlex.quote(path)} has a staged edit; commit or unstage it first"
+            if path in staged
+            else _index_command(path, executable)
             for path, executable in sorted(differences.items())
         ]
     return [
@@ -1875,7 +1935,9 @@ def _resume_command(root: Path, upstream: str, target: str, keep: list[str]) -> 
     """
     # A URL may carry a password, which does not belong in a log.
     shown = re.sub(r"\A(https?://)[^/@]*@", r"\1CREDENTIALS@", upstream)
-    words = ["python3", ".github/scripts/template_update.py"]
+    # Relative or not, it was found from the directory this runs in.
+    started = sys.argv[0] if __name__ == "__main__" else __file__
+    words = ["python3", started]
     if root != Path("."):
         words += ["--repo-root", str(root)]
     words += ["apply", "--upstream", shown, "--to", target]
@@ -1977,6 +2039,22 @@ def _require_plan_still_holds(root: Path, plan: Plan) -> None:
         for held in _entries_below(root, change.path):
             if held not in removing:
                 raise _changed_since_planned(held, None, None)
+
+
+def _require_index_still_holds(root: Path, plan: Plan) -> None:
+    """Refuse to finish when the index lost a mode it had when it was planned."""
+    if not plan.index_modes:
+        return
+    index = _index_entries(root)
+    for change in plan.changes:
+        mode = plan.index_modes.get(change.path)
+        if mode is None or change.action not in (ADOPT, ALREADY):
+            continue
+        if index.get(change.path, (None,))[0] != mode:
+            raise UpdateError(
+                f"Git's index stopped recording that {change.path} is "
+                f"{_mode_name(mode == '100755')} while the update was running"
+            )
 
 
 def apply_plan(
@@ -2135,7 +2213,6 @@ def main(argv: list[str] | None = None) -> int:
             args.to or baseline.ref or DEFAULT_REF, "target ref"
         )
         _remove_stale_temporaries(root, remove=args.command == "apply")
-        index_modes = None if _honours_file_mode(root) else _index_modes(root)
 
         with tempfile.TemporaryDirectory() as temporary:
             workdir = Path(temporary)
@@ -2153,13 +2230,14 @@ def main(argv: list[str] | None = None) -> int:
                     "newer release tag to look for them.",
                     file=sys.stderr,
                 )
+            index = None if _honours_file_mode(root) else _index_entries(root)
             plan = build_plan(
                 root,
                 mirror,
                 baseline,
                 target,
                 tuple(args.keep),
-                index_modes=index_modes,
+                index=index,
             )
 
             resume = _resume_command(root, upstream, target, args.keep)
@@ -2181,6 +2259,11 @@ def main(argv: list[str] | None = None) -> int:
                                     for path, update in plan.index_updates.items()
                                     if update.state == "unmerged"
                                 ),
+                                "index_staged": sorted(
+                                    path
+                                    for path, update in plan.index_updates.items()
+                                    if update.state == "staged"
+                                ),
                             },
                             indent=2,
                         )
@@ -2197,6 +2280,11 @@ def main(argv: list[str] | None = None) -> int:
             written: list[str] = []
             try:
                 apply_plan(root, mirror, plan, written)
+                if not plan.conflicts and not plan.index_updates:
+                    _require_index_still_holds(root, plan)
+                    Baseline(upstream=upstream, ref=target_ref, commit=target).write(
+                        root, recorded_file
+                    )
             except (OSError, UpdateError):
                 done = (
                     f"{len(written)} path(s) were already updated: "
@@ -2233,9 +2321,6 @@ def main(argv: list[str] | None = None) -> int:
             if plan.conflicts or plan.index_updates:
                 print(_resume_note(target_ref, target), end="", file=sys.stderr)
                 return 1
-            Baseline(upstream=upstream, ref=target_ref, commit=target).write(
-                root, recorded_file
-            )
             print(f"\nBaseline advanced to {target}.")
             print("\nRe-run before deploying:")
             for command, why in POST_ADOPTION_CHECKS:
