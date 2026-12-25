@@ -1128,10 +1128,7 @@ fn merge_array_values(
 ) -> serde_json::Value {
     // The first item of each identity, which is the one an overlay item merges
     // into. Appended items join it, so a later overlay item with the same
-    // identity merges into them too. Merging never moves an item to another
-    // identity: both sides already have the same one, and each field it is
-    // built from is either equal on both or a value the identity ignores on
-    // both.
+    // identity merges into them too.
     let mut first_position: HashMap<String, usize> = HashMap::with_capacity(base_items.len());
     for (position, item) in base_items.iter().enumerate() {
         if let Some(key) = array_item_identity(item, identity) {
@@ -1145,10 +1142,29 @@ fn merge_array_values(
                     std::mem::replace(&mut base_items[position], serde_json::Value::Null);
                 base_items[position] =
                     deep_merge_values(base_item, overlay_item, &mut Vec::new(), kind);
-                debug_assert_eq!(
-                    array_item_identity(&base_items[position], identity),
-                    Some(overlay_identity)
-                );
+                // Two targets can share an identity yet differ in the fields
+                // it is built from (host `::1` port 80 path `443:`, and host
+                // `::1:80` port 443), so a merge can move the item to another
+                // one. The next item then becomes the first of the old one.
+                let merged_identity = array_item_identity(&base_items[position], identity);
+                if merged_identity.as_ref() != Some(&overlay_identity) {
+                    let next = base_items
+                        .iter()
+                        .enumerate()
+                        .skip(position + 1)
+                        .find(|(_, item)| {
+                            array_item_identity(item, identity).as_ref() == Some(&overlay_identity)
+                        })
+                        .map(|(next, _)| next);
+                    match next {
+                        Some(next) => first_position.insert(overlay_identity, next),
+                        None => first_position.remove(&overlay_identity),
+                    };
+                    if let Some(key) = merged_identity {
+                        let first = first_position.entry(key).or_insert(position);
+                        *first = position.min(*first);
+                    }
+                }
             } else {
                 first_position.insert(overlay_identity, base_items.len());
                 base_items.push(overlay_item);

@@ -1469,3 +1469,50 @@ spec:
         ]
     );
 }
+
+/// Host `::1` port 80 path `443:` and host `::1:80` port 443 share an identity
+/// until the merge replaces host and port and keeps the path. The merged item
+/// then no longer takes the next patch: a later item with the identity does,
+/// or the patch is appended.
+#[test]
+fn overlay_targets_follow_an_identity_that_a_merge_changes() {
+    let patch = "{host: \"::1:80\", port: 443, weight: 5}";
+    let first = "{host: \"::1\", port: 80, path: \"443:\", weight: 1}";
+    let same = "{host: \"::1:80\", port: 443, weight: 2}";
+    let merged = ("::1:80", 443, Some("443:"), 5);
+    let patched = ("::1:80", 443, None, 5);
+    for (base, patches, expected) in [
+        (vec![first], 1, vec![merged]),
+        (vec![first], 2, vec![merged, patched]),
+        (vec![first], 3, vec![merged, patched]),
+        (vec![first, same], 2, vec![merged, patched]),
+        (vec![first, first], 3, vec![merged, merged, patched]),
+    ] {
+        let mut upstream = make_upstream("pool");
+        if let Resource::Upstream { spec } = &mut upstream {
+            spec.targets = base
+                .iter()
+                .map(|target| gitforgeops::yaml::from_str(target).unwrap())
+                .collect();
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let targets = format!("    - {patch}\n").repeat(patches);
+        write_overlay(
+            temp.path(),
+            "team-alpha/upstreams/pool.yaml",
+            &format!("kind: Upstream\nspec:\n  id: pool\n  targets:\n{targets}"),
+        );
+        let mut resources = vec![("team-alpha".to_string(), upstream)];
+        apply_overlay(&mut resources, temp.path()).unwrap();
+        let config = assemble_gateway(resources);
+        let actual: Vec<_> = config.upstreams[0]
+            .targets
+            .iter()
+            .map(|target| {
+                let path = target.path.as_deref();
+                (target.host.as_str(), target.port, path, target.weight)
+            })
+            .collect();
+        assert_eq!(actual, expected, "{base:?} patched {patches} times");
+    }
+}
