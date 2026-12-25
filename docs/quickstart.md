@@ -228,10 +228,14 @@ it becomes a GitHub Actions matrix value, an `environment:` binding and a
 `.state/<name>.json` path. It must also equal the GitHub Environment name the
 bootstrap script created.
 
-In file mode, do not declare both `<env>` and `<env>-mesh` (`staging` and
+In file mode, avoid declaring both `<env>` and `<env>-mesh` (`staging` and
 `staging-mesh`, say). The mesh document of the first and the gateway document
-of the second are the same file, `assembled/<env>-mesh.yaml`, so
-`apply-on-merge.yml` refuses a file-mode apply of either until one is renamed.
+of the second are the same file, `assembled/<env>-mesh.yaml`. Whichever
+environment writes it first owns it: `apply-on-merge.yml` fails an apply that
+would replace the other's document, and leaves that document as it was. Rename
+one of the two. If one of them uses API mode, or the first publishes no mesh
+policy, they do not collide. The workflow warns, naming both, while it cannot
+tell yet.
 
 Never put a URL, secret name or credential in this file.
 

@@ -635,8 +635,11 @@ gateway resources.
   mesh`, over the rendered bytes.
 - Mesh never appears in `diff`; there is no live API to compare.
 - `apply-on-merge.yml` publishes it to `assembled/<env>-mesh.yaml`, also the
-  gateway document of an environment `<env>-mesh`. `Validate deployment
-  routing` (both jobs) refuses file mode for either while both are declared.
+  gateway document of an environment `<env>-mesh`. `output_files.py` (both jobs)
+  refuses only a real overwrite, told by the document already there: `check`
+  runs before the apply and warns while it cannot know; `restore` runs after it
+  and puts a replaced gateway document back, because only the apply decides
+  whether a mesh document is published.
 
 **Publication reconciles.** `apply::reconcile_mesh_file` is total over
 `Option<&MeshConfigSpec>`. Removing the last fragment **retracts** the
