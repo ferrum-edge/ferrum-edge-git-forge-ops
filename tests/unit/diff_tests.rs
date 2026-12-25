@@ -2759,3 +2759,53 @@ fn masking_aligns_the_discovery_token_only() {
         change.old_value
     );
 }
+
+/// Rows are paired by namespace and id, and findings keep the order of the
+/// diff and then of the live proxies.
+#[test]
+fn breaking_findings_stay_ordered_and_namespace_qualified_for_shared_ids() {
+    // `sso` guards `orders` in both namespaces and goes away in one of them.
+    // `stage` also keeps an authenticator the repository never declared.
+    let namespace_rows = |namespace: &str, plugin: &str| {
+        let mut config =
+            auth_coverage_config("plugins: [{plugin_config_id: sso}]", PROXY_GROUP_KEY_AUTH);
+        for proxy in &mut config.proxies {
+            proxy.namespace = namespace.to_string();
+        }
+        for config in &mut config.plugin_configs {
+            config.namespace = namespace.to_string();
+            config.plugin_name = plugin.to_string();
+        }
+        config
+    };
+    let mut actual = namespace_rows("stage", "key_auth");
+    let prod = namespace_rows("prod", "key_auth");
+    actual.proxies.extend(prod.proxies);
+    actual.plugin_configs.extend(prod.plugin_configs);
+    let mut desired = actual.clone();
+    let mut unmanaged = actual.plugin_configs[0].clone();
+    unmanaged.id = "added-by-hand".to_string();
+    unmanaged.plugin_name = "jwt_auth".to_string();
+    unmanaged.scope = PluginScope::Global;
+    actual.plugin_configs.insert(0, unmanaged);
+
+    for proxy in &mut desired.proxies {
+        if proxy.id == "payments" {
+            proxy.listen_path = Some("/moved".to_string());
+        }
+        if proxy.namespace == "prod" {
+            proxy.plugins.clear();
+        }
+    }
+    let (diffs, _) = shared_auth_coverage_reasons(&desired, &actual);
+    let expected_paths = diffs
+        .iter()
+        .filter(|diff| diff.id == "payments")
+        .map(|_| "listen_path changed".to_string());
+    let (_, reasons) = shared_auth_coverage_reasons(&desired, &actual);
+    let expected: Vec<String> = expected_paths
+        .chain([ORDERS_LEFT_WITHOUT_KEY_AUTH.replace("ferrum/", "prod/")])
+        .collect();
+    assert_eq!(expected.len(), 3);
+    assert_eq!(reasons, expected);
+}
