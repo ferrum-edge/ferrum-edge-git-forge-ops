@@ -68,7 +68,7 @@ reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-feature
 # `FERRUM_GATEWAY_URL` is checked for scheme, host, and embedded credentials by
 # the same parser the HTTP client uses, rather than by hand-rolled string work.
 url = "2"
-tokio = { version = "1", features = ["rt", "macros", "time"] }
+tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
 base64 = "0.23"
 uuid = { version = "1", features = ["v4"] }
 crypto_box = { version = "0.9", features = ["seal"] }

@@ -1335,6 +1335,10 @@ async fn prepare_apply<'a>(
             } else {
                 BTreeSet::new()
             };
+            let mut declared: HashMap<&str, &Consumer> = HashMap::new();
+            for consumer in &desired_namespace.consumers {
+                declared.entry(&consumer.id).or_insert(consumer);
+            }
             for id in &targets {
                 let evidence = live_extras.consumer_evidence.get(id).ok_or_else(|| {
                     crate::error::Error::ConditionalWriteUnavailable(
@@ -1342,8 +1346,7 @@ async fn prepare_apply<'a>(
                             .to_string(),
                     )
                 })?;
-                if let Some(consumer) = desired_namespace.consumers.iter().find(|row| &row.id == id)
-                {
+                if let Some(&consumer) = declared.get(id.as_str()) {
                     http_client::conditional::require_preserved_credentials(
                         &evidence.row,
                         consumer,

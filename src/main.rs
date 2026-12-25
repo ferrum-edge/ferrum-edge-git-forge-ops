@@ -1729,7 +1729,10 @@ async fn load_export_pairs_for(
         uncompared: 0,
         masked_ancestors: 0,
     };
-    let compare = |namespace: &str, export: config_export::ConfigExport| {
+    // One at a time: the gateway loads one export from its database at once and
+    // answers any other from its cache, which no comparison may rest on.
+    for namespace in namespaces {
+        let export = client.get_config_export(&endpoint, namespace).await?;
         let desired_ns = next_slice(&mut desired, namespace)?;
         let unresolved_ns = next_slice(&mut unresolved, namespace)?;
         if let Some(notice) = &export.count_seal_notice {
@@ -1741,7 +1744,7 @@ async fn load_export_pairs_for(
         }
         let view = export.live_view_with(&desired_ns, &unresolved_ns)?;
         pairs.push(NamespaceSnapshot {
-            namespace: namespace.to_string(),
+            namespace: namespace.clone(),
             desired: config_export::project_desired_for_export(&desired_ns),
             actual: view.actual,
             extras: gitforgeops::http_client::BackupExtras::default(),
@@ -1750,11 +1753,7 @@ async fn load_export_pairs_for(
         comparison.uncompared += view.uncompared.len();
         comparison.masked_ancestors += view.masked_ancestors.len();
         comparison.exports.push(export);
-        Ok(())
-    };
-    client
-        .for_each_config_export(&endpoint, namespaces, compare)
-        .await?;
+    }
     Ok((pairs, comparison))
 }
 

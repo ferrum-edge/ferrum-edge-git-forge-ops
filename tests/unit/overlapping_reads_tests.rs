@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gitforgeops::config::schema::Consumer;
 use gitforgeops::config::{EnvConfig, GatewayConfig};
@@ -18,13 +18,16 @@ use gitforgeops::error::Error;
 use gitforgeops::http_client::{AdminClient, BackupSnapshot};
 use serde_json::{json, Value};
 
-/// The most reads that may overlap (`ordered_reads::READ_WINDOW`).
+/// The most reads that may overlap (`READ_WINDOW` in `ordered_reads`).
 const WINDOW: usize = 4;
 
 #[derive(Default)]
 struct Seen {
     /// Request keys in arrival order.
     started: Vec<String>,
+    /// For each of `started`, when it arrived and whether no other request was
+    /// unanswered then.
+    arrivals: Vec<(Instant, bool)>,
     /// Request keys whose answer was decided, in that order.
     answered: Vec<String>,
     in_flight: usize,
@@ -36,6 +39,12 @@ struct Seen {
 impl Seen {
     fn starts(&self, key: &str) -> usize {
         self.started.iter().filter(|seen| *seen == key).count()
+    }
+
+    /// Whether every request from the `from`th on arrived with no other one
+    /// unanswered.
+    fn alone_from(&self, from: usize) -> bool {
+        self.arrivals[from..].iter().all(|(_, alone)| *alone)
     }
 
     fn has_answered(&self, key: &str) -> bool {
@@ -51,8 +60,18 @@ struct Stub {
 impl Stub {
     /// Answer each request, keyed by its namespace or (for a verification
     /// read) its consumer id, with `answer(key, seen)` once `ready(key, seen)`
-    /// holds.
+    /// holds. The client does not retry.
     fn new(
+        ready: impl Fn(&str, &Seen) -> bool + Send + Sync + 'static,
+        answer: impl Fn(&str, &Seen) -> (u16, String) + Send + Sync + 'static,
+    ) -> Self {
+        Self::with_retries(0, ready, answer)
+    }
+
+    /// [`Stub::new`] with a client that retries. A `429` asks it to wait a
+    /// second.
+    fn with_retries(
+        gateway_max_retries: u32,
         ready: impl Fn(&str, &Seen) -> bool + Send + Sync + 'static,
         answer: impl Fn(&str, &Seen) -> (u16, String) + Send + Sync + 'static,
     ) -> Self {
@@ -79,6 +98,8 @@ impl Stub {
                     let (seen, changed) = &*shared;
                     let mut state = seen.lock().unwrap();
                     state.started.push(key.clone());
+                    let alone = state.in_flight == 0;
+                    state.arrivals.push((Instant::now(), alone));
                     state.in_flight += 1;
                     state.peak = state.peak.max(state.in_flight);
                     changed.notify_all();
@@ -95,9 +116,14 @@ impl Stub {
                     state.in_flight -= 1;
                     changed.notify_all();
                     drop(state);
+                    let retry_after = if status == 429 {
+                        "retry-after: 1\r\n"
+                    } else {
+                        ""
+                    };
                     let _ = write!(
                         stream,
-                        "HTTP/1.1 {status} STUB\r\netag: \"row\"\r\ncache-control: no-store\r\n\
+                        "HTTP/1.1 {status} STUB\r\n{retry_after}etag: \"row\"\r\ncache-control: no-store\r\n\
                          content-length: {}\r\nconnection: close\r\n\r\n{body}",
                         body.len()
                     );
@@ -108,7 +134,7 @@ impl Stub {
             &EnvConfig {
                 gateway_url: Some(url),
                 admin_jwt_secret: Some("test-secret-must-be-32-chars-long".into()),
-                gateway_max_retries: 0,
+                gateway_max_retries,
                 ..Default::default()
             },
             ["team-alpha"],
@@ -224,45 +250,100 @@ async fn an_error_from_the_caller_ends_the_reads() {
     assert!(stub.seen().started.len() <= WINDOW);
 }
 
+fn refusal() -> (u16, String) {
+    (429, r#"{"error":"too many requests"}"#.to_string())
+}
+
 #[tokio::test]
-async fn a_failure_overlap_may_cause_is_read_again_one_at_a_time() {
-    // A front proxy that refuses overlapping requests: it recovers once the
-    // client comes back for the refused namespace.
-    let stub = Stub::new(
-        |key, seen| key != "ns-00" || seen.has_answered("ns-01"),
-        |key, seen| {
-            if key == "ns-00" || seen.starts("ns-01") > 1 {
-                backup_of(key)
-            } else {
-                (429, r#"{"error":"too many requests"}"#.to_string())
-            }
+async fn after_a_rate_limit_every_read_of_the_run_is_sent_alone() {
+    // The whole window arrives, `ns-01` is refused first, and the rest of the
+    // window is answered after that.
+    let stub = Stub::with_retries(
+        1,
+        |key, seen| seen.started.len() >= WINDOW && (key == "ns-01" || seen.has_answered("ns-01")),
+        |key, seen| match key {
+            "ns-01" if seen.starts("ns-01") == 1 => refusal(),
+            key if key.starts_with("ns-") => backup_of(key),
+            key => (200, stored(key).to_string()),
         },
     );
     let namespaces = names(6);
     let (accepted, result) = read_backups(&stub, &namespaces).await;
     result.unwrap();
     assert_eq!(accepted, namespaces);
+    {
+        let seen = stub.seen();
+        assert_eq!(seen.peak, WINDOW);
+        for namespace in &namespaces {
+            let expected = if namespace == "ns-01" { 2 } else { 1 };
+            assert_eq!(seen.starts(namespace), expected, "{namespace}");
+        }
+        assert_eq!(seen.started[WINDOW..], ["ns-01", "ns-04", "ns-05"]);
+        assert!(seen.alone_from(WINDOW), "{:?}", seen.arrivals);
+    }
+
+    // The same client's later reads stay one at a time.
+    let (_, result) = read_backups(&stub, &names(5)).await;
+    result.unwrap();
+    let mut snapshot = planned(&CONSUMERS);
+    stub.client
+        .capture_consumer_evidence(&mut snapshot, "team-alpha", &ids(&CONSUMERS))
+        .await
+        .unwrap();
     let seen = stub.seen();
-    assert_eq!(seen.starts("ns-00"), 1);
-    assert_eq!(seen.starts("ns-01"), 2);
-    let serial: Vec<_> = seen.started[seen.started.len() - 5..].to_vec();
-    assert_eq!(serial, namespaces[1..]);
+    assert_eq!(seen.started.len(), 7 + 5 + CONSUMERS.len());
+    assert!(seen.alone_from(WINDOW), "{:?}", seen.arrivals);
 }
 
 #[tokio::test]
-async fn a_failure_that_persists_alone_is_the_reported_error() {
-    let stub = Stub::new(
+async fn a_persistent_rate_limit_spends_one_retry_budget_and_waits_as_told() {
+    let stub = Stub::with_retries(
+        2,
         |_, _| true,
         |key, _| match key {
-            "ns-01" => (500, r#"{"error":"broken namespace"}"#.to_string()),
+            "ns-00" => refusal(),
             _ => backup_of(key),
         },
     );
     let (accepted, result) = read_backups(&stub, &names(6)).await;
     let error = result.unwrap_err().to_string();
-    assert!(error.contains("broken namespace"), "{error}");
-    assert_eq!(accepted, ["ns-00"]);
-    assert_eq!(stub.seen().starts("ns-01"), 2);
+    assert!(error.contains("too many requests"), "{error}");
+    assert!(accepted.is_empty());
+    let seen = stub.seen();
+    let sent: Vec<Instant> = seen
+        .started
+        .iter()
+        .zip(&seen.arrivals)
+        .filter(|(key, _)| *key == "ns-00")
+        .map(|(_, (at, _))| *at)
+        .collect();
+    assert_eq!(sent.len(), 3, "the first attempt and two retries");
+    for pair in sent.windows(2) {
+        let waited = pair[1] - pair[0];
+        assert!(waited >= Duration::from_secs(1), "{waited:?}");
+    }
+    for key in ["ns-01", "ns-02", "ns-03"] {
+        assert!(seen.starts(key) <= 1, "{key} was answered once");
+    }
+    assert_eq!(seen.starts("ns-04"), 0);
+}
+
+#[tokio::test]
+async fn without_retries_a_refused_read_is_sent_once() {
+    for (status, message) in [(429, "rate limit"), (500, "broken namespace")] {
+        let stub = Stub::new(
+            |_, _| true,
+            move |key, _| match key {
+                "ns-01" => (status, json!({ "error": message }).to_string()),
+                _ => backup_of(key),
+            },
+        );
+        let (accepted, result) = read_backups(&stub, &names(6)).await;
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains(message), "{error}");
+        assert_eq!(accepted, ["ns-00"]);
+        assert_eq!(stub.seen().starts("ns-01"), 1);
+    }
 }
 
 #[tokio::test]
@@ -353,6 +434,34 @@ async fn consumer_evidence_reports_the_first_refusal_in_id_order() {
         assert_eq!(captured, ["c0"]);
         assert_eq!(stub.seen().starts("c5"), 0);
     }
+}
+
+/// A changed row was seen, so the plan is stale even if the row matches again
+/// by the time a read beside it has recovered.
+#[tokio::test]
+async fn a_stale_row_counts_although_an_earlier_read_had_to_be_retried() {
+    let stub = Stub::with_retries(
+        1,
+        |key, seen| key != "c0" || seen.has_answered("c1"),
+        |key, seen| match (key, seen.starts(key)) {
+            ("c0", 1) => (503, r#"{"error":"try again"}"#.to_string()),
+            ("c1", 1) => {
+                let mut row = stored(key);
+                row["username"] = json!("concurrent");
+                (200, row.to_string())
+            }
+            _ => (200, stored(key).to_string()),
+        },
+    );
+    let mut snapshot = planned(&CONSUMERS);
+    let error = stub
+        .client
+        .capture_consumer_evidence(&mut snapshot, "team-alpha", &ids(&CONSUMERS))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::StalePlan(_)), "{error:?}");
+    let seen = stub.seen();
+    assert_eq!((seen.starts("c0"), seen.starts("c1")), (2, 1));
 }
 
 #[tokio::test]

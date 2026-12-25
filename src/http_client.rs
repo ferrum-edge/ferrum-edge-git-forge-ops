@@ -17,6 +17,7 @@ use crate::jwt::{self, JwtOptions};
 pub mod conditional;
 mod ordered_reads;
 use conditional::{ConditionalMetadata, ConsumerEvidence};
+use ordered_reads::ReadTurns;
 
 /// Most namespaces [`AdminClient::issues_entity_tags`] looks in for a row.
 const ENTITY_TAG_PROBE_NAMESPACES: usize = 20;
@@ -193,6 +194,7 @@ pub struct AdminClient {
     /// Sticky and conservative: once the client has seen a cached view, every
     /// later prune decision in the same run is treated as potentially stale.
     saw_cached_backup: AtomicBool,
+    read_turns: ReadTurns,
     /// The bearer token this client sends, reused until it nears expiry (see
     /// [`AdminClient::token_at`]). One token per lifetime keeps the number
     /// of unique secrets the display sink has to protect small, however many
@@ -280,6 +282,7 @@ impl AdminClient {
             jwt_options: JwtOptions::from_env(env),
             max_retries: env.gateway_max_retries,
             saw_cached_backup: AtomicBool::new(false),
+            read_turns: ReadTurns::new(),
             token_cache: Mutex::new(None),
             clock: Arc::new(ClockReading::now),
         })
@@ -313,6 +316,7 @@ impl AdminClient {
             jwt_options: JwtOptions::from_env(env),
             max_retries: env.gateway_max_retries,
             saw_cached_backup: AtomicBool::new(false),
+            read_turns: ReadTurns::new(),
             token_cache: Mutex::new(None),
             clock: Arc::new(ClockReading::now),
         };
@@ -636,11 +640,21 @@ impl AdminClient {
         let mut attempt = 0;
         loop {
             attempt += 1;
+            // Held for this attempt only, and taken before the token is minted
+            // and the request's timeout starts.
+            let turn = if kind == RequestKind::Read {
+                self.read_turns.next().await
+            } else {
+                None
+            };
             // Registered with the display sink by `token`.
             let token = self.token()?;
             match build(&token).send().await {
                 Ok(resp) => {
                     let status = resp.status().as_u16();
+                    if kind == RequestKind::Read && (status == 429 || status >= 500) {
+                        self.read_turns.stop_overlapping();
+                    }
                     let data_source = header_string(&resp, "x-data-source");
                     if resp.headers().get_all("x-data-source").iter().any(|value| {
                         value
@@ -733,6 +747,7 @@ impl AdminClient {
                         }
                         last_answer =
                             (policy == RetryPolicy::Health || precommit_refusal).then_some(raw);
+                        drop(turn);
                         match retry_after {
                             Some(delay) => tokio::time::sleep(delay).await,
                             None => backoff_sleep(attempt).await,
@@ -742,6 +757,10 @@ impl AdminClient {
                     return Ok(raw);
                 }
                 Err(e) if e.is_connect() && attempt < max_attempts => {
+                    if kind == RequestKind::Read {
+                        self.read_turns.stop_overlapping();
+                    }
+                    drop(turn);
                     backoff_sleep(attempt).await;
                 }
                 Err(e) => {
@@ -991,6 +1010,7 @@ impl AdminClient {
     ) -> crate::error::Result<()> {
         let names: Vec<&str> = namespaces.iter().map(String::as_str).collect();
         ordered_reads::read_in_order(
+            &self.read_turns,
             &names,
             |namespace| self.send_backup_read(namespace),
             |namespace, resp| each(namespace, self.accept_backup(&resp, namespace)?),
@@ -1065,47 +1085,15 @@ impl AdminClient {
         endpoint: &ExportEndpoint,
         namespace: &str,
     ) -> crate::error::Result<ConfigExport> {
-        let resp = self.send_export_read(endpoint, namespace).await?;
-        self.accept_export(&resp, namespace)
-    }
-
-    /// [`AdminClient::get_config_export`] for each of `namespaces`, overlapped
-    /// and delivered the way [`AdminClient::for_each_backup_snapshot`] does.
-    pub async fn for_each_config_export(
-        &self,
-        endpoint: &ExportEndpoint,
-        namespaces: &[String],
-        mut each: impl FnMut(&str, ConfigExport) -> crate::error::Result<()>,
-    ) -> crate::error::Result<()> {
-        let names: Vec<&str> = namespaces.iter().map(String::as_str).collect();
-        ordered_reads::read_in_order(
-            &names,
-            |namespace| self.send_export_read(endpoint, namespace),
-            |namespace, resp| each(namespace, self.accept_export(&resp, namespace)?),
-        )
-        .await
-    }
-
-    async fn send_export_read(
-        &self,
-        endpoint: &ExportEndpoint,
-        namespace: &str,
-    ) -> crate::error::Result<RawResponse> {
         let target = self.authorize(endpoint.as_str().to_string())?;
-        self.send_with_retry(RequestKind::Read, |bearer| {
-            target
-                .request(Method::GET, bearer)
-                .header("X-Ferrum-Namespace", namespace)
-        })
-        .await
-    }
-
-    fn accept_export(
-        &self,
-        resp: &RawResponse,
-        namespace: &str,
-    ) -> crate::error::Result<ConfigExport> {
-        if let Err(error) = self.check(resp, RequestKind::Read) {
+        let resp = self
+            .send_with_retry(RequestKind::Read, |bearer| {
+                target
+                    .request(Method::GET, bearer)
+                    .header("X-Ferrum-Namespace", namespace)
+            })
+            .await?;
+        if let Err(error) = self.check(&resp, RequestKind::Read) {
             return Err(explain_config_export_refusal(resp.status, namespace, error));
         }
         let header_cached = resp
@@ -1240,7 +1228,7 @@ impl AdminClient {
         }
         let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
         let send = |id| self.send_verification_read(id, namespace);
-        ordered_reads::read_in_order(&ids, send, |id, resp| {
+        ordered_reads::read_in_order(&self.read_turns, &ids, send, |id, resp| {
             let evidence = Self::accept_verification(&resp, id, namespace)?.ok_or_else(|| {
                 crate::error::Error::StalePlan(
                     "consumer disappeared while planning; re-run apply".to_string(),

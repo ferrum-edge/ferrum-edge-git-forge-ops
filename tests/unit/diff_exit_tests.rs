@@ -2180,8 +2180,64 @@ fn admin_diff_uses_cryptographic_basicauth_bindings_and_catches_reseed_and_oob_d
     );
 }
 
-/// Exports are read several at a time, yet warnings and changes come out in
-/// namespace order, and only the selected namespaces are requested.
+/// A gateway that, like Ferrum Edge, loads one export at a time and answers any
+/// other from its cache. Each export stays open until another request arrives
+/// or a short wait ends, so a client that overlaps them gets a cached one.
+fn spawn_single_export_stub(
+    exports: Vec<(String, String)>,
+    requests: Arc<Mutex<Vec<String>>>,
+) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind stub");
+    let addr = listener.local_addr().expect("stub addr");
+    let loading = Arc::new((Mutex::new(0_usize), std::sync::Condvar::new()));
+    std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            let (exports, requests) = (exports.clone(), Arc::clone(&requests));
+            let loading = Arc::clone(&loading);
+            std::thread::spawn(move || {
+                let wait = std::time::Duration::from_secs(5);
+                let _ = stream.set_read_timeout(Some(wait));
+                let mut head = Vec::new();
+                let mut byte = [0_u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    match stream.read(&mut byte) {
+                        Ok(1) => head.push(byte[0]),
+                        _ => return,
+                    }
+                }
+                let request = String::from_utf8_lossy(&head).to_ascii_lowercase();
+                requests.lock().unwrap().push(request.clone());
+                let (count, changed) = &*loading;
+                let mut open = count.lock().unwrap();
+                *open += 1;
+                let source = if *open == 1 { "database" } else { "cached" };
+                changed.notify_all();
+                let pause = std::time::Duration::from_millis(50);
+                let (mut open, _) = changed
+                    .wait_timeout_while(open, pause, |open| *open == 1)
+                    .unwrap();
+                *open -= 1;
+                drop(open);
+                let body = exports
+                    .iter()
+                    .find(|(name, _)| request.contains(&format!("x-ferrum-namespace: {name}\r")))
+                    .map(|(_, body)| body.as_str())
+                    .unwrap_or_default();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nx-data-source: {source}\r\ncontent-length: {}\r\n\
+                     connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            });
+        }
+    });
+    format!("http://{addr}")
+}
+
+/// Exports are read one at a time, so none comes from the gateway's cache.
+/// Warnings and changes come out in namespace order, and only the selected
+/// namespaces are requested.
 #[test]
 fn a_viewer_diff_of_many_namespaces_reports_them_in_order() {
     let namespaces: Vec<String> = (0..7).map(|index| format!("team-{index}")).collect();
@@ -2211,10 +2267,11 @@ fn a_viewer_diff_of_many_namespaces_reports_them_in_order() {
             (namespace.clone(), export.to_string())
         })
         .collect();
-    let repo = Repo::new(&files, exports);
-    let output = repo.run_with_env(&["diff"], &VIEWER_ONLY);
+    let mut repo = Repo::new(&files, Vec::new());
+    repo.url = spawn_single_export_stub(exports, Arc::clone(&repo.requests));
+    let output = repo.run_with_env(&["diff", "--exit-on-drift"], &VIEWER_ONLY);
     let (out, err) = (stdout(&output), stderr(&output));
-    assert_eq!(output.status.code(), Some(0), "{out}\n{err}");
+    assert_eq!(output.status.code(), Some(2), "{out}\n{err}");
     let positions = |text: &str, line: &dyn Fn(&str) -> String| -> Vec<usize> {
         namespaces
             .iter()

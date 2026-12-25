@@ -2116,12 +2116,14 @@ Only what the sections above do not already say.
   CA/mTLS, typed `ApiErrorBody`, endpoint-aware retry classification, 413 advice
   per request kind (restore body limit vs the 1 MiB batch cap), `Retry-After`,
   paginated lists, `BackupExtras`, `convergence_summary`.
-  `http_client/ordered_reads.rs` overlaps independent reads (one `/backup` or
-  export per namespace in `diff`, `plan` and `review`; planned consumer
-  verification) at most `READ_WINDOW` at a time. Only the request overlaps:
-  parsing, secret registration, warnings and errors happen in request order,
-  and an answer overlap may have caused (no answer, `429`, `5xx`) is read again
-  with one request at a time before it counts. Never use it for writes.
+  `http_client/ordered_reads.rs` overlaps independent reads (one `/backup` per
+  namespace in `diff`, `plan` and `review`; planned consumer verification) at
+  most `READ_WINDOW` at a time. Only the request overlaps: parsing, secret
+  registration, warnings and errors happen in request order. The first `429`,
+  `5xx` or retried connect failure of any read ends overlap for that client's
+  life; retries stay in `send_with_retry`, and no answer is read again. Never
+  use it for writes or for `/config/export`: Edge loads one export from its
+  database at a time and answers any other from its cache.
 - `src/import/` — `from_api.rs` (fetches all namespaces before publishing;
   refuses cached/cross-namespace backups), `from_file.rs`, `mod.rs::split_config`
   (captures every credential under its canonical slot; requires an outside-tree

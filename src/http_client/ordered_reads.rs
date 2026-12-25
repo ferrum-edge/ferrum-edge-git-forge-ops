@@ -3,7 +3,10 @@
 use std::collections::VecDeque;
 use std::future::{poll_fn, Future};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::Poll;
+
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 use super::RawResponse;
 use crate::error::Result;
@@ -13,7 +16,49 @@ use crate::error::Result;
 /// Small on purpose: every one of them can hold a connection to the gateway
 /// and a whole response body
 /// ([`MAX_RESPONSE_BODY_BYTES`](super::MAX_RESPONSE_BODY_BYTES)).
-pub(super) const READ_WINDOW: usize = 4;
+const READ_WINDOW: u32 = 4;
+
+/// How many of one client's read attempts may be on the wire together:
+/// [`READ_WINDOW`], until the gateway shows strain, then one for the rest of
+/// the client's life.
+///
+/// A turn covers one attempt, not the wait before a retry, so a read that is
+/// backing off never holds up another one.
+pub(super) struct ReadTurns {
+    slots: Semaphore,
+    one_at_a_time: AtomicBool,
+}
+
+impl ReadTurns {
+    pub(super) fn new() -> Self {
+        Self {
+            slots: Semaphore::new(READ_WINDOW as usize),
+            one_at_a_time: AtomicBool::new(false),
+        }
+    }
+
+    /// Stop overlapping reads. Attempts already on the wire finish and count;
+    /// the next one, a retry included, waits for them.
+    pub(super) fn stop_overlapping(&self) {
+        self.one_at_a_time.store(true, Ordering::Relaxed);
+    }
+
+    fn limit(&self) -> usize {
+        if self.one_at_a_time.load(Ordering::Relaxed) {
+            1
+        } else {
+            READ_WINDOW as usize
+        }
+    }
+
+    /// Wait until one more attempt may be sent. The turn ends when the result
+    /// is dropped. The semaphore is never closed, so this is always `Some`.
+    pub(super) async fn next(&self) -> Option<SemaphorePermit<'_>> {
+        // Taking every slot is what makes an attempt the only one.
+        let slots = if self.limit() == 1 { READ_WINDOW } else { 1 };
+        self.slots.acquire_many(slots).await.ok()
+    }
+}
 
 /// A read that is still in flight, or its answer waiting for its turn.
 enum Slot<F: Future> {
@@ -21,21 +66,19 @@ enum Slot<F: Future> {
     Answered(F::Output),
 }
 
-/// Send `read` for every item, up to [`READ_WINDOW`] at a time, and hand each
-/// answer to `accept` in the order of `items`.
+/// Run `read` once for every item, overlapping as far as `turns` allows, and
+/// hand each answer to `accept` in the order of `items`.
 ///
 /// `accept` runs for one answer at a time and never ahead of an earlier item,
 /// so its effects and the error returned do not depend on which answer arrived
 /// first. The first error in item order ends the reads: the futures still in
 /// flight are dropped, which cancels their requests, and nothing more is sent.
 ///
-/// Overlap must not cost a read that would have worked alone, for example on
-/// a gateway or proxy that limits the connections or requests of one client.
-/// So an answer that overlap may have caused ([`overlap_may_have_caused`]) is
-/// never accepted while reads overlap: the rest of the window is dropped, and
-/// that item and every later one are read again one at a time. `read` must
-/// therefore be safe to repeat.
+/// An answer is final. `read` retries within its own budget
+/// (`AdminClient::send_with_retry`); nothing is read again here, so evidence
+/// that arrived is always judged, whatever happens to the reads around it.
 pub(super) async fn read_in_order<'i, F>(
+    turns: &ReadTurns,
     items: &[&'i str],
     read: impl Fn(&'i str) -> F,
     mut accept: impl FnMut(&'i str, RawResponse) -> Result<()>,
@@ -43,12 +86,12 @@ pub(super) async fn read_in_order<'i, F>(
 where
     F: Future<Output = Result<RawResponse>>,
 {
-    let mut limit = READ_WINDOW.min(items.len());
-    let mut window: VecDeque<Slot<F>> = VecDeque::with_capacity(limit);
+    let mut window: VecDeque<Slot<F>> = VecDeque::new();
     let mut accepted = 0;
     while accepted < items.len() {
         let sent = accepted + window.len();
-        for &item in items[sent..].iter().take(limit - window.len()) {
+        let room = turns.limit().saturating_sub(window.len());
+        for &item in items[sent..].iter().take(room) {
             window.push_back(Slot::InFlight(Box::pin(read(item))));
         }
         poll_fn(|context| {
@@ -65,26 +108,10 @@ where
             }
         })
         .await;
-        let Some(Slot::Answered(answer)) = window.pop_front() else {
-            continue;
-        };
-        if limit > 1 && overlap_may_have_caused(&answer) {
-            limit = 1;
-            window.clear();
-            continue;
+        if let Some(Slot::Answered(answer)) = window.pop_front() {
+            accept(items[accepted], answer?)?;
+            accepted += 1;
         }
-        accept(items[accepted], answer?)?;
-        accepted += 1;
     }
     Ok(())
-}
-
-/// No usable answer, a rate limit, or a server-side failure: what a peer that
-/// limits one client's connections or requests can return to the reads beyond
-/// its limit.
-fn overlap_may_have_caused(answer: &Result<RawResponse>) -> bool {
-    match answer {
-        Err(_) => true,
-        Ok(response) => !response.body_utf8 || response.status == 429 || response.status >= 500,
-    }
 }
