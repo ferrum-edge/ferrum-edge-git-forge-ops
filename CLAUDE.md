@@ -2071,7 +2071,15 @@ Invariants:
 - With `core.fileMode=false` the work tree's execute bit is noise, but an
   upstream mode change is not: it is compared with the index
   (`Plan.index_updates`), and the baseline waits until the printed
-  `git add --chmod` has been run.
+  `git --literal-pathspecs add --chmod` has been run. An index without an entry
+  and one with an unfinished merge are cases of their own.
+- Stop and explain, with nothing changed, beats recovery. `apply` compares each
+  path with what was planned, prepares every temporary file before the first
+  removal, and compares again directly before each change; a new file is
+  published with `link`, which fails if the name was taken. Two names that this
+  file system treats as one are refused (`_refuse_aliases`).
+- An unfinished `apply` prints the command that continues it, pinned to the
+  target's commit so a moved branch is not mixed in.
 - `detect-baseline [--write]` finds the exact upstream commit whose managed
   files match (inexact needs `--accept-closest`), because a template copy
   inherits upstream's `baseline.json`. It lists local files with `git ls-files
