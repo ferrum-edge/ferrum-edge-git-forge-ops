@@ -7308,3 +7308,116 @@ fn scoped_plugin_moves_report_exactly_the_proxies_they_uncover() {
         "an update that keeps its target uncovers nothing: {reported}"
     );
 }
+
+/// Every refusal of an inconsistent spec-owned graph, with several specs so
+/// that the first one in id order is the one reported.
+#[test]
+fn full_replace_names_the_first_inconsistent_spec_of_several() {
+    let graph = || {
+        let mut actual = GatewayConfig::default();
+        // Document order is not id order.
+        for spec in ["c", "a", "b"] {
+            let owner = format!("spec-{spec}");
+            let mut row = listing(
+                proxy(&format!("proxy-{spec}"), "team-alpha", Some(&owner)),
+                &[&format!("plugin-{spec}")],
+            );
+            row.upstream_id = Some(format!("upstream-{spec}"));
+            actual.proxies.push(row);
+            let mut pool = upstream(&format!("upstream-{spec}"), "team-alpha");
+            pool.api_spec_id = Some(owner.clone());
+            actual.upstreams.push(pool);
+            actual.plugin_configs.push(plugin_config(
+                &format!("plugin-{spec}"),
+                "team-alpha",
+                &format!("proxy-{spec}"),
+                Some(&owner),
+            ));
+        }
+        actual
+    };
+    let items = ["a", "b", "c"].map(|spec| {
+        serde_json::json!({
+            "id": format!("spec-{spec}"),
+            "namespace": "team-alpha",
+            "proxy_id": format!("proxy-{spec}"),
+        })
+    });
+    let extras = gitforgeops::http_client::BackupExtras {
+        api_specs: Some(serde_json::json!({ "items": items })),
+        ..Default::default()
+    };
+    let merge = |desired: &GatewayConfig, actual: &GatewayConfig| {
+        preserve_spec_owned_graph(desired, actual, &extras, "team-alpha")
+            .map(|merged| {
+                merged
+                    .proxies
+                    .into_iter()
+                    .map(|proxy| proxy.id)
+                    .collect::<Vec<_>>()
+            })
+            .map_err(|error| error.to_string())
+    };
+    let refused = |desired: &GatewayConfig, actual: &GatewayConfig, expected: &str| {
+        let error = merge(desired, actual).unwrap_err();
+        assert!(error.contains(expected), "{expected}: {error}");
+    };
+    let none = GatewayConfig::default();
+
+    // The same ids in another namespace are no conflict.
+    let mut elsewhere = GatewayConfig {
+        proxies: vec![proxy("proxy-a", "team-beta", None)],
+        upstreams: vec![upstream("upstream-a", "team-beta")],
+        ..Default::default()
+    };
+    assert_eq!(
+        merge(&elsewhere, &graph()).unwrap(),
+        ["proxy-a", "proxy-c", "proxy-a", "proxy-b"]
+    );
+    elsewhere.upstreams[0].namespace = "team-alpha".to_string();
+    refused(&elsewhere, &graph(), "upstream-a");
+
+    // Two proxies route to foreign pools; `spec-b` comes before `spec-c`, and
+    // the first of its two foreign proxies in document order is named.
+    let routed = |id: &str, pool: &str| {
+        let mut row = proxy(id, "team-alpha", None);
+        row.upstream_id = Some(pool.to_string());
+        row
+    };
+    let foreign = GatewayConfig {
+        proxies: vec![
+            routed("z-first", "upstream-c"),
+            routed("y-second", "upstream-b"),
+            routed("x-third", "upstream-b"),
+        ],
+        ..Default::default()
+    };
+    refused(
+        &foreign,
+        &graph(),
+        "spec-owned upstream `upstream-b` for API spec `spec-b` is referenced by foreign proxy `y-second`",
+    );
+
+    let mut broken = graph();
+    broken.proxies.retain(|proxy| proxy.id != "proxy-b");
+    broken.plugin_configs[0].scope = gitforgeops::config::schema::PluginScope::Global;
+    refused(
+        &none,
+        &broken,
+        "API spec `spec-b` must have exactly one tagged owning proxy `proxy-b`",
+    );
+
+    let mut broken = graph();
+    let mut second = upstream("upstream-a2", "team-alpha");
+    second.api_spec_id = Some("spec-a".to_string());
+    broken.upstreams.push(second);
+    refused(&none, &broken, "API spec `spec-a` has 2 tagged upstreams");
+
+    let mut broken = graph();
+    broken.proxies[2].plugins.clear();
+    refused(
+        &none,
+        &broken,
+        "spec-owned plugin config `plugin-b` is not a valid association on API spec `spec-b`",
+    );
+}
