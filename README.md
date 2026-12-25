@@ -389,8 +389,12 @@ missing, **production stays blocked**.
    The example's first check does. See
    [Probe credentials](docs/promotion.md#probe-credentials).
 5. **A decision about exclusive ownership.** The first apply in shared mode
-   deletes nothing; `exclusive` **deletes** every undeclared resource in its
-   `ownership.namespaces`, whoever created it. Declare what the gateway already
+   deletes nothing; `exclusive` **deletes** the undeclared resources in its
+   `ownership.namespaces`, whoever created them. Two things hold it back.
+   Resources an API spec import owns are never deleted by the bundled workflow,
+   but declaring one of them in the repository blocks the apply. And an apply
+   that would delete more than `ownership.large_prune_threshold_percent`
+   (default 25) of what it may prune is refused. Declare what the gateway already
    holds first ([Adopting an existing gateway](#adopting-an-existing-gateway)),
    read the deletions in `gitforgeops --env production plan`, and keep
    `mode: shared` with `apply_strategy: incremental` for a namespace another
