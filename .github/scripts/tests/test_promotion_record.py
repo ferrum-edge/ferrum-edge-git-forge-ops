@@ -338,6 +338,24 @@ class CliTests(unittest.TestCase):
         self.assertEqual(moved.returncode, 1)
         self.assertIn("::error::Promotion blocked", moved.stdout)
 
+    def test_an_unverified_predecessor_still_blocks_and_says_what_is_missing(self):
+        for result, hint in (
+            ("not_run", "only smoke.example.yaml ships"),
+            ("skipped", "declares no checks for this environment"),
+        ):
+            with self.subTest(result=result):
+                (reason,) = promotion_record.blockers(
+                    {
+                        "apply_result": "success",
+                        "verify_result": result,
+                        "source_revision": REVISION,
+                    },
+                    "staging",
+                    REVISION,
+                )
+                self.assertIn(hint, reason)
+                self.assertIn(".gitforgeops/smoke.yaml", reason)
+
     def test_require_blocks_when_the_predecessor_left_nothing(self):
         with tempfile.TemporaryDirectory() as directory:
             result = self._run(

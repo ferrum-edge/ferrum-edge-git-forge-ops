@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -15,7 +15,9 @@ use crate::diagnostics::{safe, safe_line};
 use crate::jwt::{self, JwtOptions};
 
 pub mod conditional;
+mod ordered_reads;
 use conditional::{ConditionalMetadata, ConsumerEvidence};
+use ordered_reads::ReadTurns;
 
 /// Most namespaces [`AdminClient::issues_entity_tags`] looks in for a row.
 const ENTITY_TAG_PROBE_NAMESPACES: usize = 20;
@@ -192,6 +194,7 @@ pub struct AdminClient {
     /// Sticky and conservative: once the client has seen a cached view, every
     /// later prune decision in the same run is treated as potentially stale.
     saw_cached_backup: AtomicBool,
+    read_turns: ReadTurns,
     /// The bearer token this client sends, reused until it nears expiry (see
     /// [`AdminClient::token_at`]). One token per lifetime keeps the number
     /// of unique secrets the display sink has to protect small, however many
@@ -279,6 +282,7 @@ impl AdminClient {
             jwt_options: JwtOptions::from_env(env),
             max_retries: env.gateway_max_retries,
             saw_cached_backup: AtomicBool::new(false),
+            read_turns: ReadTurns::new(),
             token_cache: Mutex::new(None),
             clock: Arc::new(ClockReading::now),
         })
@@ -312,6 +316,7 @@ impl AdminClient {
             jwt_options: JwtOptions::from_env(env),
             max_retries: env.gateway_max_retries,
             saw_cached_backup: AtomicBool::new(false),
+            read_turns: ReadTurns::new(),
             token_cache: Mutex::new(None),
             clock: Arc::new(ClockReading::now),
         };
@@ -635,11 +640,21 @@ impl AdminClient {
         let mut attempt = 0;
         loop {
             attempt += 1;
+            // Held for this attempt only, and taken before the token is minted
+            // and the request's timeout starts.
+            let turn = if kind == RequestKind::Read {
+                self.read_turns.next().await
+            } else {
+                None
+            };
             // Registered with the display sink by `token`.
             let token = self.token()?;
             match build(&token).send().await {
                 Ok(resp) => {
                     let status = resp.status().as_u16();
+                    if kind == RequestKind::Read && (status == 429 || status >= 500) {
+                        self.read_turns.stop_overlapping();
+                    }
                     let data_source = header_string(&resp, "x-data-source");
                     if resp.headers().get_all("x-data-source").iter().any(|value| {
                         value
@@ -732,6 +747,7 @@ impl AdminClient {
                         }
                         last_answer =
                             (policy == RetryPolicy::Health || precommit_refusal).then_some(raw);
+                        drop(turn);
                         match retry_after {
                             Some(delay) => tokio::time::sleep(delay).await,
                             None => backoff_sleep(attempt).await,
@@ -741,6 +757,10 @@ impl AdminClient {
                     return Ok(raw);
                 }
                 Err(e) if e.is_connect() && attempt < max_attempts => {
+                    if kind == RequestKind::Read {
+                        self.read_turns.stop_overlapping();
+                    }
+                    drop(turn);
                     backoff_sleep(attempt).await;
                 }
                 Err(e) => {
@@ -967,15 +987,53 @@ impl AdminClient {
         &self,
         namespace: &str,
     ) -> crate::error::Result<BackupSnapshot> {
+        let resp = self.send_backup_read(namespace).await?;
+        self.accept_backup(&resp, namespace)
+    }
+
+    /// [`AdminClient::get_backup_snapshot`] for each of `namespaces`, with a
+    /// few requests in flight at once ([`ordered_reads`]).
+    ///
+    /// `each` receives the snapshots one at a time in the order of
+    /// `namespaces`. Nothing else about a response (parsing, secret
+    /// registration, warnings, its error) happens before its turn either, so
+    /// the run reads as if the requests had been made one after another. The
+    /// first error in that order, `each`'s own included, ends the reads and
+    /// drops the requests still in flight.
+    ///
+    /// For read-only comparisons. Each snapshot is one `GET /backup`; the set
+    /// is not one transaction, exactly as with one call per namespace.
+    pub async fn for_each_backup_snapshot(
+        &self,
+        namespaces: &[String],
+        mut each: impl FnMut(&str, BackupSnapshot) -> crate::error::Result<()>,
+    ) -> crate::error::Result<()> {
+        let names: Vec<&str> = namespaces.iter().map(String::as_str).collect();
+        ordered_reads::read_in_order(
+            &self.read_turns,
+            &names,
+            |namespace| self.send_backup_read(namespace),
+            |namespace, resp| each(namespace, self.accept_backup(&resp, namespace)?),
+        )
+        .await
+    }
+
+    async fn send_backup_read(&self, namespace: &str) -> crate::error::Result<RawResponse> {
         let target = self.authorized("/backup")?;
-        let resp = self
-            .send_with_retry(RequestKind::Read, |bearer| {
-                target
-                    .request(Method::GET, bearer)
-                    .header("X-Ferrum-Namespace", namespace)
-            })
-            .await?;
-        self.check(&resp, RequestKind::Read)?;
+        self.send_with_retry(RequestKind::Read, |bearer| {
+            target
+                .request(Method::GET, bearer)
+                .header("X-Ferrum-Namespace", namespace)
+        })
+        .await
+    }
+
+    fn accept_backup(
+        &self,
+        resp: &RawResponse,
+        namespace: &str,
+    ) -> crate::error::Result<BackupSnapshot> {
+        self.check(resp, RequestKind::Read)?;
 
         let cached = resp
             .data_source
@@ -1067,16 +1125,31 @@ impl AdminClient {
         id: &str,
         namespace: &str,
     ) -> crate::error::Result<Option<ConsumerEvidence>> {
+        let resp = self.send_verification_read(id, namespace).await?;
+        Self::accept_verification(&resp, id, namespace)
+    }
+
+    async fn send_verification_read(
+        &self,
+        id: &str,
+        namespace: &str,
+    ) -> crate::error::Result<RawResponse> {
         validate_resource_id_for_path(id)?;
         let path = format!("/consumers/{id}/verification");
         let target = self.authorized(&path)?;
-        let resp = self
-            .send_with_retry(RequestKind::Read, |bearer| {
-                target
-                    .request(Method::GET, bearer)
-                    .header("X-Ferrum-Namespace", namespace)
-            })
-            .await?;
+        self.send_with_retry(RequestKind::Read, |bearer| {
+            target
+                .request(Method::GET, bearer)
+                .header("X-Ferrum-Namespace", namespace)
+        })
+        .await
+    }
+
+    fn accept_verification(
+        resp: &RawResponse,
+        id: &str,
+        namespace: &str,
+    ) -> crate::error::Result<Option<ConsumerEvidence>> {
         if !resp.evidence_headers_valid {
             return Err(conditional::invalid());
         }
@@ -1139,39 +1212,39 @@ impl AdminClient {
     }
 
     /// Capture only consumers this run might write; other incremental rows need no new route.
+    ///
+    /// The reads overlap ([`ordered_reads`]), but each answer is checked against
+    /// the plan in id order, and the first failure in that order is the error.
     pub async fn capture_consumer_evidence(
         &self,
         snapshot: &mut BackupSnapshot,
         namespace: &str,
         ids: &BTreeSet<String>,
     ) -> crate::error::Result<()> {
-        for id in ids {
-            let evidence = self
-                .get_consumer_verification(id, namespace)
-                .await?
-                .ok_or_else(|| {
-                    crate::error::Error::StalePlan(
-                        "consumer disappeared while planning; re-run apply".to_string(),
-                    )
-                })?;
-            let planned = snapshot
-                .config
-                .consumers
-                .iter()
-                .find(|row| row.id == *id)
-                .ok_or_else(conditional::invalid)?;
+        let BackupSnapshot { config, extras, .. } = snapshot;
+        let mut planned_rows: HashMap<&str, &Consumer> = HashMap::new();
+        for row in &config.consumers {
+            planned_rows.entry(&row.id).or_insert(row);
+        }
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let send = |id| self.send_verification_read(id, namespace);
+        ordered_reads::read_in_order(&self.read_turns, &ids, send, |id, resp| {
+            let evidence = Self::accept_verification(&resp, id, namespace)?.ok_or_else(|| {
+                crate::error::Error::StalePlan(
+                    "consumer disappeared while planning; re-run apply".to_string(),
+                )
+            })?;
+            let planned = planned_rows.get(id).ok_or_else(conditional::invalid)?;
             if !evidence.matches_archival(planned)? {
                 return Err(crate::error::Error::StalePlan(
                     "consumer changed while capturing complete planned evidence; re-run apply"
                         .to_string(),
                 ));
             }
-            snapshot
-                .extras
-                .consumer_evidence
-                .insert(id.clone(), evidence);
-        }
-        Ok(())
+            extras.consumer_evidence.insert(id.to_string(), evidence);
+            Ok(())
+        })
+        .await
     }
 
     /// Recovery needs exact credentials; canonical archival exports cannot prove a write.

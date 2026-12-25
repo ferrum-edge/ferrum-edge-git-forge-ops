@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::config::schema::{
     Consumer, GatewayConfig, PassthroughFields, PluginConfig, PluginScope, Proxy, Upstream,
@@ -835,16 +835,18 @@ pub fn consumer_evidence_targets(
         },
     )?;
     let rewritten = incremental_rewrite_keys(&desired, actual, &diff, ownership_scope, options)?;
+    let deleted: HashSet<&str> = diff
+        .diffs
+        .iter()
+        .filter(|diff| diff.kind == "Consumer" && diff.action == DiffAction::Delete)
+        .map(|diff| diff.id.as_str())
+        .collect();
     Ok(actual
         .consumers
         .iter()
         .filter(|row| {
             rewritten.contains(&state_key(namespace, "Consumer", &row.id))
-                || diff.diffs.iter().any(|diff| {
-                    diff.kind == "Consumer"
-                        && diff.id == row.id
-                        && diff.action == DiffAction::Delete
-                })
+                || deleted.contains(row.id.as_str())
         })
         .map(|row| row.id.clone())
         .collect())
@@ -1333,6 +1335,10 @@ async fn prepare_apply<'a>(
             } else {
                 BTreeSet::new()
             };
+            let mut declared: HashMap<&str, &Consumer> = HashMap::new();
+            for consumer in &desired_namespace.consumers {
+                declared.entry(&consumer.id).or_insert(consumer);
+            }
             for id in &targets {
                 let evidence = live_extras.consumer_evidence.get(id).ok_or_else(|| {
                     crate::error::Error::ConditionalWriteUnavailable(
@@ -1340,8 +1346,7 @@ async fn prepare_apply<'a>(
                             .to_string(),
                     )
                 })?;
-                if let Some(consumer) = desired_namespace.consumers.iter().find(|row| &row.id == id)
-                {
+                if let Some(&consumer) = declared.get(id.as_str()) {
                     http_client::conditional::require_preserved_credentials(
                         &evidence.row,
                         consumer,
@@ -1811,6 +1816,11 @@ pub fn preserve_spec_owned_graph(
     let mut referenced_spec_ids = BTreeSet::new();
     let mut merged = desired.clone();
 
+    let desired_proxies: HashSet<(&str, &str)> = desired
+        .proxies
+        .iter()
+        .map(|row| (row.namespace.as_str(), row.id.as_str()))
+        .collect();
     for p in &actual.proxies {
         let Some(spec_id) = p.api_spec_id.as_deref() else {
             continue;
@@ -1824,16 +1834,17 @@ pub fn preserve_spec_owned_graph(
             &p.namespace,
             namespace,
         )?;
-        if desired
-            .proxies
-            .iter()
-            .any(|candidate| candidate.namespace == p.namespace && candidate.id == p.id)
-        {
+        if desired_proxies.contains(&(p.namespace.as_str(), p.id.as_str())) {
             return Err(spec_owned_conflict("Proxy", &p.id, spec_id, namespace));
         }
         merged.proxies.push(p.clone());
     }
 
+    let desired_upstreams: HashSet<(&str, &str)> = desired
+        .upstreams
+        .iter()
+        .map(|row| (row.namespace.as_str(), row.id.as_str()))
+        .collect();
     for u in &actual.upstreams {
         let Some(spec_id) = u.api_spec_id.as_deref() else {
             continue;
@@ -1847,16 +1858,17 @@ pub fn preserve_spec_owned_graph(
             &u.namespace,
             namespace,
         )?;
-        if desired
-            .upstreams
-            .iter()
-            .any(|candidate| candidate.namespace == u.namespace && candidate.id == u.id)
-        {
+        if desired_upstreams.contains(&(u.namespace.as_str(), u.id.as_str())) {
             return Err(spec_owned_conflict("Upstream", &u.id, spec_id, namespace));
         }
         merged.upstreams.push(u.clone());
     }
 
+    let desired_plugin_configs: HashSet<(&str, &str)> = desired
+        .plugin_configs
+        .iter()
+        .map(|row| (row.namespace.as_str(), row.id.as_str()))
+        .collect();
     for pc in &actual.plugin_configs {
         let Some(spec_id) = pc.api_spec_id.as_deref() else {
             continue;
@@ -1870,11 +1882,7 @@ pub fn preserve_spec_owned_graph(
             &pc.namespace,
             namespace,
         )?;
-        if desired
-            .plugin_configs
-            .iter()
-            .any(|candidate| candidate.namespace == pc.namespace && candidate.id == pc.id)
-        {
+        if desired_plugin_configs.contains(&(pc.namespace.as_str(), pc.id.as_str())) {
             return Err(spec_owned_conflict(
                 "PluginConfig",
                 &pc.id,
@@ -1956,6 +1964,25 @@ fn parse_api_spec_owners(
     Ok(specs)
 }
 
+/// `rows` grouped by the API spec that owns them, in document order within
+/// each spec. Rows without an owner are left out.
+fn rows_by_spec<'a, T>(
+    rows: &'a [T],
+    api_spec_id: impl Fn(&'a T) -> Option<&'a str>,
+) -> HashMap<&'a str, Vec<&'a T>> {
+    let mut by_spec: HashMap<&str, Vec<&T>> = HashMap::new();
+    for row in rows {
+        if let Some(spec_id) = api_spec_id(row) {
+            by_spec.entry(spec_id).or_default().push(row);
+        }
+    }
+    by_spec
+}
+
+fn rows_of<'r, 'a, T>(index: &'r HashMap<&str, Vec<&'a T>>, key: &str) -> &'r [&'a T] {
+    index.get(key).map_or(&[], Vec::as_slice)
+}
+
 /// Validate the ownership relationships the gateway enforces on restore,
 /// before issuing the destructive POST. The payload still passes through the
 /// gateway's authoritative validator; this preflight makes an incomplete or
@@ -1965,12 +1992,22 @@ fn validate_complete_spec_owned_graph(
     config: &GatewayConfig,
     namespace: &str,
 ) -> crate::error::Result<()> {
+    let proxies_by_spec = rows_by_spec(&config.proxies, |row| row.api_spec_id.as_deref());
+    let upstreams_by_spec = rows_by_spec(&config.upstreams, |row| row.api_spec_id.as_deref());
+    let plugins_by_spec = rows_by_spec(&config.plugin_configs, |row| row.api_spec_id.as_deref());
+    // Every proxy that routes to an upstream, tagged or not, in document order.
+    let mut proxies_by_upstream: HashMap<&str, Vec<&Proxy>> = HashMap::new();
+    for proxy in &config.proxies {
+        if let Some(upstream_id) = proxy.upstream_id.as_deref() {
+            proxies_by_upstream
+                .entry(upstream_id)
+                .or_default()
+                .push(proxy);
+        }
+    }
+
     for (spec_id, owning_proxy_id) in api_specs {
-        let tagged_proxies = config
-            .proxies
-            .iter()
-            .filter(|proxy| proxy.api_spec_id.as_deref() == Some(spec_id.as_str()))
-            .collect::<Vec<_>>();
+        let tagged_proxies = rows_of(&proxies_by_spec, spec_id);
         if tagged_proxies.len() != 1 || tagged_proxies[0].id != *owning_proxy_id {
             return Err(crate::error::Error::Config(format!(
                 "refusing full_replace for namespace `{namespace}`: API spec `{spec_id}` must have exactly one tagged owning proxy `{owning_proxy_id}`, but the authoritative backup does not contain that graph"
@@ -1978,11 +2015,7 @@ fn validate_complete_spec_owned_graph(
         }
         let owning_proxy = tagged_proxies[0];
 
-        let owned_upstreams = config
-            .upstreams
-            .iter()
-            .filter(|upstream| upstream.api_spec_id.as_deref() == Some(spec_id.as_str()))
-            .collect::<Vec<_>>();
+        let owned_upstreams = rows_of(&upstreams_by_spec, spec_id);
         if owned_upstreams.len() > 1 {
             return Err(crate::error::Error::Config(format!(
                 "refusing full_replace for namespace `{namespace}`: API spec `{spec_id}` has {} tagged upstreams; the gateway supports at most one",
@@ -1990,10 +2023,10 @@ fn validate_complete_spec_owned_graph(
             )));
         }
         for upstream in owned_upstreams {
-            if let Some(foreign_proxy) = config.proxies.iter().find(|proxy| {
-                proxy.id != *owning_proxy_id
-                    && proxy.upstream_id.as_deref() == Some(upstream.id.as_str())
-            }) {
+            if let Some(foreign_proxy) = rows_of(&proxies_by_upstream, &upstream.id)
+                .iter()
+                .find(|proxy| proxy.id != *owning_proxy_id)
+            {
                 return Err(crate::error::Error::Config(format!(
                     "refusing full_replace for namespace `{namespace}`: spec-owned upstream `{}` for API spec `{spec_id}` is referenced by foreign proxy `{}`",
                     upstream.id, foreign_proxy.id
@@ -2006,11 +2039,7 @@ fn validate_complete_spec_owned_graph(
             .iter()
             .map(|association| association.plugin_config_id.as_str())
             .collect::<BTreeSet<_>>();
-        for plugin in config
-            .plugin_configs
-            .iter()
-            .filter(|plugin| plugin.api_spec_id.as_deref() == Some(spec_id.as_str()))
-        {
+        for plugin in rows_of(&plugins_by_spec, spec_id) {
             let scope_valid = match plugin.scope {
                 crate::config::schema::PluginScope::Global => false,
                 crate::config::schema::PluginScope::Proxy => {

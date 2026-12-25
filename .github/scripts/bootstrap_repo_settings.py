@@ -1396,10 +1396,11 @@ def build_plan(api: GitHubApi, args) -> Plan:
     else:
         plan.notes.append("")
         plan.notes.append(
-            "No environments were resolved. Write .gitforgeops/config.yaml (copy "
-            "it from .gitforgeops/config.example.yaml) or pass --environment NAME, "
-            "then re-run; the settings audit requires at least one protected "
-            "environment on a deployment repository."
+            "No environments were resolved, so no deployment environment was "
+            "planned and `gh secret set --env NAME` will fail. Pass --environment "
+            "NAME --reviewer LOGIN, or declare the environments in "
+            ".gitforgeops/config.yaml, then re-run; the settings audit requires "
+            "at least one protected environment on a deployment repository."
         )
 
     if args.release_tag_bypass == "admin":

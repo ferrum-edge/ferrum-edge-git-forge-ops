@@ -148,6 +148,22 @@ def equivalent_revision(recorded: str, revision: str, repo: Path) -> str | None:
     return None
 
 
+# What the operator has to add when nothing was verified. The gate itself does
+# not care why: only a verification that passed authorizes a promotion.
+UNVERIFIED_HINTS = {
+    "not_run": (
+        " No traffic check ran: declare this environment's checks in "
+        ".gitforgeops/smoke.yaml (only smoke.example.yaml ships). See "
+        "docs/promotion.md."
+    ),
+    "skipped": (
+        " Either .gitforgeops/smoke.yaml declares no checks for this "
+        "environment, or it is in file mode, which has no traffic to check. See "
+        "docs/promotion.md."
+    ),
+}
+
+
 def blockers(
     record: dict | None,
     required_environment: str,
@@ -177,7 +193,7 @@ def blockers(
             f"{required_environment} traffic verification reported "
             f"{record.get('verify_result')!r}, not {SUCCESS!r}. The gateway may "
             "well have accepted the configuration write; it was not shown to be "
-            "serving it."
+            "serving it." + UNVERIFIED_HINTS.get(str(record.get("verify_result")), "")
         )
     recorded = record.get("source_revision")
     if recorded != revision:

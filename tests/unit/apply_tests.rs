@@ -7215,3 +7215,209 @@ async fn full_replace_counts_a_gateway_normalized_difference_as_plan_shows_it() 
     assert_eq!((result.created, result.updated, result.deleted), (0, 1, 0));
     assert_eq!(result.fully_replaced_namespaces, vec!["team-alpha"]);
 }
+
+/// The replay follows scoped configs as the plan moves them: a config taken
+/// off one proxy and given to another, a repeated association, a target the
+/// gateway does not have, and proxies in another namespace under the same ids.
+#[test]
+fn scoped_plugin_moves_report_exactly_the_proxies_they_uncover() {
+    use gitforgeops::apply::unprotected_transitions;
+    use gitforgeops::config::schema::PluginScope;
+
+    let scoped = |id: &str, proxy_id: &str| {
+        let mut plugin = guard_plugin(id, "key_auth", PluginScope::Proxy);
+        plugin.proxy_id = Some(proxy_id.to_string());
+        plugin
+    };
+    let row = |id: &str, plugins: &[&str]| listing(proxy(id, "team-alpha", None), plugins);
+    let mut foreign = row("p1", &["moves", "group"]);
+    foreign.namespace = "team-beta".to_string();
+    let actual = GatewayConfig {
+        proxies: vec![
+            row("p3", &["group", "group"]),
+            row("p1", &["moves"]),
+            row("p2", &["group"]),
+            row("p4", &["orphaned"]),
+            foreign,
+        ],
+        plugin_configs: vec![
+            scoped("moves", "p1"),
+            scoped("orphaned", "p4"),
+            guard_plugin("group", "key_auth", PluginScope::ProxyGroup),
+        ],
+        ..Default::default()
+    };
+    // `moves` leaves p1 for p2, whose own guard `group` turns into a config of
+    // p3 alone; `added` protects p1 once its proxy row is written. `orphaned`
+    // goes to a proxy that does not exist and `spare` replaces it on p4.
+    let mut desired = GatewayConfig {
+        proxies: vec![
+            row("p1", &["added"]),
+            row("p2", &["moves"]),
+            row("p3", &["group"]),
+            row("p4", &["spare"]),
+        ],
+        plugin_configs: vec![
+            scoped("moves", "p2"),
+            guard_plugin("added", "key_auth", PluginScope::ProxyGroup),
+            guard_plugin("spare", "key_auth", PluginScope::ProxyGroup),
+            scoped("group", "p3"),
+            scoped("orphaned", "gone"),
+        ],
+        ..Default::default()
+    };
+    let transitions = |desired: &GatewayConfig| {
+        let diffs: Vec<_> = ["moves", "group", "orphaned"]
+            .iter()
+            .map(|id| ("PluginConfig", *id, DiffAction::Modify))
+            .chain(["added", "spare"].map(|id| ("PluginConfig", id, DiffAction::Add)))
+            .chain(["p1", "p2", "p3", "p4"].map(|id| ("Proxy", id, DiffAction::Modify)))
+            .map(
+                |(kind, id, action)| gitforgeops::diff::resource_diff::ResourceDiff {
+                    action,
+                    kind: kind.to_string(),
+                    id: id.to_string(),
+                    namespace: "team-alpha".to_string(),
+                    details: Vec::new(),
+                    provisioned_by: None,
+                },
+            )
+            .collect();
+        unprotected_transitions(
+            &ApplyStrategy::Incremental,
+            [("team-alpha", desired, &actual)],
+            &diffs,
+            &Default::default(),
+        )
+        .remove("team-alpha")
+    };
+    assert_eq!(
+        transitions(&desired).as_deref(),
+        Some(
+            "update of PluginConfig `moves` (proxies `p1`); \
+             update of PluginConfig `orphaned` (proxies `p4`)"
+        ),
+        "p2 already has `moves` when `group` leaves it"
+    );
+
+    // Without `moves` to cover it, `group` leaving p2 is the gap instead.
+    desired.plugin_configs[0].proxy_id = Some("p1".to_string());
+    let reported = transitions(&desired).expect("a gap");
+    assert!(
+        !reported.contains("`moves`"),
+        "an update that keeps its target uncovers nothing: {reported}"
+    );
+}
+
+/// Every refusal of an inconsistent spec-owned graph, with several specs so
+/// that the first one in id order is the one reported.
+#[test]
+fn full_replace_names_the_first_inconsistent_spec_of_several() {
+    let graph = || {
+        let mut actual = GatewayConfig::default();
+        // Document order is not id order.
+        for spec in ["c", "a", "b"] {
+            let owner = format!("spec-{spec}");
+            let mut row = listing(
+                proxy(&format!("proxy-{spec}"), "team-alpha", Some(&owner)),
+                &[&format!("plugin-{spec}")],
+            );
+            row.upstream_id = Some(format!("upstream-{spec}"));
+            actual.proxies.push(row);
+            let mut pool = upstream(&format!("upstream-{spec}"), "team-alpha");
+            pool.api_spec_id = Some(owner.clone());
+            actual.upstreams.push(pool);
+            actual.plugin_configs.push(plugin_config(
+                &format!("plugin-{spec}"),
+                "team-alpha",
+                &format!("proxy-{spec}"),
+                Some(&owner),
+            ));
+        }
+        actual
+    };
+    let items = ["a", "b", "c"].map(|spec| {
+        serde_json::json!({
+            "id": format!("spec-{spec}"),
+            "namespace": "team-alpha",
+            "proxy_id": format!("proxy-{spec}"),
+        })
+    });
+    let extras = gitforgeops::http_client::BackupExtras {
+        api_specs: Some(serde_json::json!({ "items": items })),
+        ..Default::default()
+    };
+    let merge = |desired: &GatewayConfig, actual: &GatewayConfig| {
+        preserve_spec_owned_graph(desired, actual, &extras, "team-alpha")
+            .map(|merged| {
+                merged
+                    .proxies
+                    .into_iter()
+                    .map(|proxy| proxy.id)
+                    .collect::<Vec<_>>()
+            })
+            .map_err(|error| error.to_string())
+    };
+    let refused = |desired: &GatewayConfig, actual: &GatewayConfig, expected: &str| {
+        let error = merge(desired, actual).unwrap_err();
+        assert!(error.contains(expected), "{expected}: {error}");
+    };
+    let none = GatewayConfig::default();
+
+    // The same ids in another namespace are no conflict.
+    let mut elsewhere = GatewayConfig {
+        proxies: vec![proxy("proxy-a", "team-beta", None)],
+        upstreams: vec![upstream("upstream-a", "team-beta")],
+        ..Default::default()
+    };
+    assert_eq!(
+        merge(&elsewhere, &graph()).unwrap(),
+        ["proxy-a", "proxy-c", "proxy-a", "proxy-b"]
+    );
+    elsewhere.upstreams[0].namespace = "team-alpha".to_string();
+    refused(&elsewhere, &graph(), "upstream-a");
+
+    // Two proxies route to foreign pools; `spec-b` comes before `spec-c`, and
+    // the first of its two foreign proxies in document order is named.
+    let routed = |id: &str, pool: &str| {
+        let mut row = proxy(id, "team-alpha", None);
+        row.upstream_id = Some(pool.to_string());
+        row
+    };
+    let foreign = GatewayConfig {
+        proxies: vec![
+            routed("z-first", "upstream-c"),
+            routed("y-second", "upstream-b"),
+            routed("x-third", "upstream-b"),
+        ],
+        ..Default::default()
+    };
+    refused(
+        &foreign,
+        &graph(),
+        "spec-owned upstream `upstream-b` for API spec `spec-b` is referenced by foreign proxy `y-second`",
+    );
+
+    let mut broken = graph();
+    broken.proxies.retain(|proxy| proxy.id != "proxy-b");
+    broken.plugin_configs[0].scope = gitforgeops::config::schema::PluginScope::Global;
+    refused(
+        &none,
+        &broken,
+        "API spec `spec-b` must have exactly one tagged owning proxy `proxy-b`",
+    );
+
+    let mut broken = graph();
+    let mut second = upstream("upstream-a2", "team-alpha");
+    second.api_spec_id = Some("spec-a".to_string());
+    broken.upstreams.push(second);
+    refused(&none, &broken, "API spec `spec-a` has 2 tagged upstreams");
+
+    let mut broken = graph();
+    broken.proxies[2].plugins.clear();
+    refused(
+        &none,
+        &broken,
+        "spec-owned plugin config `plugin-b` is not a valid association on API spec `spec-b`",
+    );
+}

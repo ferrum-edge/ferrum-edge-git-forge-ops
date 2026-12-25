@@ -7,8 +7,10 @@ import copy
 import importlib.util
 import io
 import contextlib
+import os
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -1201,6 +1203,32 @@ class EnvironmentTests(unittest.TestCase):
             any("No environments were resolved" in note for note in plan.notes),
             plan.notes,
         )
+        note = next(note for note in plan.notes if "No environments" in note)
+        self.assertIn("--environment NAME --reviewer LOGIN", note)
+
+    @unittest.skipIf(
+        os.environ.get("GITHUB_REPOSITORY", "ferrum-edge/ferrum-edge-git-forge-ops")
+        != "ferrum-edge/ferrum-edge-git-forge-ops",
+        "upstream's README does not constrain customer copies",
+    )
+    def test_the_readme_creates_the_environment_before_it_uses_it(self):
+        # #882: the numbered steps set a `production` secret while nothing had
+        # created that environment, and copied a staged configuration.
+        readme = (Path(__file__).parents[3] / "README.md").read_text(encoding="utf-8")
+        steps = readme[readme.index("## Set up your own repository"):]
+        steps = steps[: steps.index("### Add staging in front of production")]
+        created = steps.index("--environment production --reviewer SECOND-MAINTAINER --apply")
+        confirmed = steps.index("/environments/production")
+        used = steps.index("--env production")
+        self.assertLess(created, confirmed)
+        self.assertLess(confirmed, used)
+
+        block = steps[steps.index("```yaml\n") + len("```yaml\n"):]
+        config = textwrap.dedent(block[: block.index("```")])
+        self.assertEqual(bootstrap.environment_names_from_config(config), ["production"])
+        self.assertNotIn("requires:", config)
+        self.assertNotIn("exclusive", config)
+        self.assertNotIn("cp .gitforgeops/config.example.yaml", steps)
 
 
 class AuditTokenEnvironmentTests(unittest.TestCase):

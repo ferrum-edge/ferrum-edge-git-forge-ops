@@ -48,7 +48,7 @@ use super::{
 /// origin and make the check pass.
 fn client(
     check: &SmokeCheck,
-    ca_cert: Option<&str>,
+    trust: Option<Vec<reqwest::Certificate>>,
     target: &url::Url,
 ) -> crate::error::Result<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
@@ -61,23 +61,58 @@ fn client(
         builder.no_proxy()
     };
 
-    if let Some(ca_b64) = ca_cert {
-        let ca_pem = base64::engine::general_purpose::STANDARD
-            .decode(ca_b64)
-            .map_err(|error| {
-                crate::error::Error::HttpClient(format!("verify CA cert decode: {error}"))
-            })?;
-        let certificate = reqwest::Certificate::from_pem(&ca_pem).map_err(|error| {
-            crate::error::Error::HttpClient(format!("verify CA cert parse: {error}"))
-        })?;
-        builder = builder
-            .add_root_certificate(certificate)
-            .tls_built_in_root_certs(false);
+    if let Some(certificates) = trust {
+        builder = builder.tls_built_in_root_certs(false);
+        for certificate in certificates {
+            builder = builder.add_root_certificate(certificate);
+        }
     }
 
     builder
         .build()
         .map_err(|error| crate::error::Error::HttpClient(format!("verify client: {error}")))
+}
+
+/// The certificates of `FERRUM_GATEWAY_CA_CERT` (base64 of PEM).
+fn parse_ca(ca_b64: &str) -> crate::error::Result<Vec<reqwest::Certificate>> {
+    let ca_pem = base64::engine::general_purpose::STANDARD
+        .decode(ca_b64)
+        .map_err(|error| {
+            crate::error::Error::HttpClient(format!("verify CA cert decode: {error}"))
+        })?;
+    reqwest::Certificate::from_pem_bundle(&ca_pem)
+        .map_err(|error| crate::error::Error::HttpClient(format!("verify client: {error}")))
+}
+
+/// How long [`send_check`] keeps the parsed CA.
+///
+/// Only the parsed certificates are ever kept, never a client. A client holds
+/// open connections and TLS sessions, and a resumed session skips the
+/// certificate: every attempt must open its own connection and verify the
+/// certificate it is shown.
+enum Trust {
+    /// Parsed again for every attempt.
+    PerAttempt,
+    /// Parsed once for the polls of one readiness sequence, whose CA never
+    /// changes. A CA that cannot be parsed is not remembered, so each poll
+    /// reports it.
+    Readiness(Option<Vec<reqwest::Certificate>>),
+}
+
+impl Trust {
+    fn certificates(
+        &mut self,
+        ca_cert: Option<&str>,
+    ) -> crate::error::Result<Option<Vec<reqwest::Certificate>>> {
+        let Some(ca_b64) = ca_cert else {
+            return Ok(None);
+        };
+        match self {
+            Self::PerAttempt => parse_ca(ca_b64).map(Some),
+            Self::Readiness(Some(parsed)) => Ok(Some(parsed.clone())),
+            Self::Readiness(parsed) => Ok(Some(parsed.insert(parse_ca(ca_b64)?).clone())),
+        }
+    }
 }
 
 fn join(base: &str, path: &str) -> String {
@@ -132,6 +167,24 @@ pub async fn run_check(
     credentials: &ProbeCredentials,
     ca_cert: Option<&str>,
 ) -> CheckResult {
+    send_check(
+        base_url,
+        check,
+        credentials,
+        ca_cert,
+        &mut Trust::PerAttempt,
+    )
+    .await
+}
+
+/// [`run_check`], given how long to keep the parsed CA.
+async fn send_check(
+    base_url: &str,
+    check: &SmokeCheck,
+    credentials: &ProbeCredentials,
+    ca_cert: Option<&str>,
+    trust: &mut Trust,
+) -> CheckResult {
     let url = join(base_url, &check.path);
     let failed = |outcome: Outcome, attempts: u32, detail: String| CheckResult {
         name: check.name.clone(),
@@ -173,7 +226,10 @@ pub async fn run_check(
         if attempt > 0 {
             tokio::time::sleep(check.backoff(attempt)).await;
         }
-        let client = match client(check, ca_cert, &target) {
+        let client = match trust
+            .certificates(ca_cert)
+            .and_then(|certificates| client(check, certificates, &target))
+        {
             Ok(client) => client,
             Err(error) => return failed(Outcome::Unreachable, attempts, error.to_string()),
         };
@@ -373,10 +429,10 @@ pub async fn run_within(
 /// Unlike a check, any answer other than the expected status — typically the
 /// `404` of a data plane that has not polled the control plane yet — and any
 /// failed attempt is tried again after `interval_ms`. Each poll is a
-/// single-attempt [`run_check`], so transport rules, reserved headers and
-/// redirect handling are the checks' own. A poll refused before it was sent
-/// (a transport the runner will not use) cannot improve by waiting and ends
-/// the wait at once.
+/// single-attempt check over a new connection, so transport rules, reserved
+/// headers and redirect handling are the checks' own. A poll refused before it
+/// was sent (a transport the runner will not use) cannot improve by waiting and
+/// ends the wait at once.
 ///
 /// Passing reports [`Outcome::Passed`]; running out of time reports
 /// [`Outcome::NotReady`] with the last answer seen.
@@ -390,14 +446,14 @@ pub async fn wait_until_ready(
     let started = tokio::time::Instant::now();
     let deadline = (started + probe.within()).min(outer_deadline);
     let credentials = ProbeCredentials::none();
+    let mut trust = Trust::Readiness(None);
     let mut polls = 0;
     let mut last_status = None;
     let mut last = String::from("no poll was sent");
     while tokio::time::Instant::now() < deadline {
         polls += 1;
-        match tokio::time::timeout_at(deadline, run_check(base_url, &check, &credentials, ca_cert))
-            .await
-        {
+        let poll = send_check(base_url, &check, &credentials, ca_cert, &mut trust);
+        match tokio::time::timeout_at(deadline, poll).await {
             Ok(result) if result.outcome.passed() => {
                 return CheckResult {
                     attempts: polls,

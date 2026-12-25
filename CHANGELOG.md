@@ -14,6 +14,26 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The release binary is stripped of symbols, which makes it about 22% smaller
   (measured on aarch64 macOS). Panic messages keep their source location.
   Debuggers, profilers and core dumps no longer show function names.
+- `diff`, `plan` and `review` read up to four namespaces at a time, and apply
+  planning verifies up to four consumers at a time. Output, warnings and the
+  reported error keep their order. The first `429`, `5xx` or retried connection
+  failure on a read limits the rest of the run to one read at a time. Exports
+  read with the viewer credential are still read one at a time.
+- Large configurations plan faster: the incremental route guard, spec-preserving
+  full replacement and additive overlay arrays no longer search whole lists for
+  every row, and breaking-change detection looks up in an index whether a
+  resource is in the desired or live configuration (#880).
+- The readiness probe parses the gateway CA once instead of for every poll.
+  Every poll still opens a new connection and verifies the certificate.
+- `apply-on-merge.yml` fails a file-mode apply that would replace another
+  environment's output (#884). The mesh document of `<env>` and the gateway
+  document of an environment named `<env>-mesh` are the same file,
+  `assembled/<env>-mesh.yaml`, and each apply overwrote the other's. The first
+  to write it keeps it; rename one of the two. Pairs in which one environment
+  uses API mode, or the first publishes no mesh policy, are unaffected. While
+  that is not known yet, the workflow warns.
+- When the template updater stops before it is complete, it prints the command
+  that continues the same update, pinned to the commit being adopted (#883).
 
 ### Fixed
 
@@ -43,6 +63,27 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   access, so every trusted review compiled all dependencies.
 - The weekly comparison with Edge `main` also reports a new field of the fixed
   retry backoff.
+- The template updater no longer advances its baseline past an upstream
+  executable-bit change that `core.fileMode=false` hides from Git (#888).
+  `apply` prints the `git --literal-pathspecs add --chmod` command to run and
+  waits until the index records the mode. Files missing from the index, covered
+  by ignore rules or in an unfinished merge have their own message. `plan
+  --format json` lists the commands in `index_updates`.
+- The template updater handles a file that upstream turns into a directory, and
+  the reverse, on every later run (#881). Before this, a retry after a conflict,
+  or any run after `--keep`, failed with `Is a directory` or `is a regular
+  file`, and a directory that became a file could not be planned at all. Local
+  content in the way is reported as a conflict and never deleted.
+- The template updater stops, with both names, when two paths are one file on a
+  file system that ignores case, and does not remove or replace a file that
+  changed while it was running (#881). New files are all written before the
+  first removal.
+- `docs/template-updates.md` recommends `status --to main` for monitoring
+  (#883). After `apply --to <tag>`, a bare `status` compares with that tag for
+  good; it now prints a note saying so.
+- The README setup steps create the `production` environment before they use it
+  and start from one shared environment (#882). A separate section lists what
+  the staged example needs before its first merge.
 
 ## [1.2.0] - 2026-12-22
 

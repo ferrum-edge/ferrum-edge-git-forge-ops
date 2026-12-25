@@ -634,6 +634,14 @@ gateway resources.
 - `validate` / `plan` / `apply` run a second pass, `ferrum-edge validate -m
   mesh`, over the rendered bytes.
 - Mesh never appears in `diff`; there is no live API to compare.
+- `apply-on-merge.yml` publishes it to `assembled/<env>-mesh.yaml`, also the
+  gateway document of an environment `<env>-mesh`. `output_files.py` (both jobs)
+  refuses only a real overwrite, told by the document already there: `check`
+  runs before the apply and warns while it cannot know; `restore` runs after it
+  and puts a replaced gateway document back, because only the apply decides
+  whether a mesh document is published. `yield` runs when the state push was
+  rejected: the document already on the branch stays, and the ledger is still
+  pushed. The shared path is staged only after a successful `restore`.
 
 **Publication reconciles.** `apply::reconcile_mesh_file` is total over
 `Option<&MeshConfigSpec>`. Removing the last fragment **retracts** the
@@ -1039,6 +1047,9 @@ still runs (a job timeout would skip it).
   RFC 9110 idempotent method (`GET HEAD OPTIONS TRACE PUT DELETE`,
   case-sensitive) or explicit `replay_safe: true`. A wrong status is never
   retried.
+- Every verification attempt builds its own client, so none reuses a connection
+  or resumes a TLS session that skipped the certificate. The polls of one
+  readiness sequence share only the parsed CA.
 - Propagation delay (CP/DP poll interval) belongs to the optional
   per-environment `readiness` probe (`ReadinessProbe`, #836), not to
   `attempts`. `runner::wait_until_ready` polls a GET/HEAD route with literal
@@ -2060,6 +2071,23 @@ Invariants:
 - Conflicts (`L ≠ B` and `L ≠ U`) are reported, never overwritten, and the
   baseline does not advance while one remains. `--keep PATH` is refused for a
   path not in conflict.
+- Every state a stopped `apply` leaves must be plannable. A path that is a
+  directory here, or lies below a regular file, reads as an absent file; an
+  adoptable file waits as a conflict while local content the same update does
+  not remove is in its way (`_file_above`, `_entries_below`). Removals are
+  written first.
+- With `core.fileMode=false` the work tree's execute bit is noise, but an
+  upstream mode change is not: it is compared with the index
+  (`Plan.index_updates`), and the baseline waits until the printed
+  `git --literal-pathspecs add --chmod` has been run. An index without an entry
+  and one with an unfinished merge are cases of their own.
+- Stop and explain, with nothing changed, beats recovery. `apply` compares each
+  path with what was planned, prepares every temporary file before the first
+  removal, and compares again directly before each change; a new file is
+  published with `link`, which fails if the name was taken. Two names that this
+  file system treats as one are refused (`_refuse_aliases`).
+- An unfinished `apply` prints the command that continues it, pinned to the
+  target's commit so a moved branch is not mixed in.
 - `detect-baseline [--write]` finds the exact upstream commit whose managed
   files match (inexact needs `--accept-closest`), because a template copy
   inherits upstream's `baseline.json`. It lists local files with `git ls-files
@@ -2113,6 +2141,14 @@ Only what the sections above do not already say.
   CA/mTLS, typed `ApiErrorBody`, endpoint-aware retry classification, 413 advice
   per request kind (restore body limit vs the 1 MiB batch cap), `Retry-After`,
   paginated lists, `BackupExtras`, `convergence_summary`.
+  `http_client/ordered_reads.rs` overlaps independent reads (one `/backup` per
+  namespace in `diff`, `plan` and `review`; planned consumer verification) at
+  most `READ_WINDOW` at a time. Only the request overlaps: parsing, secret
+  registration, warnings and errors happen in request order. The first `429`,
+  `5xx` or retried connect failure of any read ends overlap for that client's
+  life; retries stay in `send_with_retry`, and no answer is read again. Never
+  use it for writes or for `/config/export`: Edge loads one export from its
+  database at a time and answers any other from its cache.
 - `src/import/` — `from_api.rs` (fetches all namespaces before publishing;
   refuses cached/cross-namespace backups), `from_file.rs`, `mod.rs::split_config`
   (captures every credential under its canonical slot; requires an outside-tree

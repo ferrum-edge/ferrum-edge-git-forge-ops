@@ -1,6 +1,6 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::config::schema::PluginConfig;
+use crate::config::schema::{PluginConfig, Proxy};
 use crate::config::GatewayConfig;
 use crate::plugin_catalog::{
     auth_coverage, effective_scheme, protocol_list, unidentified_request_setting, AuthAllowlist,
@@ -16,6 +16,46 @@ pub struct BreakingChange {
     pub kind: String,
     pub id: String,
     pub reason: String,
+}
+
+/// One document's proxies and plugin configs by `(namespace, id)`.
+///
+/// Lookups only: findings follow the order of the diff and of the document's
+/// own lists, never the order of these maps. A repeated key resolves to its
+/// first row.
+struct RowIndex<'a> {
+    proxies: HashMap<(&'a str, &'a str), &'a Proxy>,
+    plugins: HashMap<(&'a str, &'a str), &'a PluginConfig>,
+}
+
+impl<'a> RowIndex<'a> {
+    fn of(config: &'a GatewayConfig) -> Self {
+        let mut index = Self {
+            proxies: HashMap::with_capacity(config.proxies.len()),
+            plugins: HashMap::with_capacity(config.plugin_configs.len()),
+        };
+        for proxy in &config.proxies {
+            index
+                .proxies
+                .entry((&proxy.namespace, &proxy.id))
+                .or_insert(proxy);
+        }
+        for plugin in &config.plugin_configs {
+            index
+                .plugins
+                .entry((&plugin.namespace, &plugin.id))
+                .or_insert(plugin);
+        }
+        index
+    }
+
+    fn proxy(&self, namespace: &str, id: &str) -> Option<&'a Proxy> {
+        self.proxies.get(&(namespace, id)).copied()
+    }
+
+    fn plugin(&self, namespace: &str, id: &str) -> Option<&'a PluginConfig> {
+        self.plugins.get(&(namespace, id)).copied()
+    }
 }
 
 /// Detect breaking changes with the built-in notion of what counts as an
@@ -42,6 +82,8 @@ pub fn detect_breaking_changes_with_policy(
     policy: Option<&PolicyConfig>,
 ) -> Vec<BreakingChange> {
     let auth = effective_auth_allowlist(policy);
+    let desired_rows = RowIndex::of(desired);
+    let live_rows = RowIndex::of(actual);
     let mut breaking = Vec::new();
     // Auth plugin configs a PluginConfig-level finding already explains
     // (deleted, disabled, renamed). The per-proxy check below does not repeat
@@ -66,7 +108,8 @@ pub fn detect_breaking_changes_with_policy(
                     });
                 }
                 if diff.kind == "PluginConfig" {
-                    let deleted_auth = find_plugin_config(actual, diff)
+                    let deleted_auth = live_rows
+                        .plugin(&diff.namespace, &diff.id)
                         .is_some_and(|p| auth.contains(&p.plugin_name));
                     if deleted_auth {
                         reported_auth_plugins.insert((diff.namespace.clone(), diff.id.clone()));
@@ -80,10 +123,16 @@ pub fn detect_breaking_changes_with_policy(
             }
             DiffAction::Modify => {
                 if diff.kind == "Proxy" {
-                    check_proxy_breaking_fields(diff, desired, actual, &mut breaking);
+                    check_proxy_breaking_fields(diff, &desired_rows, &live_rows, &mut breaking);
                 }
                 if diff.kind == "PluginConfig"
-                    && check_auth_plugin_modify(diff, desired, actual, &auth, &mut breaking)
+                    && check_auth_plugin_modify(
+                        diff,
+                        &desired_rows,
+                        &live_rows,
+                        &auth,
+                        &mut breaking,
+                    )
                 {
                     reported_auth_plugins.insert((diff.namespace.clone(), diff.id.clone()));
                 }
@@ -96,6 +145,8 @@ pub fn detect_breaking_changes_with_policy(
         diffs,
         desired,
         actual,
+        &desired_rows,
+        &live_rows,
         &auth,
         &reported_auth_plugins,
         &mut breaking,
@@ -126,13 +177,12 @@ fn projected_plugin_configs(
     diffs: &[ResourceDiff],
     desired: &GatewayConfig,
     actual: &GatewayConfig,
+    desired_rows: &RowIndex<'_>,
+    live_rows: &RowIndex<'_>,
 ) -> Vec<PluginConfig> {
     let mut projected = Vec::new();
     for plugin in &desired.plugin_configs {
-        let live = actual
-            .plugin_configs
-            .iter()
-            .find(|p| p.namespace == plugin.namespace && p.id == plugin.id);
+        let live = live_rows.plugin(&plugin.namespace, &plugin.id);
         match (
             diff_action(diffs, "PluginConfig", &plugin.namespace, &plugin.id),
             live,
@@ -145,10 +195,7 @@ fn projected_plugin_configs(
         }
     }
     for live in &actual.plugin_configs {
-        let declared = desired
-            .plugin_configs
-            .iter()
-            .any(|p| p.namespace == live.namespace && p.id == live.id);
+        let declared = desired_rows.plugin(&live.namespace, &live.id).is_some();
         let deleted = matches!(
             diff_action(diffs, "PluginConfig", &live.namespace, &live.id),
             Some(DiffAction::Delete)
@@ -205,16 +252,19 @@ fn running_authenticators(coverage: &AuthCoverage<'_>) -> Vec<(String, Vec<Strin
 /// one instance for another of the same authenticator is not reported. A loss
 /// whose providing instances were all already reported at the PluginConfig
 /// level is not repeated per proxy.
+#[allow(clippy::too_many_arguments)]
 fn check_proxy_auth_coverage(
     diffs: &[ResourceDiff],
     desired: &GatewayConfig,
     actual: &GatewayConfig,
+    desired_rows: &RowIndex<'_>,
+    live_rows: &RowIndex<'_>,
     auth: &AuthAllowlist,
     reported_auth_plugins: &HashSet<(String, String)>,
     breaking: &mut Vec<BreakingChange>,
 ) {
     let projected = GatewayConfig {
-        plugin_configs: projected_plugin_configs(diffs, desired, actual),
+        plugin_configs: projected_plugin_configs(diffs, desired, actual, desired_rows, live_rows),
         ..GatewayConfig::default()
     };
     let live_plugins = EnabledPlugins::new(actual);
@@ -223,10 +273,8 @@ fn check_proxy_auth_coverage(
     for live_proxy in &actual.proxies {
         let after_proxy = match diff_action(diffs, "Proxy", &live_proxy.namespace, &live_proxy.id) {
             Some(DiffAction::Delete) => continue,
-            Some(DiffAction::Modify) => desired
-                .proxies
-                .iter()
-                .find(|p| p.namespace == live_proxy.namespace && p.id == live_proxy.id)
+            Some(DiffAction::Modify) => desired_rows
+                .proxy(&live_proxy.namespace, &live_proxy.id)
                 .unwrap_or(live_proxy),
             _ => live_proxy,
         };
@@ -287,16 +335,6 @@ fn check_proxy_auth_coverage(
     }
 }
 
-fn find_plugin_config<'a>(
-    config: &'a GatewayConfig,
-    diff: &ResourceDiff,
-) -> Option<&'a PluginConfig> {
-    config
-        .plugin_configs
-        .iter()
-        .find(|p| p.id == diff.id && p.namespace == diff.namespace)
-}
-
 /// A live, enabled authenticator that stops authenticating strands every
 /// client that relies on it: disabling it leaves its proxies without that
 /// check, and renaming it to a different plugin kind orphans the credentials
@@ -306,13 +344,13 @@ fn find_plugin_config<'a>(
 /// priority, labels) is not reported. Returns whether a finding was emitted.
 fn check_auth_plugin_modify(
     diff: &ResourceDiff,
-    desired: &GatewayConfig,
-    actual: &GatewayConfig,
+    desired: &RowIndex<'_>,
+    actual: &RowIndex<'_>,
     auth: &AuthAllowlist,
     breaking: &mut Vec<BreakingChange>,
 ) -> bool {
-    let desired_plugin = find_plugin_config(desired, diff);
-    let actual_plugin = find_plugin_config(actual, diff);
+    let desired_plugin = desired.plugin(&diff.namespace, &diff.id);
+    let actual_plugin = actual.plugin(&diff.namespace, &diff.id);
     let (Some(d), Some(a)) = (desired_plugin, actual_plugin) else {
         return false;
     };
@@ -357,18 +395,12 @@ fn check_auth_plugin_modify(
 
 fn check_proxy_breaking_fields(
     diff: &ResourceDiff,
-    desired: &GatewayConfig,
-    actual: &GatewayConfig,
+    desired: &RowIndex<'_>,
+    actual: &RowIndex<'_>,
     breaking: &mut Vec<BreakingChange>,
 ) {
-    let desired_proxy = desired
-        .proxies
-        .iter()
-        .find(|p| p.id == diff.id && p.namespace == diff.namespace);
-    let actual_proxy = actual
-        .proxies
-        .iter()
-        .find(|p| p.id == diff.id && p.namespace == diff.namespace);
+    let desired_proxy = desired.proxy(&diff.namespace, &diff.id);
+    let actual_proxy = actual.proxy(&diff.namespace, &diff.id);
 
     if let (Some(d), Some(a)) = (desired_proxy, actual_proxy) {
         if d.listen_path != a.listen_path {

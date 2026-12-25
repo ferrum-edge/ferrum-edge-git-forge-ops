@@ -12,9 +12,13 @@ on before they will ever run this against a repository that deploys:
   silently advance the baseline.
 """
 
+import contextlib
+import errno
 import importlib.util
+import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -54,19 +58,18 @@ def commit(repo: Path, message: str) -> str:
 
 
 def init(root: Path) -> None:
-    for args in (
-        ("init", "--quiet", "--initial-branch=main"),
-        ("config", "user.email", "test@example.invalid"),
-        ("config", "user.name", "Test"),
-        ("config", "commit.gpgsign", "false"),
-        # `git commit` otherwise detaches `git maintenance run --auto`, which
-        # can still be writing `.git/objects` when the directory is removed
-        # (#374). Nothing may outlive the git command that started it.
-        ("config", "maintenance.auto", "false"),
-        ("config", "gc.auto", "0"),
-        ("config", "core.fsmonitor", "false"),
-    ):
-        subprocess.run(["git", *args], cwd=str(root), check=True, capture_output=True)
+    git(root, "init", "--quiet", "--initial-branch=main", "--template=")
+    # `git commit` otherwise detaches `git maintenance run --auto`, which can
+    # still be writing `.git/objects` when the directory is removed (#374).
+    # Nothing may outlive the git command that started it.
+    with (root / ".git/config").open("a", encoding="utf-8") as config:
+        config.write(
+            "[user]\n\temail = test@example.invalid\n\tname = Test\n"
+            "[commit]\n\tgpgsign = false\n"
+            "[maintenance]\n\tauto = false\n"
+            "[gc]\n\tauto = 0\n"
+            "[core]\n\tfsmonitor = false\n\tfsync = none\n"
+        )
 
 
 # The shape of a realistic customer repository: upstream-managed engine and
@@ -98,26 +101,42 @@ CUSTOMER_TREE = {
 }
 
 
+_PRISTINE: list[tempfile.TemporaryDirectory] = []
+
+
+def pristine() -> Path:
+    """Both repositories before anything happened, built once and then copied."""
+    if not _PRISTINE:
+        _PRISTINE.append(tempfile.TemporaryDirectory())
+        unittest.addModuleCleanup(lambda: _PRISTINE.pop().cleanup())
+        root = Path(_PRISTINE[0].name)
+        for name, files in (
+            ("upstream", UPSTREAM_TREE),
+            # "Use this template": the files, not the history.
+            ("customer", {**UPSTREAM_TREE, **CUSTOMER_TREE}),
+        ):
+            (root / name).mkdir()
+            init(root / name)
+            write(root / name, files)
+            commit(root / name, f"{name} v1")
+            # One pack is quicker to copy than a file for each object.
+            git(root / name, "gc", "--quiet")
+    return Path(_PRISTINE[0].name)
+
+
 class Fixture:
     """An upstream repository and a customer repository copied from it."""
 
     def __init__(self, temporary: Path) -> None:
         self.upstream = temporary / "upstream"
         self.customer = temporary / "customer"
-        self.upstream.mkdir()
-        self.customer.mkdir()
-
-        init(self.upstream)
-        write(self.upstream, UPSTREAM_TREE)
-        self.baseline = commit(self.upstream, "upstream v1")
-
-        # "Use this template": the files, not the history.
-        write(self.customer, {**UPSTREAM_TREE, **CUSTOMER_TREE})
+        for name in ("upstream", "customer"):
+            shutil.copytree(pristine() / name, temporary / name)
+        self.baseline = git(self.upstream, "rev-parse", "HEAD").strip()
         template_update.Baseline(
             upstream=str(self.upstream), ref="main", commit=self.baseline
         ).write(self.customer)
-        init(self.customer)
-        commit(self.customer, "initial import from template")
+        commit(self.customer, "record the baseline")
 
     def upstream_change(self, files: dict[str, str], message: str) -> str:
         write(self.upstream, files)
@@ -1106,6 +1125,8 @@ class AbandonedTemporaryTests(unittest.TestCase):
         ".github/.dependabot.yml.template-update-0123456789abcdef",
         ".gitforgeops/.smoke.example.yaml.template-update-0123456789abcdef",
         ".gitforgeops/.baseline.json.template-update-0123456789abcdef",
+        ".gitforgeops-template-update-0123456789abcdef.tmp",
+        ".github/.gitforgeops-template-update-0123456789abcdef.tmp",
     )
 
     def test_read_only_commands_report_one_beside_a_top_level_file(self):
@@ -1300,6 +1321,14 @@ class ConfinementTests(unittest.TestCase):
         self.assertEqual(self.fixture.read("docs/x"), "ours\n")
         recorded = json.loads(self.fixture.read(".gitforgeops/baseline.json"))
         self.assertEqual(recorded["commit"], target)
+
+        # The decision holds on the next runs, which still can be computed.
+        for command in ("status", "plan", "apply"):
+            with self.subTest(command=command):
+                again = self.fixture.run(command)
+                self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+                self.assertIn("docs/x/y — upstream did not change this file", again.stdout)
+        self.assertEqual(self.fixture.read("docs/x"), "ours\n")
 
     def assert_refused(self, result: subprocess.CompletedProcess, message: str) -> None:
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -1496,6 +1525,1022 @@ class ConfinementTests(unittest.TestCase):
                 with self.assertRaises(template_update.UpdateError):
                     template_update.read_local(root, path)
         self.assertEqual(list(self.outside.iterdir()), [])
+
+
+class PathShapeTests(unittest.TestCase):
+    """A file that becomes a directory, or the reverse, and how a run resumes.
+
+    The baseline may advance only past what was adopted or decided, and every
+    state an interrupted or partly resolved update leaves has to be one the
+    next run can plan from (#881).
+    """
+
+    FILE_MODE = "true"
+    # More than any case here changes, so a run that never finishes is noticed.
+    MOST_STEPS = 20
+
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temporary.cleanup)
+        self.root = Path(self._temporary.name)
+        self.count = 0
+        self.fixture = self.new_fixture()
+
+    def new_fixture(self) -> Fixture:
+        self.count += 1
+        directory = self.root / str(self.count)
+        directory.mkdir()
+        fixture = Fixture(directory)
+        git(fixture.customer, "config", "core.fileMode", self.FILE_MODE)
+        return fixture
+
+    def shared(self, fixture: Fixture, files: dict[str, str]) -> str:
+        """Files both sides hold at the recorded baseline."""
+        baseline = fixture.upstream_change(files, "shared files")
+        write(fixture.customer, files)
+        template_update.Baseline(str(fixture.upstream), "main", baseline).write(
+            fixture.customer
+        )
+        commit(fixture.customer, "shared files")
+        return baseline
+
+    def recorded(self, fixture: Fixture) -> str:
+        return json.loads(fixture.read(".gitforgeops/baseline.json"))["commit"]
+
+    def assert_ok(self, result: subprocess.CompletedProcess, code: int = 0) -> None:
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        self.assertNotIn("template update failed", result.stderr)
+
+    def file_to_directory(self, fixture: Fixture, extra: dict[str, str] | None = None) -> str:
+        (fixture.upstream / "docs/x").unlink()
+        return fixture.upstream_change(
+            {"docs/x/y": "new\n", **(extra or {})}, "docs/x becomes a directory"
+        )
+
+    def directory_to_file(self, fixture: Fixture, extra: dict[str, str] | None = None) -> str:
+        shutil.rmtree(fixture.upstream / "docs/x")
+        return fixture.upstream_change(
+            {"docs/x": "file\n", **(extra or {})}, "docs/x becomes a file"
+        )
+
+    def test_an_adopted_directory_is_recognized_when_a_conflict_is_kept(self):
+        baseline = self.shared(self.fixture, {"docs/x": "old\n"})
+        self.fixture.customer_change({"src/main.rs": "local\n"})
+        target = self.file_to_directory(self.fixture, {"src/main.rs": "upstream\n"})
+
+        self.assert_ok(self.fixture.run("apply"), 1)
+        self.assertEqual(self.fixture.read("docs/x/y"), "new\n")
+        self.assertEqual(self.recorded(self.fixture), baseline)
+        for command in ("status", "plan"):
+            self.assert_ok(self.fixture.run(command), int(command == "plan"))
+
+        self.assert_ok(self.fixture.run("apply", "--keep", "src/main.rs"))
+        self.assertEqual(self.recorded(self.fixture), target)
+        self.assertEqual(self.fixture.read("src/main.rs"), "local\n")
+        self.assertIn("Nothing to adopt", self.fixture.run("status").stdout)
+
+    def test_a_directory_that_becomes_a_file_is_adopted(self):
+        baseline = self.shared(
+            self.fixture, {"docs/x/y": "old\n", "docs/x/deep/z": "old\n"}
+        )
+        self.fixture.customer_change({"src/main.rs": "local\n"})
+        target = self.directory_to_file(self.fixture, {"src/main.rs": "upstream\n"})
+
+        self.assert_ok(self.fixture.run("plan"), 1)
+        self.assert_ok(self.fixture.run("apply"), 1)
+        self.assertEqual(self.fixture.read("docs/x"), "file\n")
+        self.assertEqual(self.recorded(self.fixture), baseline)
+        self.assert_ok(self.fixture.run("apply", "--keep", "src/main.rs"))
+        self.assertEqual(self.recorded(self.fixture), target)
+        self.assertIn("Nothing to adopt", self.fixture.run("status").stdout)
+
+    def test_a_file_waits_while_the_directory_it_replaces_still_holds_something(self):
+        # An edited upstream file, a file of the customer's own, and one Git
+        # ignores: none of them may be deleted to make room.
+        for name, prepare, conflicts in (
+            ("edited", {"docs/x/y": "ours\n"}, ["docs/x", "docs/x/y"]),
+            ("added", {"docs/x/own": "ours\n"}, ["docs/x"]),
+            ("ignored", {"docs/x/.DS_Store": "ours\n"}, ["docs/x"]),
+        ):
+            with self.subTest(name):
+                fixture = self.new_fixture()
+                baseline = self.shared(
+                    fixture, {"docs/x/y": "old\n", ".gitignore": ".DS_Store\n"}
+                )
+                write(fixture.customer, prepare)
+                target = self.directory_to_file(fixture)
+                (held,) = prepare
+
+                applied = fixture.run("apply")
+                self.assert_ok(applied, 1)
+                self.assertIn(f"CONFLICTS ({len(conflicts)})", applied.stdout)
+                self.assertIn(f"still holds {held}", applied.stdout)
+                self.assertEqual(fixture.read(held), "ours\n")
+                self.assertEqual(self.recorded(fixture), baseline)
+
+                keep = [f"--keep={path}" for path in conflicts]
+                self.assert_ok(fixture.run("apply", *keep))
+                self.assertEqual(fixture.read(held), "ours\n")
+                self.assertEqual(self.recorded(fixture), target)
+                for command in ("status", "plan"):
+                    self.assert_ok(fixture.run(command))
+
+                # A later upstream change to the path is reported, not lost.
+                fixture.upstream_change({"docs/x": "file v2\n"}, "docs/x v2")
+                later = fixture.run("apply")
+                self.assert_ok(later, 1)
+                self.assertIn("docs/x — ", later.stdout)
+                self.assertEqual(self.recorded(fixture), target)
+
+                # Taking upstream's version by hand resolves it.
+                shutil.rmtree(fixture.customer / "docs/x")
+                write(fixture.customer, {"docs/x": "file v2\n"})
+                self.assert_ok(fixture.run("apply"))
+
+    def test_a_new_file_below_a_file_of_ones_own_is_a_conflict(self):
+        write(self.fixture.customer, {"docs/x": "ours\n"})
+        target = self.fixture.upstream_change(
+            {"docs/x/y": "new\n", "src/main.rs": "// v2\n"}, "add docs/x/y"
+        )
+        applied = self.fixture.run("apply")
+        self.assert_ok(applied, 1)
+        self.assertIn("a file of your own here", applied.stdout)
+        self.assertEqual(self.fixture.read("src/main.rs"), "// v2\n")
+        self.assertEqual(self.recorded(self.fixture), self.fixture.baseline)
+
+        self.assert_ok(self.fixture.run("apply", "--keep", "docs/x/y"))
+        self.assertEqual(self.fixture.read("docs/x"), "ours\n")
+        self.assertEqual(self.recorded(self.fixture), target)
+        self.assert_ok(self.fixture.run("status"))
+
+        # A file upstream adds there later is reported as well.
+        self.fixture.upstream_change({"docs/x/z": "new\n"}, "add docs/x/z")
+        self.assertIn("docs/x/z — ", self.fixture.run("status").stdout)
+        self.assert_ok(self.fixture.run("apply"), 1)
+        self.assertEqual(self.recorded(self.fixture), target)
+
+    def test_a_link_in_a_replaced_directory_is_never_followed_or_removed(self):
+        self.shared(self.fixture, {"docs/x/y": "old\n"})
+        outside = self.root / "outside"
+        write(outside, {"kept": "outside\n"})
+        (self.fixture.customer / "docs/x/link").symlink_to(outside)
+        self.directory_to_file(self.fixture)
+        result = self.fixture.run("apply")
+        self.assert_ok(result, 1)
+        self.assertIn("still holds docs/x/link", result.stdout)
+        self.assertEqual((outside / "kept").read_text(encoding="utf-8"), "outside\n")
+
+    def docs(self, repo: Path) -> dict[str, str]:
+        # A temporary file the interruption left behind is swept once it is old
+        # enough (`AbandonedTemporaryTests`); it is not part of the result.
+        return {
+            path.relative_to(repo).as_posix(): path.read_text(encoding="utf-8")
+            for path in (repo / "docs").rglob("*")
+            if path.is_file() and "template-update-" not in path.name
+        }
+
+    def interrupted_apply(self, fixture: Fixture, steps: int) -> bool:
+        """Run `apply`, stopping before filesystem change `steps + 1`.
+
+        False when it finished with fewer changes than that. Any failure but
+        the injected one fails the test.
+        """
+        done = 0
+        injected = False
+
+        def limited(function):
+            def call(*args, **kwargs):
+                nonlocal done, injected
+                if done == steps:
+                    injected = True
+                    raise OSError("interrupted")
+                done += 1
+                return function(*args, **kwargs)
+
+            return call
+
+        output = io.StringIO()
+        with (
+            mock.patch.object(template_update.os, "unlink", limited(os.unlink)),
+            mock.patch.object(template_update.os, "rmdir", limited(os.rmdir)),
+            mock.patch.object(template_update.os, "rename", limited(os.rename)),
+            mock.patch.object(template_update.os, "link", limited(os.link)),
+            # Confinement support is decided on the real functions.
+            mock.patch.object(template_update, "require_confinement_support"),
+            # The throwaway upstream copy is removed through the same calls.
+            mock.patch.object(
+                template_update.tempfile,
+                "TemporaryDirectory",
+                lambda: contextlib.nullcontext(str(self.scratch())),
+            ),
+            contextlib.redirect_stdout(output),
+            contextlib.redirect_stderr(output),
+        ):
+            code = template_update.main(
+                ["--repo-root", str(fixture.customer), "apply", f"--upstream={fixture.upstream}"]
+            )
+        self.assertEqual(code != 0, injected, output.getvalue())
+        if injected:
+            self.assertIn("template update failed: interrupted", output.getvalue())
+        return injected
+
+    def scratch(self) -> Path:
+        self.count += 1
+        path = self.root / f"scratch-{self.count}"
+        path.mkdir()
+        return path
+
+    def test_an_interrupted_apply_resumes_from_every_stop_point(self):
+        for name, before, change in (
+            ("file to directory", {"docs/x": "old\n"}, self.file_to_directory),
+            (
+                "directory to file",
+                {"docs/x/y": "old\n", "docs/x/deep/z": "old\n"},
+                self.directory_to_file,
+            ),
+        ):
+            fixture = self.new_fixture()
+            baseline = self.shared(fixture, before)
+            target = change(fixture, {"src/main.rs": "// v2\n"})
+            untouched = self.root / f"untouched-{self.count}"
+            fixture.customer.rename(untouched)
+            for steps in range(self.MOST_STEPS):
+                shutil.rmtree(fixture.customer, ignore_errors=True)
+                shutil.copytree(untouched, fixture.customer)
+                interrupted = self.interrupted_apply(fixture, steps)
+                with self.subTest(name, steps=steps):
+                    if interrupted:
+                        self.assertEqual(self.recorded(fixture), baseline)
+                        self.assert_ok(fixture.run("status"))
+                        self.assert_ok(fixture.run("apply"))
+                    self.assertEqual(self.recorded(fixture), target)
+                    self.assertEqual(
+                        self.docs(fixture.customer), self.docs(fixture.upstream)
+                    )
+                    self.assertEqual(fixture.read("src/main.rs"), "// v2\n")
+                if not interrupted:
+                    break
+            else:
+                self.fail(f"{name}: still not done after {self.MOST_STEPS} changes")
+            self.assertGreaterEqual(steps, 4, name)
+
+    def test_detect_baseline_reads_an_uncommitted_swap(self):
+        for before, change in (
+            ({"docs/x": "old\n"}, self.file_to_directory),
+            ({"docs/x/y": "old\n"}, self.directory_to_file),
+        ):
+            with self.subTest(before=before):
+                fixture = self.new_fixture()
+                self.shared(fixture, before)
+                target = change(fixture)
+                self.assert_ok(fixture.run("apply"))
+                detected = fixture.run("detect-baseline")
+                self.assert_ok(detected)
+                self.assertIn(f"exact match: this tree was copied from {target}", detected.stdout)
+
+
+class PathShapeWithoutFileModeTests(PathShapeTests):
+    """The same, in a repository whose Git ignores the executable bit."""
+
+    FILE_MODE = "false"
+
+
+class UpstreamModeTests(unittest.TestCase):
+    """An upstream executable-bit change is adopted or reported, never lost (#888)."""
+
+    TOOL = ".github/scripts/tool.sh"
+
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temporary.cleanup)
+        self.fixture = Fixture(Path(self._temporary.name))
+
+    def file_mode(self, value: str) -> None:
+        git(self.fixture.customer, "config", "core.fileMode", value)
+
+    def adopt_tool(self, mode: int = 0o644) -> str:
+        write(self.fixture.upstream, {self.TOOL: "#!/bin/sh\n"})
+        (self.fixture.upstream / self.TOOL).chmod(mode)
+        target = commit(self.fixture.upstream, "add a tool")
+        result = self.fixture.run("apply")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        commit(self.fixture.customer, "adopt the tool")
+        return target
+
+    def upstream_mode(self, mode: int, files: dict[str, str] | None = None) -> str:
+        write(self.fixture.upstream, files or {})
+        (self.fixture.upstream / self.TOOL).chmod(mode)
+        return commit(self.fixture.upstream, "change the mode")
+
+    def staged_mode(self) -> str:
+        git(self.fixture.customer, "add", "-A")
+        return git(self.fixture.customer, "ls-files", "-s", self.TOOL).split()[0]
+
+    def recorded(self) -> str:
+        return json.loads(self.fixture.read(".gitforgeops/baseline.json"))["commit"]
+
+    def test_with_file_mode_the_change_is_adopted_and_staged(self):
+        self.file_mode("true")
+        self.adopt_tool()
+        for files in (None, {self.TOOL: "#!/bin/sh\n# v2\n"}):
+            with self.subTest(files=files):
+                (self.fixture.upstream / self.TOOL).chmod(0o644)
+                target = self.upstream_mode(0o755, files)
+                result = self.fixture.run("apply")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.recorded(), target)
+                self.assertEqual(self.staged_mode(), "100755")
+
+    def test_without_file_mode_the_baseline_waits_for_the_index(self):
+        self.file_mode("false")
+        baseline = self.adopt_tool()
+        for mode, flag, git_mode, files in (
+            (0o755, "+x", "100755", None),
+            (0o644, "-x", "100644", {self.TOOL: "#!/bin/sh\n# v2\n"}),
+            (0o755, "+x", "100755", {self.TOOL: "#!/bin/sh\n# v3\n"}),
+        ):
+            with self.subTest(mode=git_mode, files=files):
+                target = self.upstream_mode(mode, files)
+                command = f"git --literal-pathspecs add --chmod={flag} -- {self.TOOL}"
+
+                planned = self.fixture.run("plan", "--format", "json")
+                self.assertEqual(planned.returncode, 0, planned.stderr)
+                document = json.loads(planned.stdout)
+                self.assertEqual(document["index_updates"], [command])
+                (change,) = [
+                    entry for entry in document["changes"] if entry["path"] == self.TOOL
+                ]
+                self.assertEqual(change["action"], template_update.ADOPT)
+
+                # Repeating `apply`, or staging without the mode, is not enough.
+                for _ in range(2):
+                    result = self.fixture.run("apply")
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn(command, result.stdout)
+                    self.assertIn("Baseline NOT advanced", result.stderr)
+                    self.assertEqual(self.recorded(), baseline)
+                    self.assertNotEqual(self.staged_mode(), git_mode)
+                self.assertEqual(
+                    self.fixture.read(self.TOOL),
+                    (self.fixture.upstream / self.TOOL).read_text(encoding="utf-8"),
+                )
+
+                subprocess.run(
+                    command, shell=True, cwd=self.fixture.customer, check=True
+                )
+                result = self.fixture.run("apply")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.recorded(), target)
+                self.assertEqual(self.staged_mode(), git_mode)
+                commit(self.fixture.customer, "adopt the mode")
+                baseline = target
+
+    def test_a_new_executable_file_needs_its_mode_recorded_too(self):
+        self.file_mode("false")
+        self.fixture.upstream_change({"docs/x": "old\n"}, "add docs/x")
+        self.assertEqual(self.fixture.run("apply").returncode, 0)
+        commit(self.fixture.customer, "adopt docs/x")
+        # The hardest place for the index: below what it still calls a file.
+        (self.fixture.upstream / "docs/x").unlink()
+        write(self.fixture.upstream, {"docs/x/a tool.sh": "#!/bin/sh\n"})
+        (self.fixture.upstream / "docs/x/a tool.sh").chmod(0o755)
+        target = commit(self.fixture.upstream, "add an executable")
+        result = self.fixture.run("apply")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        command = "git --literal-pathspecs add --chmod=+x -- 'docs/x/a tool.sh'"
+        self.assertIn(command, result.stdout)
+        subprocess.run(command, shell=True, cwd=self.fixture.customer, check=True)
+        result = self.fixture.run("apply")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.recorded(), target)
+
+    def index_state(self) -> tuple[dict, subprocess.CompletedProcess]:
+        planned = json.loads(self.fixture.run("plan", "--format", "json").stdout)
+        return planned, self.fixture.run("apply")
+
+    def assert_waits(self, result: subprocess.CompletedProcess, message: str) -> None:
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Baseline NOT advanced", result.stderr)
+        self.assertIn(message, result.stdout)
+
+    def test_a_printed_command_changes_only_the_file_it_names(self):
+        self.file_mode("false")
+        write(
+            self.fixture.upstream,
+            {"docs/tool*.sh": "#!/bin/sh\n", "docs/tool-other.sh": "other\n"},
+        )
+        (self.fixture.upstream / "docs/tool*.sh").chmod(0o755)
+        target = commit(self.fixture.upstream, "a name that is also a pattern")
+        write(self.fixture.customer, {"docs/tool-local.sh": "ours\n"})
+        document, applied = self.index_state()
+        self.assert_waits(applied, "")
+        (command,) = document["index_updates"]
+        subprocess.run(command, shell=True, cwd=self.fixture.customer, check=True)
+        staged = git(self.fixture.customer, "diff", "--cached", "--name-only")
+        self.assertEqual(staged.split("\n"), ["docs/tool*.sh", ""])
+        self.assertEqual(self.fixture.run("apply").returncode, 0)
+        self.assertEqual(self.recorded(), target)
+
+    def test_a_file_missing_from_the_index_is_its_own_case(self):
+        # Without an entry nothing records the target's mode, even when that
+        # is the ordinary one.
+        self.file_mode("false")
+        baseline = self.adopt_executable()
+        git(self.fixture.customer, "rm", "--cached", "--quiet", self.TOOL)
+        target = self.upstream_mode(0o644)
+        document, applied = self.index_state()
+        self.assert_waits(applied, "it is not in Git's index yet")
+        self.assertEqual(self.recorded(), baseline)
+        (command,) = document["index_updates"]
+        self.assertIn("--chmod=-x", command)
+        subprocess.run(command, shell=True, cwd=self.fixture.customer, check=True)
+        self.assertEqual(self.fixture.run("apply").returncode, 0)
+        self.assertEqual(self.recorded(), target)
+
+    def adopt_executable(self) -> str:
+        """The tool at mode 100755 on both sides and in the index."""
+        write(self.fixture.upstream, {self.TOOL: "#!/bin/sh\n"})
+        (self.fixture.upstream / self.TOOL).chmod(0o755)
+        target = commit(self.fixture.upstream, "add an executable tool")
+        self.assertEqual(self.fixture.run("apply").returncode, 1)
+        git(self.fixture.customer, "add", "--chmod=+x", self.TOOL)
+        self.assertEqual(self.fixture.run("apply").returncode, 0)
+        commit(self.fixture.customer, "adopt the tool")
+        return target
+
+    def test_a_staged_edit_is_never_replaced_by_a_printed_command(self):
+        self.file_mode("false")
+        baseline = self.adopt_tool()
+        target = self.upstream_mode(0o755)
+        write(self.fixture.customer, {self.TOOL: "staged edit\n"})
+        git(self.fixture.customer, "add", self.TOOL)
+        write(self.fixture.customer, {self.TOOL: "#!/bin/sh\n"})
+        document, applied = self.index_state()
+        self.assert_waits(applied, "holds a staged edit")
+        self.assertEqual(document["index_updates"], [])
+        self.assertEqual(document["index_staged"], [self.TOOL])
+        self.assertNotIn("--chmod", applied.stdout)
+        detected = self.fixture.run("detect-baseline")
+        self.assertNotIn("--chmod", detected.stdout)
+        self.assertEqual(self.recorded(), baseline)
+        self.assertEqual(git(self.fixture.customer, "show", f":{self.TOOL}"), "staged edit\n")
+
+        # Once it is committed the command loses nothing.
+        git(self.fixture.customer, "commit", "--quiet", "-m", "the edit")
+        (command,) = self.index_state()[0]["index_updates"]
+        subprocess.run(command, shell=True, cwd=self.fixture.customer, check=True)
+        self.assertEqual(self.fixture.run("apply").returncode, 0)
+        self.assertEqual(self.recorded(), target)
+
+    def test_an_unfinished_merge_is_its_own_case(self):
+        self.file_mode("false")
+        baseline = self.adopt_executable()
+        blob = git(self.fixture.customer, "rev-parse", f":{self.TOOL}").strip()
+        git(self.fixture.customer, "rm", "--cached", "--quiet", self.TOOL)
+        stages = "".join(
+            f"100755 {blob} {stage}\t{self.TOOL}\n" for stage in (1, 2, 3)
+        )
+        subprocess.run(
+            ["git", "update-index", "--index-info"],
+            cwd=self.fixture.customer,
+            input=stages,
+            text=True,
+            check=True,
+        )
+        self.upstream_mode(0o644)
+        document, applied = self.index_state()
+        self.assert_waits(applied, "Git's index holds an unfinished merge of it")
+        # `git add` would settle the merge as a side effect, so it is not offered.
+        self.assertEqual(document["index_updates"], [])
+        self.assertEqual(document["index_unmerged"], [self.TOOL])
+        self.assertNotIn("--chmod", applied.stdout)
+        self.assertEqual(self.recorded(), baseline)
+
+    def test_a_new_executable_the_ignore_rules_cover_can_be_staged_on_purpose(self):
+        self.file_mode("false")
+        self.fixture.customer_change({".git/info/exclude": "*.sh\n", "docs/own": "x\n"})
+        write(self.fixture.upstream, {self.TOOL: "#!/bin/sh\n"})
+        (self.fixture.upstream / self.TOOL).chmod(0o755)
+        target = commit(self.fixture.upstream, "add a tool")
+        document, applied = self.index_state()
+        self.assert_waits(applied, "your ignore rules cover it")
+        (command,) = document["index_updates"]
+        self.assertIn(" add --force --chmod=+x -- ", command)
+        subprocess.run(command, shell=True, cwd=self.fixture.customer, check=True)
+        self.assertEqual(self.fixture.run("apply").returncode, 0)
+        self.assertEqual(self.recorded(), target)
+
+    def test_local_noise_is_still_ignored_without_file_mode(self):
+        self.file_mode("false")
+        self.adopt_tool()
+        # Neither the work tree's bit nor an older mode in the index matters
+        # to an update that does not change the mode.
+        (self.fixture.customer / self.TOOL).chmod(0o755)
+        self.assertNotIn("Preserved local edits", self.fixture.run("status").stdout)
+        git(self.fixture.customer, "update-index", "--chmod=+x", self.TOOL)
+        target = self.fixture.upstream_change({self.TOOL: "#!/bin/sh\n# v2\n"}, "v2")
+        result = self.fixture.run("apply")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.recorded(), target)
+
+    def test_a_kept_file_reports_the_mode_it_did_not_take(self):
+        for value in ("true", "false"):
+            with self.subTest(file_mode=value):
+                self.file_mode(value)
+                (self.fixture.upstream / "src/main.rs").chmod(0o644)
+                self.fixture.upstream_change({"src/main.rs": f"// {value}\n"}, "base")
+                self.assertEqual(self.fixture.run("apply").returncode, 0)
+                self.fixture.customer_change({"src/main.rs": "// ours\n"})
+                (self.fixture.upstream / "src/main.rs").chmod(0o755)
+                self.fixture.upstream_change({"src/main.rs": f"// {value} 2\n"}, "v2")
+                for arguments in (("apply",), ("apply", "--keep", "src/main.rs")):
+                    result = self.fixture.run(*arguments)
+                    self.assertIn("upstream also made it executable", result.stdout)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                write(self.fixture.customer, {"src/main.rs": f"// {value} 2\n"})
+                commit(self.fixture.customer, "take the contents after all")
+
+    def test_detect_baseline_reports_modes_its_match_does_not_count(self):
+        self.adopt_tool()
+        self.upstream_mode(0o755)
+        for value, command in (
+            ("true", f"chmod +x -- {self.TOOL}"),
+            ("false", f"git --literal-pathspecs add --chmod=+x -- {self.TOOL}"),
+        ):
+            with self.subTest(file_mode=value):
+                self.file_mode(value)
+                result = self.fixture.run("detect-baseline")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("1 file(s) differ", result.stdout)
+                self.assertIn(command, result.stdout)
+
+    def test_outside_git_the_executable_bit_itself_counts(self):
+        self.adopt_tool()
+        shutil.rmtree(self.fixture.customer / ".git")
+        home = Path(self._temporary.name) / "home"
+        write(home, {"config": "[core]\n\tfileMode = false\n"})
+        target = self.upstream_mode(0o755)
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(home / "config")}):
+            result = self.fixture.run("apply")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.fixture.customer / self.TOOL).stat().st_mode & 0o100)
+        self.assertEqual(self.recorded(), target)
+
+
+def ignores_case(directory: Path) -> bool:
+    (directory / "case-probe").touch()
+    try:
+        return (directory / "CASE-PROBE").exists()
+    finally:
+        (directory / "case-probe").unlink()
+
+
+class CaseAliasTests(unittest.TestCase):
+    """Two names that are one file here stop the update before it starts."""
+
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temporary.cleanup)
+        self.root = Path(self._temporary.name)
+        self.ignores_case = ignores_case(self.root)
+        self.fixture = Fixture(self.root)
+
+    def upstream_tree(self, files: dict[str, str], remove: tuple[str, ...] = ()) -> str:
+        """Commit to upstream through the index, which keeps every spelling."""
+        upstream = self.fixture.upstream
+        git(upstream, "config", "core.ignoreCase", "false")
+        for path in remove:
+            git(upstream, "rm", "--cached", "--quiet", "--", path)
+        for path, content in files.items():
+            blob = subprocess.run(
+                ["git", "hash-object", "-w", "--stdin"],
+                cwd=upstream,
+                input=content,
+                text=True,
+                capture_output=True,
+                check=True,
+            ).stdout.strip()
+            git(upstream, "update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
+        git(upstream, "commit", "--quiet", "-m", "upstream")
+        return git(upstream, "rev-parse", "HEAD").strip()
+
+    def shared(self, files: dict[str, str]) -> str:
+        baseline = self.upstream_tree(files)
+        write(self.fixture.customer, files)
+        template_update.Baseline(str(self.fixture.upstream), "main", baseline).write(
+            self.fixture.customer
+        )
+        commit(self.fixture.customer, "shared")
+        return baseline
+
+    def contents(self) -> dict[str, bytes]:
+        return {
+            path.relative_to(self.fixture.customer).as_posix(): path.read_bytes()
+            for path in self.fixture.customer.rglob("*")
+            if path.is_file() and ".git" not in path.relative_to(self.fixture.customer).parts
+        }
+
+    def recorded(self) -> str:
+        return json.loads(self.fixture.read(".gitforgeops/baseline.json"))["commit"]
+
+    def assert_refused(self, *names: str) -> None:
+        before = self.contents()
+        for command in ("status", "plan", "apply"):
+            result = self.fixture.run(command)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("one and the same name", result.stderr)
+            for name in names:
+                self.assertIn(name, result.stderr)
+        self.assertEqual(self.contents(), before)
+
+    def assert_adopted(self, target: str, files: dict[str, str]) -> None:
+        result = self.fixture.run("apply")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.recorded(), target)
+        contents = self.contents()
+        for path, content in files.items():
+            self.assertEqual(contents[path], content.encode("utf-8"))
+
+    def test_two_spellings_upstream(self):
+        # Without the check, `docs/X/y` passes for adopted because `docs/x/y`
+        # is found in its place, and is then removed as `docs/x/y`.
+        baseline = self.shared({"docs/x/y": "same\n"})
+        after = {"docs/x": "file\n", "docs/X/y": "same\n"}
+        target = self.upstream_tree(after, remove=("docs/x/y",))
+        if self.ignores_case:
+            self.assert_refused("docs/x", "docs/X")
+            self.assertEqual(self.recorded(), baseline)
+        else:
+            self.assert_adopted(target, after)
+
+    def test_two_new_spellings_upstream(self):
+        after = {"docs/new/Read": "one\n", "docs/new/read": "two\n"}
+        target = self.upstream_tree(after)
+        if self.ignores_case:
+            self.assert_refused("docs/new/Read", "docs/new/read")
+        else:
+            self.assert_adopted(target, after)
+
+    def test_a_file_of_ones_own_under_another_spelling(self):
+        write(self.fixture.customer, {"docs/Guide/own.md": "ours\n"})
+        after = {"docs/guide/new.md": "new\n"}
+        target = self.upstream_tree(after)
+        if self.ignores_case:
+            self.assert_refused("docs/guide", "docs/Guide")
+            # What the message says to do is enough.
+            os.rename(
+                self.fixture.customer / "docs/Guide", self.fixture.customer / "docs/guide"
+            )
+        self.assert_adopted(target, after)
+
+    def test_a_rename_that_changes_only_case(self):
+        self.shared({"docs/Guide.md": "one\n", "docs/Old/gone.md": "two\n"})
+        after = {"docs/guide.md": "one\n", "docs/old/kept.md": "three\n"}
+        target = self.upstream_tree(after, remove=("docs/Guide.md", "docs/Old/gone.md"))
+        if self.ignores_case:
+            docs = self.fixture.customer / "docs"
+            self.assert_refused("docs/Guide.md", "docs/guide.md")
+            os.rename(docs / "Guide.md", docs / "guide.md")
+            self.assert_refused("docs/Old", "docs/old")
+            # The rename takes along a file upstream removed. It is reported,
+            # not left behind without a word.
+            os.rename(docs / "Old", docs / "old")
+            self.assert_refused("docs/Old/gone.md", "docs/old/gone.md")
+            (docs / "old/gone.md").unlink()
+        self.assert_adopted(target, after)
+        self.assertNotIn("docs/Guide.md", self.contents())
+        self.assertNotIn("docs/Old/gone.md", self.contents())
+
+    def test_a_file_that_becomes_a_directory_with_another_case(self):
+        self.shared({"docs/x": "old\n"})
+        self.fixture.customer_change({"README.md": "ours\n"})
+        target = self.upstream_tree(
+            {"docs/X/y": "new\n", "README.md": "theirs\n"}, remove=("docs/x",)
+        )
+        if self.ignores_case:
+            self.assert_refused("docs/x", "docs/X")
+            # A file of that spelling is still in the way.
+            os.rename(self.fixture.customer / "docs/x", self.fixture.customer / "docs/X")
+            self.assert_refused("docs/x", "docs/X")
+            (self.fixture.customer / "docs/X").unlink()
+        stopped = self.fixture.run("apply")
+        self.assertEqual(stopped.returncode, 1, stopped.stdout + stopped.stderr)
+        self.assertIn("CONFLICTS (1)", stopped.stdout)
+        self.assertEqual(self.fixture.read("docs/X/y"), "new\n")
+        finished = self.fixture.run("apply", "--keep", "README.md")
+        self.assertEqual(finished.returncode, 0, finished.stdout + finished.stderr)
+        self.assertEqual(self.recorded(), target)
+
+    def test_the_answer_of_the_file_system_decides(self):
+        # Both answers on every platform, whatever the one it runs on gives.
+        entry = template_update.TreeEntry("100644", "blob", "0" * 40)
+        tree = {"docs/new/a": entry, "docs/new/A": entry}
+        for answer in (True, False):
+            with (
+                self.subTest(ignores_case=answer),
+                mock.patch.object(
+                    template_update._DiskNames, "ignores_case", return_value=answer
+                ),
+                self.assertRaisesRegex(template_update.UpdateError, "docs/new/A and docs/new/a")
+                if answer
+                else contextlib.nullcontext(),
+            ):
+                template_update._refuse_aliases(self.fixture.customer, {}, tree)
+        self.assertEqual(
+            template_update._DiskNames(self.fixture.customer).ignores_case("docs/none/here"),
+            self.ignores_case,
+        )
+
+
+class ConcurrentEditTests(unittest.TestCase):
+    """What changed since the plan was computed is never removed or replaced."""
+
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temporary.cleanup)
+        self.fixture = Fixture(Path(self._temporary.name))
+        self.customer = self.fixture.customer
+
+    def apply(self, *patches) -> tuple[int, str]:
+        output = io.StringIO()
+        with (
+            contextlib.ExitStack() as stack,
+            contextlib.redirect_stdout(output),
+            contextlib.redirect_stderr(output),
+        ):
+            for patch in patches:
+                stack.enter_context(patch)
+            code = template_update.main(
+                [
+                    "--repo-root",
+                    str(self.customer),
+                    "apply",
+                    f"--upstream={self.fixture.upstream}",
+                ]
+            )
+        return code, output.getvalue()
+
+    def edit_before(self, function: str, relative: str, edit, *, call: int = 1):
+        """Patch `function` to run `edit` before its `call`th use for `relative`."""
+        real = getattr(template_update, function)
+        calls = 0
+
+        def patched(*args, **kwargs):
+            nonlocal calls
+            if relative in args:
+                calls += 1
+                if calls == call:
+                    edit()
+            return real(*args, **kwargs)
+
+        return mock.patch.object(template_update, function, patched)
+
+    def assert_stopped(self, result: tuple[int, str], message: str) -> None:
+        code, output = result
+        self.assertEqual(code, 1, output)
+        self.assertIn(message, output)
+        self.assertIn("continue with:", output)
+        self.assertEqual(
+            json.loads(self.fixture.read(".gitforgeops/baseline.json"))["commit"],
+            self.fixture.baseline,
+        )
+        self.assertEqual(list(self.customer.rglob("*template-update-*")), [])
+
+    def change_upstream(self) -> None:
+        (self.fixture.upstream / "src/apply/api_target.rs").unlink()
+        self.fixture.upstream_change(
+            {"src/main.rs": "// v2\n", "docs/new.md": "new\n"}, "v2"
+        )
+
+    def edits(self):
+        def text(path: Path):
+            return lambda: path.write_text("ours\n", encoding="utf-8")
+
+        return (
+            ("removed upstream", "src/apply/api_target.rs", "changed", text),
+            ("replaced upstream", "src/main.rs", "changed", text),
+            ("added upstream", "docs/new.md", "appeared", text),
+            ("mode", "src/main.rs", "changed", lambda path: lambda: path.chmod(0o755)),
+        )
+
+    def test_an_edit_before_the_first_change_changes_nothing(self):
+        self.change_upstream()
+        for name, relative, what, make in self.edits():
+            with self.subTest(name):
+                path = self.customer / relative
+                edit = make(path)
+                snapshot: dict[Path, bytes] = {}
+
+                def remember():
+                    edit()
+                    snapshot.update(
+                        (item, item.read_bytes())
+                        for item in self.customer.rglob("*")
+                        if item.is_file()
+                    )
+
+                result = self.apply(
+                    self.edit_before("_require_plan_still_holds", self.customer, remember)
+                )
+                self.assert_stopped(result, f"{relative} {what} while")
+                self.assertIn("No file was changed", result[1])
+                self.assertEqual(
+                    snapshot,
+                    {
+                        item: item.read_bytes()
+                        for item in self.customer.rglob("*")
+                        if item.is_file()
+                    },
+                )
+                git(self.customer, "checkout", "--quiet", ".")
+                git(self.customer, "clean", "-fdq")
+
+    def test_an_edit_directly_before_a_change_survives_it(self):
+        self.change_upstream()
+        for name, relative, what, make in self.edits():
+            with self.subTest(name):
+                path = self.customer / relative
+                result = self.apply(
+                    self.edit_before("_require_planned", relative, make(path))
+                )
+                self.assert_stopped(result, f"{relative} {what} while")
+                if name == "mode":
+                    self.assertTrue(path.stat().st_mode & 0o100)
+                else:
+                    self.assertEqual(path.read_text(encoding="utf-8"), "ours\n")
+                git(self.customer, "checkout", "--quiet", ".")
+                git(self.customer, "clean", "-fdq")
+
+    def test_a_destination_that_appears_after_the_last_check_survives(self):
+        self.change_upstream()
+        path = self.customer / "docs/new.md"
+        real = os.link
+
+        def link(source, name, **kwargs):
+            if name == "new.md":
+                path.write_text("ours\n", encoding="utf-8")
+            return real(source, name, **kwargs)
+
+        result = self.apply(
+            mock.patch.object(template_update.os, "link", link),
+            mock.patch.object(template_update, "require_confinement_support"),
+        )
+        self.assert_stopped(result, "docs/new.md appeared while")
+        self.assertEqual(path.read_text(encoding="utf-8"), "ours\n")
+
+    def test_a_file_system_without_hard_links_still_takes_new_files(self):
+        self.change_upstream()
+        code, output = self.apply(
+            mock.patch.object(
+                template_update.os, "link", side_effect=OSError(errno.ENOTSUP, "no links")
+            ),
+            mock.patch.object(template_update, "require_confinement_support"),
+        )
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.fixture.read("docs/new.md"), "new\n")
+
+    def test_an_edited_baseline_record_is_not_replaced(self):
+        self.fixture.upstream_change({"src/main.rs": "// v2\n"}, "v2")
+        path = ".gitforgeops/baseline.json"
+        edited = self.fixture.read(path).replace("main", "stable")
+        code, output = self.apply(
+            self.edit_before("_require_planned", path, lambda: write(self.customer, {path: edited}))
+        )
+        self.assertEqual(code, 1, output)
+        self.assertEqual(self.fixture.read(path), edited)
+
+        self.assertIn("continue with:", output)
+        self.assertIn("1 path(s) were already updated: src/main.rs", output)
+
+    def test_an_index_that_changes_during_the_update_holds_the_baseline(self):
+        tool = "docs/tool.sh"
+        customer, upstream = self.customer, self.fixture.upstream
+        git(customer, "config", "core.fileMode", "false")
+        self.fixture.upstream_change({tool: "#!/bin/sh\n"}, "tool")
+        self.assertEqual(self.apply()[0], 0)
+        commit(customer, "adopt the tool")
+        self.fixture.baseline = git(upstream, "rev-parse", "HEAD").strip()
+        (upstream / tool).chmod(0o755)
+        commit(upstream, "executable")
+        git(customer, "update-index", "--chmod=+x", tool)
+        result = self.apply(
+            self.edit_before(
+                "_require_plan_still_holds",
+                customer,
+                lambda: git(customer, "update-index", "--chmod=-x", tool),
+            )
+        )
+        self.assert_stopped(result, f"stopped recording that {tool} is executable")
+        git(customer, "update-index", "--chmod=+x", tool)
+        self.assertEqual(self.apply()[0], 0)
+
+    def test_a_failure_while_preparing_changes_nothing(self):
+        # A name near the limit: its temporary must not be longer than it is.
+        name = "docs/" + "n" * 230
+        self.fixture.upstream_change({f"{name}/y": "old\n"}, "directory")
+        self.assertEqual(self.apply()[0], 0)
+        commit(self.customer, "adopt it")
+        self.fixture.baseline = git(self.fixture.upstream, "rev-parse", "HEAD").strip()
+        shutil.rmtree(self.fixture.upstream / name)
+        self.fixture.upstream_change({name: "file\n", "src/main.rs": "// v2\n"}, "file")
+
+        def full(_descriptor):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        result = self.apply(mock.patch.object(template_update.os, "fsync", full))
+        self.assert_stopped(result, "No file was changed")
+        self.assertEqual(self.fixture.read(f"{name}/y"), "old\n")
+
+        code, output = self.apply()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.fixture.read(name), "file\n")
+
+
+class ResumeCommandTests(unittest.TestCase):
+    """The command an unfinished `apply` prints finishes that very update."""
+
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temporary.cleanup)
+        self.fixture = Fixture(Path(self._temporary.name))
+
+    def test_it_continues_after_the_branch_moved(self):
+        fixture = self.fixture
+        fixture.customer_change({"src/main.rs": "ours\n", "README.md": "ours\n"})
+        target = fixture.upstream_change(
+            {"src/main.rs": "// v2\n", "README.md": "v2\n", "docs/new.md": "new\n"}, "v2"
+        )
+        # `docs/new.md` is adopted now and gone from the branch afterwards. A
+        # run against the branch has nothing to compare it with.
+        stopped = fixture.run("apply", "--to", "main", "--keep", "README.md")
+        self.assertEqual(stopped.returncode, 1, stopped.stdout + stopped.stderr)
+        self.assertIn("pass `--to main` at your next update", stopped.stderr)
+        (command,) = {
+            line.strip() for line in stopped.stdout.splitlines() if " apply --upstream " in line
+        }
+        words = shlex.split(command)
+        self.assertEqual(words[words.index("--to") + 1], target)
+        self.assertEqual(words[words.index("--upstream") + 1], str(fixture.upstream))
+        self.assertEqual(words[-2:], ["--keep", "README.md"])
+
+        (fixture.upstream / "docs/new.md").unlink()
+        fixture.upstream_change({}, "gone again")
+        # As it was printed, from the directory the first run was started in.
+        finished = subprocess.run(
+            f"{command} --keep src/main.rs",
+            shell=True,
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(finished.returncode, 0, finished.stdout + finished.stderr)
+        self.assertEqual(
+            json.loads(fixture.read(".gitforgeops/baseline.json"))["commit"], target
+        )
+        self.assertIn("docs/new.md", fixture.run("plan", "--to", "main").stdout)
+
+    def test_it_does_not_print_a_password(self):
+        command = template_update._resume_command(
+            Path("."), "https://user:secret@example.invalid/x.git", "0" * 40, ["a b"]
+        )
+        self.assertNotIn("secret", command)
+        self.assertIn("https://CREDENTIALS@example.invalid/x.git", command)
+        self.assertTrue(command.endswith("--keep 'a b'"))
+        self.assertNotIn("--repo-root", command)
+
+
+class RecordedTargetTests(unittest.TestCase):
+    """After adopting a tag, a bare check compares with that tag (#883)."""
+
+    def test_a_check_against_a_recorded_tag_says_it_cannot_see_newer_changes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            fixture = Fixture(Path(temporary))
+            fixture.upstream_change({"src/main.rs": "// v2\n"}, "v2")
+            git(fixture.upstream, "tag", "v2")
+            applied = fixture.run("apply", "--to", "v2")
+            self.assertEqual(applied.returncode, 0, applied.stderr)
+            self.assertNotIn("note:", applied.stderr)
+            fixture.upstream_change({"README.md": "# newer\n"}, "newer")
+
+            bare = fixture.run("status")
+            self.assertEqual(bare.returncode, 0, bare.stderr)
+            self.assertIn("Nothing to adopt", bare.stdout)
+            self.assertIn("note: comparing with v2, the fixed revision", bare.stderr)
+            self.assertIn("pass --to main", bare.stderr)
+
+            monitored = fixture.run("status", "--to", "main")
+            self.assertEqual(monitored.returncode, 0, monitored.stderr)
+            self.assertIn("1 to adopt", monitored.stdout)
+            self.assertNotIn("note:", monitored.stderr)
+
+            # No answer is a failure, not an empty report.
+            self.assertEqual(fixture.run("status", "--to", "not-a-tag").returncode, 1)
+
+    def test_a_recorded_branch_needs_no_note(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            result = Fixture(Path(temporary)).run("status")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("note:", result.stderr)
 
 
 class RepositoryContractTests(unittest.TestCase):
