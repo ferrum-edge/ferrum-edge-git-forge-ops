@@ -182,13 +182,20 @@ policy, environments, secrets, variables and labels must all be recreated.
 [Quickstart](docs/quickstart.md) walks one gateway, one namespace and one
 environment through to a first apply and authenticated traffic.
 
+The steps take an empty repository to a first production apply with **one**
+deployment environment in shared mode, the smallest setup that deploys. Follow
+them in order: a secret can be set only in an environment that exists, and
+`main` accepts only pull requests once step 5 has run. Add staging afterwards,
+with [Add staging in front of production](#add-staging-in-front-of-production).
+
 1. **Create the repository** from the template (or follow the
    [immutable release instructions](release/README.md#adopt-the-immutable-sourcetemplate-revision)
-   to adopt the exact supported revision):
+   to adopt the exact supported revision), and work in the clone:
 
    ```bash
    gh repo create acme/gateway-config \
-     --template ferrum-edge/ferrum-edge-git-forge-ops --private
+     --template ferrum-edge/ferrum-edge-git-forge-ops --private --clone
+   cd gateway-config
    ```
 
    Prefer a template copy over a fork: fork PRs target upstream by default,
@@ -202,73 +209,80 @@ environment through to a first apply and authenticated traffic.
 
 3. **Name your maintainers in `.github/CODEOWNERS`.** Replace every
    `@jeremyjpj0916` with your own handles, using the same set on every line.
+   Push it to `main` now, or include it in the pull request of step 11.
 
    ```bash
    sed -i '' 's/@jeremyjpj0916/@acme-platform-lead/g' .github/CODEOWNERS   # macOS; drop '' on Linux
    ```
 
-4. **Apply the launch controls.** The bootstrap script writes the Actions
-   allowlist and read-only token default, secret scanning and push protection,
-   private vulnerability reporting, Dependabot, the `main` and `release-tags`
-   rulesets, the `gitforgeops/policy-override` and `gitforgeops/state-override`
-   labels, the `settings-audit` environment, and your deployment environments.
-   Without `--apply` it only prints the plan.
+4. **Create the state-writer GitHub App.** Apply and rotate commit
+   `.state/<env>.json` to a protected `main` with a short-lived App token.
+   Create an App with **Contents: read and write** as its only write
+   permission and no webhook, install it on this repository only, note its
+   numeric App ID and generate a private key.
+
+5. **Apply the launch controls and create the `production` environment.** The
+   bootstrap script writes the Actions allowlist and read-only token default,
+   secret scanning and push protection, private vulnerability reporting,
+   Dependabot, the `main` and `release-tags` rulesets, the
+   `gitforgeops/policy-override` and `gitforgeops/state-override` labels, the
+   `GITFORGEOPS_STATE_APP_ID` variable, the `settings-audit` environment, and
+   each deployment environment you name. Without `--apply` it only prints the
+   plan.
 
    ```bash
    export GH_TOKEN=$(gh auth token)          # an account with admin on the repo
-   python3 .github/scripts/bootstrap_repo_settings.py --repo acme/gateway-config
-   python3 .github/scripts/bootstrap_repo_settings.py --repo acme/gateway-config --apply
+   python3 .github/scripts/bootstrap_repo_settings.py --repo acme/gateway-config \
+     --state-writer-app-id 123456 --environment production --reviewer SECOND-MAINTAINER
+   python3 .github/scripts/bootstrap_repo_settings.py --repo acme/gateway-config \
+     --state-writer-app-id 123456 --environment production --reviewer SECOND-MAINTAINER --apply
    ```
 
-   Re-run it after steps 5 and 6 with
-   `--state-writer-app-id <id> --reviewer <login> --reviewer-team <org/team>`.
-   It never reads or prints a secret value; it ends by listing the
-   `gh secret set` commands left for you.
+   - `--environment` is needed here because `.gitforgeops/config.yaml`, where
+     the script otherwise finds the environments, does not exist yet. Without
+     either, it creates no deployment environment and says
+     `No environments were resolved`.
+   - `--reviewer <login>` (or `--reviewer-team <org/team>`) is the environment's
+     required reviewer; without one the environment step is `BLOCKED`. The
+     reviewer needs read access to the repository. Environments use
+     `prevent_self_review`, so **the person who merged cannot approve the
+     apply**: name somebody else. See
+     [Quickstart: decide who approves what](docs/quickstart.md#decide-who-approves-what).
+   - `--state-writer-app-id` makes the App the `main` ruleset's only bypass.
+     Without it, the bootstrap falls back to the Repository Admin role in
+     `pull_request` mode, which the settings audit reports as a violation. The
+     ruleset requires a pull request but no approving review, so a solo
+     maintainer can merge their own PR.
 
-5. **Create the state-writer GitHub App.** Apply and rotate commit
-   `.state/<env>.json` to a protected `main` with a short-lived App token.
-   Create an App with **Contents: read and write** as its only write
-   permission, no webhook, installed on this repository only. Then:
-
-   ```bash
-   gh variable set GITFORGEOPS_STATE_APP_ID --repo acme/gateway-config --body 123456
-   gh secret set GITFORGEOPS_STATE_APP_PRIVATE_KEY --repo acme/gateway-config \
-     --env production < app-private-key.pem        # repeat per environment
-   ```
-
-   Passing `--state-writer-app-id` to the bootstrap makes the App the `main`
-   ruleset's only bypass. Without it, the bootstrap falls back to the
-   Repository Admin role in `pull_request` mode, which the settings audit
-   reports as a violation. The ruleset requires a pull request but no approving
-   review, so a solo maintainer can merge their own PR. Environment approvals
-   are separate and use `prevent_self_review`, so **the person who merged
-   cannot approve the apply**; see
-   [Quickstart: decide who approves what](docs/quickstart.md#decide-who-approves-what).
-
-6. **Declare your environments** in `.gitforgeops/config.yaml` (see
-   [Repo configuration](#repo-configuration-gitforgeopsconfigyaml)):
-
-   ```bash
-   cp .gitforgeops/config.example.yaml .gitforgeops/config.yaml
-   ```
-
-7. **Create one GitHub Environment per entry**, each with a required
-   reviewer, prevent self-review, and deployment limited to the exact default
-   branch (a custom rule, not the "protected branches" option; see
+   The environment gets the required reviewer, prevent self-review, and
+   deployment limited to the exact default branch (a custom rule, not the
+   "protected branches" option; see
    [launch controls §3](docs/github-launch-controls.md#3-protect-every-deployment-environment)).
-   Re-running the bootstrap with `--reviewer`/`--reviewer-team` does this.
+   Confirm that it exists before you go on:
+
+   ```bash
+   gh api repos/acme/gateway-config/environments/production --jq .name    # production
+   ```
+
    Delete every other environment except `settings-audit`, including a
    `default` one GitHub may create: the audit holds every environment to these
-   rules.
+   rules. The script never reads or prints a secret value; it ends by listing
+   the `gh secret set` commands left for you.
 
-8. **Add the environment secrets:**
+6. **Add the environment secrets** to `production`:
+
+   ```bash
+   gh secret set FERRUM_GATEWAY_URL --repo acme/gateway-config --env production
+   gh secret set GITFORGEOPS_STATE_APP_PRIVATE_KEY --repo acme/gateway-config \
+     --env production < app-private-key.pem        # and so on for each secret
+   ```
 
    | Secret | Required | Notes |
    |---|---|---|
    | `FERRUM_GATEWAY_URL` | api mode | Must be `https://`. |
    | `FERRUM_ADMIN_JWT_SECRET` | api mode | HS256 key, at least 32 characters. |
    | `FERRUM_ADMIN_JWT_VIEWER_SECRET` | api-mode drift monitoring | The gateway's viewer-capped key (Ferrum Edge v0.9.9+). The bundled drift-check workflow binds only this key, so scheduled monitoring fails authentication without it. Set it in the environment the check binds: `<env>` while monitoring is approval-gated, or only `<env>-monitor` with `monitoring.unattended: true` (see [Scheduled monitoring](docs/reference.md#scheduled-monitoring)); other workflows do not bind it. When set locally, `diff` reads `GET /config/export` with it instead of `GET /backup` with the admin key. See [Reading with a viewer-capped credential](#reading-with-a-viewer-capped-credential). |
-   | `GITFORGEOPS_STATE_APP_PRIVATE_KEY` | yes | From step 5. |
+   | `GITFORGEOPS_STATE_APP_PRIVATE_KEY` | yes | The private key from step 4. |
    | `FERRUM_GH_PROVISIONER_TOKEN` | credential broker | App installation token, or fine-grained PAT with `Secrets: write` + `Environments: write`. |
    | `FERRUM_ADMIN_JWT_ISSUER` / `_ROLE` / `_AUDIENCE` / `_TTL_SECS` | optional | Defaults `ferrum-edge`, `admin`, none, `3600`. If set, must match the gateway or every call is `401`. |
    | `FERRUM_GATEWAY_CA_CERT`, `FERRUM_GATEWAY_CLIENT_CERT`, `FERRUM_GATEWAY_CLIENT_KEY` | optional | Base64 PEM; mTLS needs both cert and key. |
@@ -285,22 +299,44 @@ environment through to a first apply and authenticated traffic.
    `gh variable set FERRUM_VERIFY_PROBE_CONSUMERS --env staging --body ferrum/orders-probe`.
    See [Probe credentials](docs/promotion.md#probe-credentials).
 
+7. **Add `SETTINGS_AUDIT_TOKEN`** (a token with **Administration: read** only;
+   add **Secrets: read** and **Environments: read** if this repository
+   publishes its own image, see
+   [Publishing your own image](#publishing-your-own-image))
+   to the `settings-audit` environment, never as a repository secret. The
+   environment has no reviewer, because it deploys nothing, and is limited to
+   the exact default branch.
+
+   ```bash
+   gh secret set SETTINGS_AUDIT_TOKEN --repo acme/gateway-config --env settings-audit
+   ```
+
+8. **Declare the environment** in `.gitforgeops/config.yaml`, on a branch. The
+   name must equal the GitHub Environment from step 5:
+
+   ```yaml
+   version: 1
+
+   environments:
+     production:
+       overlay: production          # -> overlays/production/, which must exist
+       apply_strategy: incremental
+       ownership:
+         mode: shared
+
+   default_environment: production
+   ```
+
+   Do not copy `.gitforgeops/config.example.yaml` for a first apply. It shows
+   a staged setup whose production is blocked until staging passes traffic
+   checks, and prunes what the repository does not declare; see
+   [Add staging in front of production](#add-staging-in-front-of-production)
+   and [Repo configuration](#repo-configuration-gitforgeopsconfigyaml).
+
 9. **Optionally add `.gitforgeops/policies.yaml`** from
    `policies.example.yaml`. See [Policy framework](#policy-framework-gitforgeopspoliciesyaml).
 
-10. **Add `SETTINGS_AUDIT_TOKEN`** (a token with **Administration: read** only;
-    add **Secrets: read** and **Environments: read** if this repository
-    publishes its own image, see
-    [Publishing your own image](#publishing-your-own-image))
-    to the `settings-audit` environment, never as a repository secret. The
-    environment has no reviewer, because it deploys nothing, and is limited to
-    the exact default branch.
-
-    ```bash
-    gh secret set SETTINGS_AUDIT_TOKEN --repo acme/gateway-config --env settings-audit
-    ```
-
-11. **Know the validator pin.** Every workflow installs exactly the Ferrum
+10. **Know the validator pin.** Every workflow installs exactly the Ferrum
     Edge release `release/baseline.json` pins (`validator.version`), and only
     when its SHA-256 matches both that record and
     `.github/ferrum-edge-checksums.txt`. A new upstream release changes
@@ -309,17 +345,59 @@ environment through to a first apply and authenticated traffic.
     pairing through a [template update](docs/template-updates.md). See
     [Validator pinning](#validator-pinning).
 
-12. **Add resources and open a pull request.** Files go under
+11. **Add resources and open a pull request** with the configuration from
+    step 8, so the first merge applies both. Files go under
     `resources/<namespace>/{proxies,consumers,upstreams,plugins,mesh}/`, with
     environment differences in `overlays/<name>/`. See
-    [Writing resources](docs/resources.md).
+    [Writing resources](docs/resources.md). If a consumer uses
+    `alloc=generate`, the pull request's author needs an Ed25519 or RSA SSH key
+    on their GitHub account: the new credential is encrypted to it, and the
+    apply refuses to allocate without one. This first pull request gets static
+    validation only. Live review reads the environments from `main`, which has
+    none until it merges.
 
-13. **Merge and watch the first apply.** With no ledger yet, shared mode
-    treats every live resource as unmanaged: it adds and modifies what you
-    declared and deletes **nothing**. See [First apply](docs/ownership.md#first-apply).
+12. **Merge, have the reviewer approve, and watch the first apply.** The merge
+    starts `GitForgeOps Apply`, which waits for the reviewer of `production`.
+    With no ledger yet, shared mode treats every live resource as unmanaged: it
+    adds and modifies what you declared and deletes **nothing**. See
+    [First apply](docs/ownership.md#first-apply).
 
-14. **Verify the trust split** before connecting production, using the checks
-    in [GitHub launch controls §7](docs/github-launch-controls.md#7-verify-the-trust-split).
+13. **Verify the trust split** before connecting a gateway that carries real
+    traffic, using the checks in
+    [GitHub launch controls §7](docs/github-launch-controls.md#7-verify-the-trust-split).
+
+### Add staging in front of production
+
+`.gitforgeops/config.example.yaml` shows this setup: `staging` in shared mode,
+and a `production` that waits for it (`promotion.requires: staging`) and is
+replaced in full from the repository (`exclusive`, `full_replace`). Every one
+of these has to be in place before you merge it. If one of the first four is
+missing, **production stays blocked**.
+
+1. **A GitHub Environment for every environment the file declares**, created
+   with the bootstrap script as in step 5 and holding the secrets of step 6,
+   for its own gateway. Remove the entries you do not use, such as `sandbox`:
+   an environment that cannot apply also stops every promotion.
+2. **Traffic checks for staging** in `.gitforgeops/smoke.yaml`. Only
+   `smoke.example.yaml` ships. With no `smoke.yaml`, or one with no checks for
+   `staging`, a successful staging apply is recorded as `not_run` or `skipped`,
+   and neither authorizes production.
+3. **`FERRUM_VERIFY_BASE_URL`** as a `staging` environment secret: the
+   data-plane URL the checks call.
+4. **`FERRUM_VERIFY_PROBE_CONSUMERS`** as a `staging` environment variable, and
+   the labelled probe Consumer it names, if a check sends a credential `slot:`.
+   The example's first check does. See
+   [Probe credentials](docs/promotion.md#probe-credentials).
+5. **A decision about exclusive ownership.** The first apply in shared mode
+   deletes nothing; `exclusive` **deletes** every undeclared resource in its
+   `ownership.namespaces`, whoever created it. Declare what the gateway already
+   holds first ([Adopting an existing gateway](#adopting-an-existing-gateway)),
+   read the deletions in `gitforgeops --env production plan`, and keep
+   `mode: shared` with `apply_strategy: incremental` for a namespace another
+   tool provisions into. Promotion works with either mode.
+
+Production keeps its own reviewer: approving staging does not approve it. See
+[Staged promotion](#staged-promotion).
 
 To publish your own image instead of using upstream's, see
 [Publishing your own image](#publishing-your-own-image).
