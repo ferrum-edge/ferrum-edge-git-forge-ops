@@ -1126,16 +1126,31 @@ fn merge_array_values(
     identity: ArrayIdentity,
     kind: &'static str,
 ) -> serde_json::Value {
+    // The first item of each identity, which is the one an overlay item merges
+    // into. Appended items join it, so a later overlay item with the same
+    // identity merges into them too. Merging never moves an item to another
+    // identity: both sides already have the same one, and each field it is
+    // built from is either equal on both or a value the identity ignores on
+    // both.
+    let mut first_position: HashMap<String, usize> = HashMap::with_capacity(base_items.len());
+    for (position, item) in base_items.iter().enumerate() {
+        if let Some(key) = array_item_identity(item, identity) {
+            first_position.entry(key).or_insert(position);
+        }
+    }
     for overlay_item in overlay_items {
         if let Some(overlay_identity) = array_item_identity(&overlay_item, identity) {
-            if let Some(position) = base_items.iter().position(|item| {
-                array_item_identity(item, identity).as_ref() == Some(&overlay_identity)
-            }) {
+            if let Some(&position) = first_position.get(&overlay_identity) {
                 let base_item =
                     std::mem::replace(&mut base_items[position], serde_json::Value::Null);
                 base_items[position] =
                     deep_merge_values(base_item, overlay_item, &mut Vec::new(), kind);
+                debug_assert_eq!(
+                    array_item_identity(&base_items[position], identity),
+                    Some(overlay_identity)
+                );
             } else {
+                first_position.insert(overlay_identity, base_items.len());
                 base_items.push(overlay_item);
             }
         } else if !base_items.iter().any(|item| item == &overlay_item) {
