@@ -111,6 +111,11 @@ fn lists(proxy: &Proxy, plugin_id: &str) -> bool {
 #[derive(Clone)]
 struct GatewayRows<'a> {
     proxies: BTreeMap<String, Cow<'a, Proxy>>,
+    /// Plugin config id to the ids of the proxies whose association list names
+    /// it, whether or not such a config exists. Kept in step with `proxies` by
+    /// [`GatewayRows::store_proxy`] and [`GatewayRows::remove_proxy`], the only
+    /// two places that change it.
+    listed_by: BTreeMap<String, BTreeSet<String>>,
     plugins: BTreeMap<String, &'a PluginConfig>,
     /// Ids of the `global` plugin configs.
     globals: BTreeSet<String>,
@@ -120,11 +125,12 @@ impl<'a> GatewayRows<'a> {
     fn of(config: &'a GatewayConfig, namespace: &str) -> Self {
         let mut rows = Self {
             proxies: BTreeMap::new(),
+            listed_by: BTreeMap::new(),
             plugins: BTreeMap::new(),
             globals: BTreeSet::new(),
         };
         for proxy in config.proxies.iter().filter(|p| p.namespace == namespace) {
-            rows.proxies.insert(proxy.id.clone(), Cow::Borrowed(proxy));
+            rows.store_proxy(Cow::Borrowed(proxy));
         }
         for plugin in config
             .plugin_configs
@@ -134,6 +140,45 @@ impl<'a> GatewayRows<'a> {
             rows.store_plugin(plugin);
         }
         rows
+    }
+
+    fn store_proxy(&mut self, proxy: Cow<'a, Proxy>) {
+        self.remove_proxy(&proxy.id);
+        for association in &proxy.plugins {
+            self.listed_by
+                .entry(association.plugin_config_id.clone())
+                .or_default()
+                .insert(proxy.id.clone());
+        }
+        self.proxies.insert(proxy.id.clone(), proxy);
+    }
+
+    fn remove_proxy(&mut self, id: &str) {
+        let Some(proxy) = self.proxies.remove(id) else {
+            return;
+        };
+        for association in &proxy.plugins {
+            // Gone already when the proxy lists the same config twice.
+            if let Some(listing) = self.listed_by.get_mut(&association.plugin_config_id) {
+                listing.remove(id);
+                if listing.is_empty() {
+                    self.listed_by.remove(&association.plugin_config_id);
+                }
+            }
+        }
+    }
+
+    /// The proxies a write to plugin config `id` can concern when neither side
+    /// of it is `global`, in id order: the ones that list it, and the one the
+    /// written row names as its target.
+    fn related_proxies(&self, write: PluginWrite<'_, 'a>) -> BTreeSet<&str> {
+        self.listed_by
+            .get(write.id)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .chain(write.row.and_then(|row| row.proxy_id.as_deref()))
+            .collect()
     }
 
     fn store_plugin(&mut self, plugin: &'a PluginConfig) {
@@ -201,12 +246,19 @@ impl<'a> GatewayRows<'a> {
     }
 
     fn write_plugin(&mut self, write: PluginWrite<'_, 'a>) {
-        for proxy in self.proxies.values_mut() {
-            let rewired = match write.rewire(proxy) {
-                Cow::Owned(rewired) => rewired,
-                Cow::Borrowed(_) => continue,
-            };
-            *proxy = Cow::Owned(rewired);
+        // Any other proxy neither lists the config nor becomes its target, so
+        // the write leaves its associations alone.
+        let rewired: Vec<Proxy> = self
+            .related_proxies(write)
+            .into_iter()
+            .filter_map(|id| self.proxies.get(id))
+            .filter_map(|proxy| match write.rewire(proxy) {
+                Cow::Owned(rewired) => Some(rewired),
+                Cow::Borrowed(_) => None,
+            })
+            .collect();
+        for proxy in rewired {
+            self.store_proxy(Cow::Owned(proxy));
         }
         match write.row {
             Some(plugin) => self.store_plugin(plugin),
@@ -258,11 +310,11 @@ impl<'a> DesiredRows<'a> {
     fn land(&self, rows: &mut GatewayRows<'a>, kind: &str, action: &DiffAction, id: &str) {
         match (kind, action) {
             ("Proxy", DiffAction::Delete) => {
-                rows.proxies.remove(id);
+                rows.remove_proxy(id);
             }
             ("Proxy", _) => {
                 if let Some(proxy) = self.proxies.get(id).copied() {
-                    rows.proxies.insert(id.to_string(), Cow::Borrowed(proxy));
+                    rows.store_proxy(Cow::Borrowed(proxy));
                 }
             }
             ("PluginConfig", _) => {
@@ -395,16 +447,17 @@ impl<'a> RouteGuard<'a> {
             return Vec::new();
         }
         let everywhere = before.is_some_and(global) || write.row.is_some_and(global);
-        self.live
-            .proxies
-            .iter()
-            .filter(|(id, proxy)| {
-                everywhere
-                    || lists(proxy, &diff.id)
-                    || write
-                        .row
-                        .is_some_and(|row| row.proxy_id.as_deref() == Some(id.as_str()))
-            })
+        let candidates: Vec<(&String, &Cow<'_, Proxy>)> = if everywhere {
+            self.live.proxies.iter().collect()
+        } else {
+            self.live
+                .related_proxies(write)
+                .into_iter()
+                .filter_map(|id| self.live.proxies.get_key_value(id))
+                .collect()
+        };
+        candidates
+            .into_iter()
             .filter(|(id, proxy)| {
                 let planned = self
                     .planned

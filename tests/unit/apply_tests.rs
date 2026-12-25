@@ -7215,3 +7215,96 @@ async fn full_replace_counts_a_gateway_normalized_difference_as_plan_shows_it() 
     assert_eq!((result.created, result.updated, result.deleted), (0, 1, 0));
     assert_eq!(result.fully_replaced_namespaces, vec!["team-alpha"]);
 }
+
+/// The replay follows scoped configs as the plan moves them: a config taken
+/// off one proxy and given to another, a repeated association, a target the
+/// gateway does not have, and proxies in another namespace under the same ids.
+#[test]
+fn scoped_plugin_moves_report_exactly_the_proxies_they_uncover() {
+    use gitforgeops::apply::unprotected_transitions;
+    use gitforgeops::config::schema::PluginScope;
+
+    let scoped = |id: &str, proxy_id: &str| {
+        let mut plugin = guard_plugin(id, "key_auth", PluginScope::Proxy);
+        plugin.proxy_id = Some(proxy_id.to_string());
+        plugin
+    };
+    let row = |id: &str, plugins: &[&str]| listing(proxy(id, "team-alpha", None), plugins);
+    let mut foreign = row("p1", &["moves", "group"]);
+    foreign.namespace = "team-beta".to_string();
+    let actual = GatewayConfig {
+        proxies: vec![
+            row("p3", &["group", "group"]),
+            row("p1", &["moves"]),
+            row("p2", &["group"]),
+            row("p4", &["orphaned"]),
+            foreign,
+        ],
+        plugin_configs: vec![
+            scoped("moves", "p1"),
+            scoped("orphaned", "p4"),
+            guard_plugin("group", "key_auth", PluginScope::ProxyGroup),
+        ],
+        ..Default::default()
+    };
+    // `moves` leaves p1 for p2, whose own guard `group` turns into a config of
+    // p3 alone; `added` protects p1 once its proxy row is written. `orphaned`
+    // goes to a proxy that does not exist and `spare` replaces it on p4.
+    let mut desired = GatewayConfig {
+        proxies: vec![
+            row("p1", &["added"]),
+            row("p2", &["moves"]),
+            row("p3", &["group"]),
+            row("p4", &["spare"]),
+        ],
+        plugin_configs: vec![
+            scoped("moves", "p2"),
+            guard_plugin("added", "key_auth", PluginScope::ProxyGroup),
+            guard_plugin("spare", "key_auth", PluginScope::ProxyGroup),
+            scoped("group", "p3"),
+            scoped("orphaned", "gone"),
+        ],
+        ..Default::default()
+    };
+    let transitions = |desired: &GatewayConfig| {
+        let diffs: Vec<_> = ["moves", "group", "orphaned"]
+            .iter()
+            .map(|id| ("PluginConfig", *id, DiffAction::Modify))
+            .chain(["added", "spare"].map(|id| ("PluginConfig", id, DiffAction::Add)))
+            .chain(["p1", "p2", "p3", "p4"].map(|id| ("Proxy", id, DiffAction::Modify)))
+            .map(
+                |(kind, id, action)| gitforgeops::diff::resource_diff::ResourceDiff {
+                    action,
+                    kind: kind.to_string(),
+                    id: id.to_string(),
+                    namespace: "team-alpha".to_string(),
+                    details: Vec::new(),
+                    provisioned_by: None,
+                },
+            )
+            .collect();
+        unprotected_transitions(
+            &ApplyStrategy::Incremental,
+            [("team-alpha", desired, &actual)],
+            &diffs,
+            &Default::default(),
+        )
+        .remove("team-alpha")
+    };
+    assert_eq!(
+        transitions(&desired).as_deref(),
+        Some(
+            "update of PluginConfig `moves` (proxies `p1`); \
+             update of PluginConfig `orphaned` (proxies `p4`)"
+        ),
+        "p2 already has `moves` when `group` leaves it"
+    );
+
+    // Without `moves` to cover it, `group` leaving p2 is the gap instead.
+    desired.plugin_configs[0].proxy_id = Some("p1".to_string());
+    let reported = transitions(&desired).expect("a gap");
+    assert!(
+        !reported.contains("`moves`"),
+        "an update that keeps its target uncovers nothing: {reported}"
+    );
+}
