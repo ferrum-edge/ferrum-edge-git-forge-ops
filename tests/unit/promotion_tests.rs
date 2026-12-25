@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use base64::Engine as _;
 use gitforgeops::config::repo_config::RepoConfig;
 use gitforgeops::config::GatewayConfig;
 use gitforgeops::verify::runner::{deadline_budget, run_check, run_within};
@@ -2159,8 +2160,8 @@ fn the_readiness_wait_counts_toward_the_environment_budget() {
     assert!(error.contains("within_secs"), "{error}");
 }
 
-/// The polls of one readiness sequence share a prepared client, but never a
-/// connection: each must show that a new one can be made. The endpoint keeps
+/// The polls of one readiness sequence never share a connection: each must show
+/// that a new one can be made. The endpoint keeps
 /// connections open and serves the route on the third one it accepts.
 #[tokio::test]
 async fn every_readiness_poll_opens_its_own_connection() {
@@ -2244,4 +2245,146 @@ async fn an_unusable_ca_keeps_a_readiness_sequence_from_passing() {
         "{}",
         readiness.detail
     );
+}
+
+/// One DER element. `content` is shorter than 64 KiB.
+fn der(tag: u8, content: &[u8]) -> Vec<u8> {
+    let length = content.len();
+    let mut element = vec![tag];
+    match length {
+        0..=0x7f => element.push(length as u8),
+        0x80..=0xff => element.extend([0x81, length as u8]),
+        _ => element.extend([0x82, (length >> 8) as u8, length as u8]),
+    }
+    element.extend(content);
+    element
+}
+
+/// A server certificate for 127.0.0.1, signed by its own new Ed25519 key, so it
+/// is trusted only where it is the CA. Returns the certificate and a TLS server
+/// configuration that presents it and seals its session tickets with `tickets`.
+fn replica(
+    tickets: &Arc<dyn rustls::server::ProducesTickets>,
+) -> (Vec<u8>, Arc<rustls::ServerConfig>) {
+    use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair as _};
+
+    let pkcs8 = Ed25519KeyPair::generate_pkcs8(&aws_lc_rs::rand::SystemRandom::new()).unwrap();
+    let key = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+    let bits = |bytes: &[u8]| der(0x03, &[&[0], bytes].concat());
+    let algorithm = der(0x30, &der(0x06, &[0x2b, 0x65, 0x70]));
+    let common_name = [
+        der(0x06, &[0x55, 0x04, 0x03]),
+        der(0x0c, b"readiness test replica"),
+    ];
+    let name = der(0x30, &der(0x31, &der(0x30, &common_name.concat())));
+    let validity = [der(0x17, b"200101000000Z"), der(0x18, b"21000101000000Z")];
+    let public_key = [algorithm.clone(), bits(key.public_key().as_ref())];
+    let subject_alt_name = [
+        der(0x06, &[0x55, 0x1d, 0x11]),
+        der(0x04, &der(0x30, &der(0x87, &[127, 0, 0, 1]))),
+    ];
+    let extensions = der(0x30, &der(0x30, &subject_alt_name.concat()));
+    let body = der(
+        0x30,
+        &[
+            der(0xa0, &der(0x02, &[2])),
+            der(0x02, &[1]),
+            algorithm.clone(),
+            name.clone(),
+            der(0x30, &validity.concat()),
+            name,
+            der(0x30, &public_key.concat()),
+            der(0xa3, &extensions),
+        ]
+        .concat(),
+    );
+    let signature = bits(key.sign(&body).as_ref());
+    let certificate = der(0x30, &[body, algorithm, signature].concat());
+
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![certificate.clone().into()],
+            rustls::pki_types::PrivatePkcs8KeyDer::from(pkcs8.as_ref().to_vec()).into(),
+        )
+        .unwrap();
+    config.ticketer = Arc::clone(tickets);
+    (certificate, Arc::new(config))
+}
+
+/// Serve one TLS connection per replica in `sequence` order (the last one
+/// repeats) with its status, and return the base URL.
+fn serve_replicas(sequence: Vec<(Arc<rustls::ServerConfig>, u16)>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind data plane");
+    let base_url = format!("https://{}", listener.local_addr().expect("addr"));
+    std::thread::spawn(move || {
+        let mut connection = 0;
+        while let Ok((stream, _)) = listener.accept() {
+            let (config, status) = &sequence[connection.min(sequence.len() - 1)];
+            connection += 1;
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            let session = rustls::ServerConnection::new(Arc::clone(config)).unwrap();
+            let mut stream = rustls::StreamOwned::new(session, stream);
+            let mut head = Vec::new();
+            let mut byte = [0_u8; 1];
+            // A client that refuses the certificate ends the connection here.
+            while let Ok(1) = stream.read(&mut byte) {
+                head.push(byte[0]);
+                if head.ends_with(b"\r\n\r\n") {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 {status} STUB\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    );
+                    stream.conn.send_close_notify();
+                    let _ = stream.flush();
+                    break;
+                }
+            }
+        }
+    });
+    base_url
+}
+
+/// A replica that comes up during the wait with an untrusted certificate is
+/// refused, even if it can resume a session that a trusted replica opened.
+#[tokio::test]
+async fn every_readiness_poll_verifies_the_certificate() {
+    let tickets = rustls::crypto::ring::Ticketer::new().unwrap();
+    let (trusted, old) = replica(&tickets);
+    let (_, new) = replica(&tickets);
+    let pem = format!(
+        "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+        base64::engine::general_purpose::STANDARD.encode(&trusted)
+    );
+    let ca = base64::engine::general_purpose::STANDARD.encode(pem);
+    let config = readiness_config(
+        "      path: /orders/healthz\n      expect_status: 200\n      within_secs: 2\n\
+         \n      interval_ms: 100\n",
+    );
+    let staging = config.for_environment("staging").expect("staging");
+    let outcome = |sequence| async {
+        let report = run_within(
+            "staging",
+            &serve_replicas(sequence),
+            staging,
+            &ProbeCredentials::none(),
+            Some(&ca),
+            deadline_budget(staging),
+        )
+        .await;
+        let readiness = report.readiness.expect("readiness ran");
+        (readiness.outcome, readiness.attempts, readiness.detail)
+    };
+
+    // The trusted replica alone: the CA works, and is reused across polls.
+    let (result, polls, detail) =
+        outcome(vec![(Arc::clone(&old), 404), (Arc::clone(&old), 200)]).await;
+    assert_eq!((result, polls), (Outcome::Passed, 2), "{detail}");
+
+    let (result, polls, detail) = outcome(vec![(old, 404), (new, 200)]).await;
+    assert_eq!(result, Outcome::NotReady, "{detail}");
+    assert!(polls > 1, "{detail}");
 }

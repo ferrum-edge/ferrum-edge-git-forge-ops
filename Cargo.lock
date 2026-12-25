@@ -1071,6 +1071,7 @@ dependencies = [
  "rand",
  "reqwest",
  "rustix",
+ "rustls",
  "serde",
  "serde-saphyr",
  "serde_ignored",

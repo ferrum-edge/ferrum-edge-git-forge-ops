@@ -95,3 +95,7 @@ rustix = { version = "1", features = ["fs"] }
 # tests/unit/yaml_compat_tests.rs and the export readback tests check src/yaml.rs
 # against it. Never a runtime dependency.
 serde_yaml = "0.9"
+# Already in the tree as `reqwest`'s TLS stack (same version, `ring` provider).
+# Test-only TLS server for the readiness certificate test in
+# tests/unit/promotion_tests.rs.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
