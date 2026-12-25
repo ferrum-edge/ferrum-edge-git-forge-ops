@@ -639,7 +639,9 @@ gateway resources.
   refuses only a real overwrite, told by the document already there: `check`
   runs before the apply and warns while it cannot know; `restore` runs after it
   and puts a replaced gateway document back, because only the apply decides
-  whether a mesh document is published.
+  whether a mesh document is published. `yield` runs when the state push was
+  rejected: the document already on the branch stays, and the ledger is still
+  pushed. The shared path is staged only after a successful `restore`.
 
 **Publication reconciles.** `apply::reconcile_mesh_file` is total over
 `Option<&MeshConfigSpec>`. Removing the last fragment **retracts** the

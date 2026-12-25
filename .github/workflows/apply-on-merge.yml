@@ -143,7 +143,7 @@ jobs:
     # Every step carries its own timeout and this job budget covers their sum,
     # so a hung step fails (and is recorded) while the ledger commit still
     # runs. A job timeout cancels the job, which skips that commit.
-    timeout-minutes: 255
+    timeout-minutes: 265
     permissions:
       contents: read
       pull-requests: write
@@ -535,6 +535,7 @@ jobs:
       # put that one back and fail. The commit below still runs, so the ledger
       # records what the apply did.
       - name: Keep another environment's output
+        id: output-owner
         timeout-minutes: 1
         if: ${{ !cancelled() && steps.deployment-mode.outputs.mode == 'file' && steps.apply-file.outcome != 'skipped' }}
         env:
@@ -619,7 +620,7 @@ jobs:
           ENVIRONMENT: ${{ matrix.environment }}
           REVISION: ${{ steps.freshness.outputs.applied_sha }}
           MODE: ${{ steps.deployment-mode.outputs.mode }}
-          APPLY_RESULT: ${{ (steps.apply.outcome == 'success' || steps.apply-file.outcome == 'success') && 'success' || 'failure' }}
+          APPLY_RESULT: ${{ (steps.apply.outcome == 'success' || (steps.apply-file.outcome == 'success' && steps.output-owner.outcome == 'success')) && 'success' || 'failure' }}
           VERIFY_OUTCOME: ${{ steps.verify.outcome }}
           VERIFY_RESULT: ${{ steps.verify.outputs.result }}
           ACTOR: ${{ steps.pr.outputs.author }}
@@ -683,6 +684,7 @@ jobs:
           permission-contents: write
 
       - name: Commit state + assembled (if changed)
+        id: commit-state
         timeout-minutes: 10
         # Run on partial-failure paths too: cmd_apply persists state for the
         # successful portion of an apply BEFORE returning the deferred
@@ -705,6 +707,10 @@ jobs:
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           STATE_WRITER_TOKEN: ${{ steps.state-writer.outputs.token }}
+          ENVIRONMENT: ${{ matrix.environment }}
+          INDEPENDENT: ${{ needs.list-envs.outputs.envs }}
+          PROMOTED: ${{ needs.list-envs.outputs.promotions }}
+          OWNERSHIP: ${{ steps.output-owner.outcome }}
         run: |
           set -euo pipefail
           auth=$(printf 'x-access-token:%s' "$STATE_WRITER_TOKEN" | base64 | tr -d '\n')
@@ -716,6 +722,10 @@ jobs:
           # Stage only the paths this job owns so we don't accidentally pick up
           # anything else that landed in the workdir.
           mkdir -p .state assembled
+          mesh="assembled/${ENVIRONMENT}-mesh.yaml"
+          # The revision this run was authorized for. `output_files.py` is read
+          # from it below, not from whatever the branch holds by then.
+          start=$(git rev-parse HEAD)
           # Stage only files that exist, and let a real `git add` failure
           # (e.g. the path being gitignored) fail the job. Swallowing it with
           # `|| true` is how state silently stopped being committed once
@@ -731,6 +741,12 @@ jobs:
             # (rewritten as `mesh: {}`, never deleted), so this stages the
             # retraction as an ordinary modification.
             [ -f "$path" ] || continue
+            # Another environment's gateway document can be at this path. Only a
+            # check that said it is not, or that put it back, makes it safe to
+            # commit. API mode has no such check and does not write the file.
+            if [ "$path" = "$mesh" ] && [ "$OWNERSHIP" != success ]; then
+              continue
+            fi
             git add "$path"
           done
 
@@ -741,13 +757,33 @@ jobs:
 
           git commit -m "chore(gitforgeops): state update for ${{ matrix.environment }}"
 
+          # What was not committed must not stop the rebase below.
+          if [ "$OWNERSHIP" = failure ]; then
+            rm -f "$mesh"
+            git reset --quiet --hard HEAD
+          fi
+
+          refused=0
           for attempt in 1 2 3 4 5; do
             if git push origin "HEAD:$DEFAULT_BRANCH"; then
               echo "Pushed state on attempt $attempt."
-              exit 0
+              exit "$refused"
             fi
             echo "Push rejected on attempt $attempt; fetching + rebasing..."
             git fetch origin "$DEFAULT_BRANCH"
+            # Two environments that share an output file and publish it for the
+            # first time at the same moment both get here. The document on the
+            # branch stays, this one is taken out of the commit, and the job
+            # fails once the ledger is pushed.
+            status=0
+            git show "$start:.github/scripts/output_files.py" | \
+              python3 -I - yield "origin/$DEFAULT_BRANCH" || status=$?
+            if [ "$status" -eq 3 ]; then
+              refused=1
+              echo "refused=true" >> "$GITHUB_OUTPUT"
+            elif [ "$status" -ne 0 ]; then
+              echo "::warning::Could not tell whether another environment's output is at $mesh; a conflict there stops this job."
+            fi
             # Rebase preserves the single state commit on top of whatever
             # other envs pushed in the meantime. Each env's state file is
             # independent so there's no real conflict to resolve — but abort
@@ -762,6 +798,28 @@ jobs:
 
           echo "ERROR: failed to push state for ${{ matrix.environment }} after 5 attempts" >&2
           exit 1
+
+      # The commit above can refuse this environment's document after the
+      # promotion record was published. Replace the record.
+      - name: Record the refused publication
+        timeout-minutes: 1
+        if: ${{ !cancelled() && steps.commit-state.outputs.refused == 'true' }}
+        env:
+          RECORD: promotion-records/${{ matrix.environment }}.json
+        run: |
+          set -euo pipefail
+          corrected=$(jq '.apply_result = "failure" | .authorized = false' "$RECORD")
+          printf '%s\n' "$corrected" > "$RECORD"
+
+      - name: Publish the corrected promotion record
+        timeout-minutes: 5
+        if: ${{ !cancelled() && steps.commit-state.outputs.refused == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: promotion-record-${{ matrix.environment }}
+          path: promotion-records/
+          retention-days: 30
+          overwrite: true
 
       # Traffic verification ran with `continue-on-error` so its result could
       # be recorded and published and the ledger committed. None of that makes
@@ -798,7 +856,7 @@ jobs:
     # Every step carries its own timeout and this job budget covers their sum,
     # so a hung step fails (and is recorded) while the ledger commit still
     # runs. A job timeout cancels the job, which skips that commit.
-    timeout-minutes: 265
+    timeout-minutes: 270
     permissions:
       contents: read
       pull-requests: write
@@ -1222,6 +1280,7 @@ jobs:
       # put that one back and fail. The commit below still runs, so the ledger
       # records what the apply did.
       - name: Keep another environment's output
+        id: output-owner
         timeout-minutes: 1
         if: ${{ !cancelled() && steps.deployment-mode.outputs.mode == 'file' && steps.apply-file.outcome != 'skipped' }}
         env:
@@ -1306,7 +1365,7 @@ jobs:
           ENVIRONMENT: ${{ matrix.scope.environment }}
           REVISION: ${{ steps.freshness.outputs.applied_sha }}
           MODE: ${{ steps.deployment-mode.outputs.mode }}
-          APPLY_RESULT: ${{ (steps.apply.outcome == 'success' || steps.apply-file.outcome == 'success') && 'success' || 'failure' }}
+          APPLY_RESULT: ${{ (steps.apply.outcome == 'success' || (steps.apply-file.outcome == 'success' && steps.output-owner.outcome == 'success')) && 'success' || 'failure' }}
           VERIFY_OUTCOME: ${{ steps.verify.outcome }}
           VERIFY_RESULT: ${{ steps.verify.outputs.result }}
           ACTOR: ${{ steps.pr.outputs.author }}
@@ -1370,6 +1429,7 @@ jobs:
           permission-contents: write
 
       - name: Commit state + assembled (if changed)
+        id: commit-state
         timeout-minutes: 10
         # Run on partial-failure paths too: cmd_apply persists state for the
         # successful portion of an apply BEFORE returning the deferred
@@ -1392,6 +1452,10 @@ jobs:
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           STATE_WRITER_TOKEN: ${{ steps.state-writer.outputs.token }}
+          ENVIRONMENT: ${{ matrix.scope.environment }}
+          INDEPENDENT: ${{ needs.list-envs.outputs.envs }}
+          PROMOTED: ${{ needs.list-envs.outputs.promotions }}
+          OWNERSHIP: ${{ steps.output-owner.outcome }}
         run: |
           set -euo pipefail
           auth=$(printf 'x-access-token:%s' "$STATE_WRITER_TOKEN" | base64 | tr -d '\n')
@@ -1403,6 +1467,10 @@ jobs:
           # Stage only the paths this job owns so we don't accidentally pick up
           # anything else that landed in the workdir.
           mkdir -p .state assembled
+          mesh="assembled/${ENVIRONMENT}-mesh.yaml"
+          # The revision this run was authorized for. `output_files.py` is read
+          # from it below, not from whatever the branch holds by then.
+          start=$(git rev-parse HEAD)
           # Stage only files that exist, and let a real `git add` failure
           # (e.g. the path being gitignored) fail the job. Swallowing it with
           # `|| true` is how state silently stopped being committed once
@@ -1418,6 +1486,12 @@ jobs:
             # (rewritten as `mesh: {}`, never deleted), so this stages the
             # retraction as an ordinary modification.
             [ -f "$path" ] || continue
+            # Another environment's gateway document can be at this path. Only a
+            # check that said it is not, or that put it back, makes it safe to
+            # commit. API mode has no such check and does not write the file.
+            if [ "$path" = "$mesh" ] && [ "$OWNERSHIP" != success ]; then
+              continue
+            fi
             git add "$path"
           done
 
@@ -1428,13 +1502,33 @@ jobs:
 
           git commit -m "chore(gitforgeops): state update for ${{ matrix.scope.environment }}"
 
+          # What was not committed must not stop the rebase below.
+          if [ "$OWNERSHIP" = failure ]; then
+            rm -f "$mesh"
+            git reset --quiet --hard HEAD
+          fi
+
+          refused=0
           for attempt in 1 2 3 4 5; do
             if git push origin "HEAD:$DEFAULT_BRANCH"; then
               echo "Pushed state on attempt $attempt."
-              exit 0
+              exit "$refused"
             fi
             echo "Push rejected on attempt $attempt; fetching + rebasing..."
             git fetch origin "$DEFAULT_BRANCH"
+            # Two environments that share an output file and publish it for the
+            # first time at the same moment both get here. The document on the
+            # branch stays, this one is taken out of the commit, and the job
+            # fails once the ledger is pushed.
+            status=0
+            git show "$start:.github/scripts/output_files.py" | \
+              python3 -I - yield "origin/$DEFAULT_BRANCH" || status=$?
+            if [ "$status" -eq 3 ]; then
+              refused=1
+              echo "refused=true" >> "$GITHUB_OUTPUT"
+            elif [ "$status" -ne 0 ]; then
+              echo "::warning::Could not tell whether another environment's output is at $mesh; a conflict there stops this job."
+            fi
             # Rebase preserves the single state commit on top of whatever
             # other envs pushed in the meantime. Each env's state file is
             # independent so there's no real conflict to resolve — but abort
@@ -1449,6 +1543,28 @@ jobs:
 
           echo "ERROR: failed to push state for ${{ matrix.scope.environment }} after 5 attempts" >&2
           exit 1
+
+      # The commit above can refuse this environment's document after the
+      # promotion record was published. Replace the record.
+      - name: Record the refused publication
+        timeout-minutes: 1
+        if: ${{ !cancelled() && steps.commit-state.outputs.refused == 'true' }}
+        env:
+          RECORD: promotion-records/${{ matrix.scope.environment }}.json
+        run: |
+          set -euo pipefail
+          corrected=$(jq '.apply_result = "failure" | .authorized = false' "$RECORD")
+          printf '%s\n' "$corrected" > "$RECORD"
+
+      - name: Publish the corrected promotion record
+        timeout-minutes: 5
+        if: ${{ !cancelled() && steps.commit-state.outputs.refused == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: promotion-record-${{ matrix.scope.environment }}
+          path: promotion-records/
+          retention-days: 30
+          overwrite: true
 
       # Traffic verification ran with `continue-on-error` so its result could
       # be recorded and published and the ledger committed. None of that makes

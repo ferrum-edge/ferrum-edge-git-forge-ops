@@ -11,8 +11,11 @@ import importlib.util
 import io
 import json
 import os
+import re
+import shutil
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -58,6 +61,7 @@ class Repository:
     def step(self, command: str, name: str, declared: list[str]) -> tuple[int, str]:
         environment = {
             "ENVIRONMENT": name,
+            "RUNNER_TEMP": str(self.root / ".git"),
             # One environment in each matrix: the two are read together.
             "INDEPENDENT": json.dumps(declared[:1]),
             "PROMOTED": json.dumps(
@@ -201,6 +205,338 @@ class OutputFileTests(unittest.TestCase):
         ):
             with self.subTest(content=content):
                 self.assertEqual(output_files.document_kind(content), kind)
+
+
+WORKFLOW = (ROOT / ".github/workflows/apply-on-merge.yml").read_text(encoding="utf-8")
+_PROMOTE = WORKFLOW.index("\n  promote:\n")
+JOBS = {
+    "apply": (WORKFLOW[WORKFLOW.index("\n  apply:\n"):_PROMOTE], "matrix.environment"),
+    "promote": (WORKFLOW[_PROMOTE:], "matrix.scope.environment"),
+}
+
+
+class Job:
+    """One apply job in its own clone, running the workflow's own commands."""
+
+    def __init__(self, case: "CloneTests", job: str, name: str) -> None:
+        self.text, self.matrix = JOBS[job]
+        self.name = name
+        self.case = case
+        self.clone = case.root / f"clone-{len(list(case.root.glob('clone-*')))}"
+        self.temp = case.root / f"temp-{self.clone.name}"
+        self.temp.mkdir()
+        case.git(case.root, "clone", "--quiet", str(case.bare), str(self.clone))
+        self.outputs = self.temp / "outputs"
+        self.outputs.touch()
+        self.outcomes = {"apply": "skipped", "apply-file": "skipped", "output-owner": "skipped"}
+
+    def step(self, name: str) -> str:
+        step = self.text[self.text.index(f"- name: {name}\n"):]
+        end = re.search(r"\n      - (?:name|uses):|\n  \w", step)
+        return step[: end.start()] if end else step
+
+    def run(self, name: str, **variables: str) -> subprocess.CompletedProcess:
+        script = self.step(name).split("        run: ", 1)[1]
+        if script.startswith("|\n"):
+            script = textwrap.dedent(script[2:])
+        script = script.replace(f"${{{{ {self.matrix} }}}}", self.name)
+        self.case.assertNotIn("${{", script)
+        return subprocess.run(
+            ["bash", "-c", script],
+            cwd=self.clone,
+            env={
+                **self.case.environment,
+                "RUNNER_TEMP": str(self.temp),
+                "GITHUB_OUTPUT": str(self.outputs),
+                "ENVIRONMENT": self.name,
+                "INDEPENDENT": json.dumps(self.case.declared[:1]),
+                "PROMOTED": json.dumps(
+                    [{"environment": other} for other in self.case.declared[1:]]
+                ),
+                **variables,
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def write(self, relative: str, content: str) -> None:
+        path = self.clone / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    def apply(self, *, mode: str = "file", mesh: bool = False, between=lambda: None) -> str:
+        """Everything up to the commit. Returns what the ownership steps printed."""
+        printed = ""
+        path = self.clone / f".state/{self.name}.json"
+        ledger = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        if mode == "file":
+            check = self.run("Refuse to replace another environment's output")
+            printed += check.stdout
+            if check.returncode:
+                return printed + self.record(mode)
+            self.write(f"assembled/{self.name}.yaml", f"version: '1'\nproxies: []\n# {self.name}\n")
+            if mesh:
+                shared = f"assembled/{self.name}-mesh.yaml"
+                self.write(shared, f"version: '1'\nmesh:\n  owner: {self.name}\n")
+                ledger["mesh_document_path"] = shared
+            self.outcomes["apply-file"] = "success"
+        else:
+            self.outcomes["apply"] = "success"
+        ledger.update(environment=self.name, applies=ledger.get("applies", 0) + 1, note="é")
+        self.write(f".state/{self.name}.json", json.dumps(ledger, indent=2, ensure_ascii=False))
+        between()
+        if mode == "file":
+            restore = self.run("Keep another environment's output")
+            self.outcomes["output-owner"] = "failure" if restore.returncode else "success"
+            printed += restore.stdout
+        return printed + self.record(mode)
+
+    def record(self, mode: str) -> str:
+        expression = re.search(r"APPLY_RESULT: \$\{\{ (.*) \}\}", self.text).group(1)
+        expression = re.sub(
+            r"steps\.([\w-]+)\.outcome", lambda match: repr(self.outcomes[match.group(1)]), expression
+        )
+        result = eval(expression.replace("&&", " and ").replace("||", " or "), {})
+        recorded = self.run(
+            "Record promotion result",
+            APPLY_RESULT=result,
+            MODE=mode,
+            REVISION="a" * 40,
+            VERIFY_OUTCOME="",
+            VERIFY_RESULT="",
+            ACTOR="someone",
+            PR_NUMBER="1",
+            GITHUB_RUN_ID="1",
+        )
+        self.case.assertEqual(recorded.returncode, 0, recorded.stderr)
+        return ""
+
+    def apply_result(self) -> str:
+        record = self.clone / f"promotion-records/{self.name}.json"
+        return json.loads(record.read_text(encoding="utf-8"))["apply_result"]
+
+    def commit(self) -> subprocess.CompletedProcess:
+        completed = self.run(
+            "Commit state + assembled (if changed)",
+            DEFAULT_BRANCH="trunk",
+            STATE_WRITER_TOKEN="none",
+            OWNERSHIP=self.outcomes["output-owner"],
+        )
+        if "refused=true" in self.outputs.read_text(encoding="utf-8"):
+            corrected = self.run(
+                "Record the refused publication",
+                RECORD=f"promotion-records/{self.name}.json",
+            )
+            self.case.assertEqual(corrected.returncode, 0, corrected.stderr)
+        return completed
+
+
+@unittest.skipUnless(
+    shutil.which("bash") and shutil.which("jq"), "bash and jq run the step scripts"
+)
+class CloneTests(unittest.TestCase):
+    """Jobs in clones of one repository, with the steps as the workflow has them."""
+
+    PAIR = OutputFileTests.PAIR
+    SHARED = OutputFileTests.SHARED
+
+    def git(self, directory: Path, *args: str) -> str:
+        return subprocess.run(
+            ["git", *args],
+            cwd=directory,
+            env=self.environment,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+
+    def start(self, declared: list[str], files: dict[str, str] | None = None) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.declared = declared
+        tools = self.root / "bin"
+        tools.mkdir()
+        # The retry loop waits between attempts.
+        (tools / "sleep").write_text("#!/bin/sh\n", encoding="utf-8")
+        (tools / "sleep").chmod(0o755)
+        self.environment = {
+            "PATH": f"{tools}{os.pathsep}{os.environ.get('PATH', '')}",
+            "HOME": str(self.root),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+        self.bare = self.root / "remote.git"
+        self.git(self.root, "init", "--quiet", "--bare", "--initial-branch=trunk", str(self.bare))
+        seed = self.root / "seed"
+        self.git(self.root, "clone", "--quiet", str(self.bare), str(seed))
+        self.git(seed, "checkout", "--quiet", "-B", "trunk")
+        for name in ("output_files.py", "promotion_record.py", "deployment_scope.py"):
+            target = seed / ".github/scripts" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / ".github/scripts" / name, target)
+        for relative, content in {
+            "resources/ns/mesh/base.yaml": FRAGMENT,
+            **(files or {}),
+        }.items():
+            (seed / relative).parent.mkdir(parents=True, exist_ok=True)
+            (seed / relative).write_text(content, encoding="utf-8")
+        self.seed = seed
+        self.push(seed)
+
+    def push(self, clone: Path) -> None:
+        self.git(clone, "add", "-A")
+        self.git(
+            clone, "-c", "user.name=T", "-c", "user.email=t@example.invalid",
+            "commit", "--quiet", "-m", "change",
+        )
+        self.git(clone, "push", "--quiet", "origin", "HEAD:trunk")
+
+    def committed(self, relative: str) -> str:
+        return self.git(self.bare, "show", f"trunk:{relative}")
+
+    def ledger(self, name: str) -> dict:
+        return json.loads(self.committed(f".state/{name}.json"))
+
+    def assert_first_kept(self, first: str, second: str) -> None:
+        shared = self.committed(self.SHARED)
+        self.assertIn("mesh:" if first == "staging" else "proxies:", shared)
+        self.assertNotIn("<<<<", shared)
+        self.assertEqual(self.ledger(second)["note"], "é")
+        self.assertEqual(
+            self.ledger("staging").get("mesh_document_path"),
+            self.SHARED if first == "staging" else None,
+        )
+        if second == "staging":
+            self.assertIn("# staging\n", self.committed("assembled/staging.yaml"))
+
+    def test_first_publications_at_the_same_moment_keep_both_ledgers(self):
+        for job in JOBS:
+            for first, second in (self.PAIR, self.PAIR[::-1]):
+                with self.subTest(job=job, first=first):
+                    self.start(self.PAIR)
+                    jobs = [Job(self, job, name) for name in (first, second)]
+                    for running in jobs:
+                        printed = running.apply(mesh=running.name == "staging")
+                        self.assertIn("::warning::", printed)
+                    won, lost = (running.commit() for running in jobs)
+                    self.assertEqual(won.returncode, 0, won.stdout + won.stderr)
+                    self.assertEqual(lost.returncode, 1, lost.stdout + lost.stderr)
+                    self.assertIn("Pushed state on attempt 2", lost.stdout)
+                    self.assertIn(f"::error::{self.SHARED} holds the", lost.stdout)
+                    self.assertIn(f"environment '{first}'", lost.stdout)
+                    self.assert_first_kept(first, second)
+                    self.assertEqual(self.ledger(second)["applies"], 1)
+                    self.assertEqual(
+                        [running.apply_result() for running in jobs], ["success", "failure"]
+                    )
+
+    def test_one_after_the_other_the_second_is_refused(self):
+        for job in JOBS:
+            for first, second in (self.PAIR, self.PAIR[::-1]):
+                with self.subTest(job=job, first=first):
+                    self.start(self.PAIR)
+                    # The second environment has a ledger from earlier.
+                    earlier = Job(self, job, second)
+                    earlier.apply(mode="api")
+                    self.assertEqual(earlier.commit().returncode, 0)
+                    winner = Job(self, job, first)
+                    winner.apply(mesh=first == "staging")
+                    self.assertEqual(winner.commit().returncode, 0)
+                    loser = Job(self, job, second)
+                    printed = loser.apply(mesh=second == "staging")
+                    self.assertIn(f"::error::{self.SHARED} holds the", printed)
+                    self.assertEqual(loser.apply_result(), "failure")
+                    self.assertEqual(loser.commit().returncode, 0)
+                    self.assert_first_kept(first, second)
+                    if second == "staging":
+                        # The refused apply is in the ledger, its claim is not, so
+                        # giving up the mesh policy is enough to go on.
+                        self.assertEqual(self.ledger(second)["applies"], 2)
+                        fixed = Job(self, job, second)
+                        self.assertNotIn("::error::", fixed.apply(mesh=False))
+                        self.assertEqual(fixed.apply_result(), "success")
+                        self.assertEqual(fixed.commit().returncode, 0)
+
+    def test_a_check_that_could_not_finish_commits_everything_else(self):
+        self.start(self.PAIR, {self.SHARED: "version: '1'\nproxies: []\n"})
+        before = self.committed(self.SHARED)
+        job = Job(self, "apply", "staging")
+        snapshot = job.temp / "output-files-staging.json"
+        job.apply(mesh=True, between=snapshot.unlink)
+        self.assertEqual(job.outcomes["output-owner"], "failure")
+        self.assertEqual(job.apply_result(), "failure")
+        # Another push meanwhile: the document left over must not stop the rebase.
+        other = Job(self, "apply", "staging-mesh")
+        other.apply()
+        self.assertEqual(other.commit().returncode, 0)
+        now = self.committed(self.SHARED)
+        self.assertNotEqual(now, before)
+        committed = job.commit()
+        self.assertEqual(committed.returncode, 0, committed.stderr)
+        self.assertEqual(self.committed(self.SHARED), now)
+        self.assertEqual(self.ledger("staging")["applies"], 1)
+        self.assertIn("# staging\n", self.committed("assembled/staging.yaml"))
+
+    def test_harmless_pairs_at_the_same_moment_both_succeed(self):
+        for modes, mesh in (
+            ({"staging": "file", "staging-mesh": "api"}, True),
+            ({"staging": "api", "staging-mesh": "file"}, False),
+            ({"staging": "file", "staging-mesh": "file"}, False),
+        ):
+            for order in (self.PAIR, self.PAIR[::-1]):
+                with self.subTest(modes=modes, order=order):
+                    self.start(self.PAIR)
+                    jobs = [Job(self, "apply", name) for name in order]
+                    for job in jobs:
+                        job.apply(mode=modes[job.name], mesh=mesh and job.name == "staging")
+                    for job in jobs:
+                        committed = job.commit()
+                        self.assertEqual(committed.returncode, 0, committed.stdout + committed.stderr)
+                        self.assertEqual(job.apply_result(), "success")
+                        self.assertEqual(self.ledger(job.name)["applies"], 1)
+
+    def test_any_other_conflict_still_stops_the_push(self):
+        self.start(self.PAIR)
+        job = Job(self, "apply", "staging")
+        job.apply(mesh=True)
+        for relative in (".state/staging.json", self.SHARED):
+            (self.seed / relative).parent.mkdir(exist_ok=True)
+        (self.seed / ".state/staging.json").write_text("{}", encoding="utf-8")
+        # Not the other environment's document either.
+        (self.seed / self.SHARED).write_text("version: '1'\nmesh: {}\n", encoding="utf-8")
+        self.push(self.seed)
+        committed = job.commit()
+        self.assertEqual(committed.returncode, 1)
+        self.assertIn("Rebase failed", committed.stderr)
+        self.assertEqual(self.committed(".state/staging.json"), "{}")
+
+    def test_line_ending_conversion_is_not_a_change(self):
+        self.start(
+            self.PAIR,
+            {
+                ".gitattributes": "assembled/*.yaml text eol=crlf\n",
+                self.SHARED: "version: '1'\nproxies: []\n",
+            },
+        )
+        job = Job(self, "apply", "staging")
+        self.assertIn(b"\r\n", (job.clone / self.SHARED).read_bytes())
+        self.assertNotIn("::error::", job.apply(mesh=False))
+        self.assertEqual(job.apply_result(), "success")
+        refused = Job(self, "apply", "staging")
+        self.assertIn("::error::", refused.apply(mesh=True))
+        self.assertEqual(self.git(refused.clone, "status", "--porcelain", "--", "assembled/staging-mesh.yaml"), "")
+
+    def test_a_git_failure_is_not_a_missing_file(self):
+        self.start(self.PAIR)
+        with contextlib.chdir(self.seed):
+            self.assertIsNone(output_files._committed("HEAD", self.SHARED))
+            with (
+                contextlib.redirect_stderr(io.StringIO()),
+                self.assertRaises(subprocess.CalledProcessError),
+            ):
+                output_files._committed("0" * 40, self.SHARED)
 
 
 class WorkflowTests(unittest.TestCase):
