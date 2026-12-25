@@ -11,7 +11,7 @@ acceptance run URL, and `gh attestation verify` commands.
 
 GitForgeOps `v1.4.0` pairs with published Ferrum Edge v1.4.0
 (`51db83be5d135b3d0351914a5555d52622a98865`,
-[release run](PENDING-EDGE-1.4.0-release-run-url))
+[release run](https://github.com/ferrum-edge/ferrum-edge/actions/runs/51850877928))
 and signed `contracts-edge-1.4.0`. The verified validator asset and
 multi-platform image index are recorded in
 [`release/baseline.json`](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/blob/v1.4.0/release/baseline.json).

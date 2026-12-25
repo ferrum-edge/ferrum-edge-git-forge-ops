@@ -5,7 +5,7 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [1.4.0] - 2026-12-25
+## [1.4.0] - 2026-12-26
 
 There is no 1.3.0: all Ferrum products move to 1.4.0 together. To update a
 template copy from 1.2.0, follow

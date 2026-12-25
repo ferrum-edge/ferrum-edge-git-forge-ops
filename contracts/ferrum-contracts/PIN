@@ -1,5 +1,5 @@
 tag contracts-edge-1.4.0
-commit PENDING-CONTRACTS-1.4.0-commit
+commit 8f10c57c3293cae0a578bc73a908a60deaeea2f6
 edge_version v1.4.0
 76ab80b5556083d451e213f6764619d28b4ff5c4e43bfa91ca312d81d41f91a1  fixtures/gitforgeops-resource/invalid/consumer-missing-username.json
 54e01060c01ef659794667e4c53a207269bb7ba46e20142576ef9e2b2b94652d  fixtures/gitforgeops-resource/invalid/lowercase-kind.json

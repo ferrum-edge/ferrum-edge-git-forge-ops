@@ -30,14 +30,14 @@ no GitForgeOps v1.3.0):
 
 | Artifact | Digest |
 | --- | --- |
-| v1.4.0 Linux x86_64 binary: the approved validator and the lifecycle suite's gateway | `PENDING-EDGE-1.4.0-linux-x86_64-sha256` (SHA-256) |
-| v1.4.0 Linux aarch64 standalone gateway asset | `PENDING-EDGE-1.4.0-linux-aarch64-sha256` (SHA-256) |
-| v1.4.0 macOS x86_64 standalone gateway asset | `PENDING-EDGE-1.4.0-macos-x86_64-sha256` (SHA-256) |
-| v1.4.0 macOS aarch64 standalone gateway asset | `PENDING-EDGE-1.4.0-macos-aarch64-sha256` (SHA-256) |
-| v1.4.0 Windows x86_64 standalone gateway asset | `PENDING-EDGE-1.4.0-windows-x86_64-sha256` (SHA-256) |
-| Docker Hub v1.4.0 linux/amd64 image manifest | `sha256:PENDING-EDGE-1.4.0-image-amd64-digest` |
-| Docker Hub v1.4.0 linux/arm64 image manifest | `sha256:PENDING-EDGE-1.4.0-image-arm64-digest` |
-| Docker Hub & GHCR v1.4.0 multi-platform index, used by the Dockerfile's gateway stage | `sha256:PENDING-EDGE-1.4.0-image-index-digest` |
+| v1.4.0 Linux x86_64 binary: the approved validator and the lifecycle suite's gateway | `44d03cea153ec9db9d6274de3eb87940c986a3940b72a7656a98f44ed33ac557` (SHA-256) |
+| v1.4.0 Linux aarch64 standalone gateway asset | `577d334ae9dce3418ef204944203804f5521399c424ba6697c18de7b1a1c512f` (SHA-256) |
+| v1.4.0 macOS x86_64 standalone gateway asset | `6926d82484ad40da42d459ceec5390a159d662f6d09c19b952db6213f6851c8a` (SHA-256) |
+| v1.4.0 macOS aarch64 standalone gateway asset | `7a88700a27b514c6fc65485c47be99bc1b4805d117c16ce5debbc7469acf28d5` (SHA-256) |
+| v1.4.0 Windows x86_64 standalone gateway asset | `bd8a1ca5c9e9842a817c54be66ef21237d7e6d127313e1ac3f1b668b8a4418ba` (SHA-256) |
+| Docker Hub v1.4.0 linux/amd64 image manifest | `sha256:f3bfe23b09a070f3445463a45a8807b32229a48e7df6e415c48c6d7c93dc3b1b` |
+| Docker Hub v1.4.0 linux/arm64 image manifest | `sha256:922d886b10e110d4b3a2d8d71a23e83fbe6237c5959235bd3250bb1979e360a0` |
+| Docker Hub & GHCR v1.4.0 multi-platform index, used by the Dockerfile's gateway stage | `sha256:94967df3c530313b8b5407debb1c3aafd16c72c265611a59d3aaad7854301973` |
 
 Standalone binaries and OCI manifests are separate artifacts; the container
 copies its gateway from the pinned platform image, not the standalone asset. See the
@@ -45,9 +45,9 @@ copies its gateway from the pinned platform image, not the standalone asset. See
 and the [Docker Hub version tag](https://hub.docker.com/r/ferrumedge/ferrum-edge/tags?name=v1.4.0).
 Because the Dockerfile pins the index digest, the GitForgeOps image bundles
 this verified gateway candidate. Edge v1.4.0 was published on
-PENDING-EDGE-1.4.0-publish-date at tag commit
+2026-12-25 at tag commit
 `51db83be5d135b3d0351914a5555d52622a98865` via a passing
-[release run](PENDING-EDGE-1.4.0-release-run-url). The
+[release run](https://github.com/ferrum-edge/ferrum-edge/actions/runs/51850877928). The
 digests above match the published release assets, their `.sha256` files and the
 Docker Hub and GHCR registry APIs. These upstream release facts do not replace
 GitForgeOps hosted validation or exact-revision lifecycle acceptance against
@@ -243,8 +243,8 @@ The candidate pairing pins published Edge v1.4.0 to owner commit
 release artifacts, the verified x86_64 asset and default multi-platform image
 index listed above. The existing conditional API implementation is unchanged.
 Vendored Contracts are pinned to signed, published
-`contracts-edge-1.4.0` (tag object `PENDING-CONTRACTS-1.4.0-tag-object`,
-commit `PENDING-CONTRACTS-1.4.0-commit`);
+`contracts-edge-1.4.0` (tag object `b6e67a087d2f40431769cd0d589a84854f7feecd`,
+commit `8f10c57c3293cae0a578bc73a908a60deaeea2f6`);
 all scoped canonical copies and PIN hashes match that tag. The re-pin
 changes only provenance and plugin-catalog metadata this repository does not
 mirror, and does not change the conditional API implementation. See the
