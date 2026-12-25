@@ -2179,3 +2179,59 @@ fn admin_diff_uses_cryptographic_basicauth_bindings_and_catches_reseed_and_oob_d
         Some(&vec![sib0, sib1_new])
     );
 }
+
+/// Exports are read several at a time, yet warnings and changes come out in
+/// namespace order, and only the selected namespaces are requested.
+#[test]
+fn a_viewer_diff_of_many_namespaces_reports_them_in_order() {
+    let namespaces: Vec<String> = (0..7).map(|index| format!("team-{index}")).collect();
+    let files: Vec<(String, String)> = namespaces
+        .iter()
+        .map(|namespace| {
+            (
+                format!("resources/{namespace}/proxies/app.yaml"),
+                FERRUM_PROXY.to_string(),
+            )
+        })
+        .collect();
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, contents)| (path.as_str(), contents.as_str()))
+        .collect();
+    // Each document miscounts its proxies, which is a warning per namespace.
+    let exports = namespaces
+        .iter()
+        .map(|namespace| {
+            let mut export: serde_json::Value =
+                serde_json::from_str(&config_export("0123456789abcdef", &[])).unwrap();
+            export["namespace"] = namespace.as_str().into();
+            export["consumers"] = serde_json::json!([]);
+            export["counts"]["consumers"] = 0.into();
+            export["counts"]["proxies"] = 3.into();
+            (namespace.clone(), export.to_string())
+        })
+        .collect();
+    let repo = Repo::new(&files, exports);
+    let output = repo.run_with_env(&["diff"], &VIEWER_ONLY);
+    let (out, err) = (stdout(&output), stderr(&output));
+    assert_eq!(output.status.code(), Some(0), "{out}\n{err}");
+    let positions = |text: &str, line: &dyn Fn(&str) -> String| -> Vec<usize> {
+        namespaces
+            .iter()
+            .map(|namespace| {
+                let line = line(namespace);
+                text.find(&line)
+                    .unwrap_or_else(|| panic!("missing {line:?}: {text}"))
+            })
+            .collect()
+    };
+    for found in [
+        positions(&out, &|namespace| format!("ADD Proxy app ({namespace})")),
+        positions(&err, &|namespace| {
+            format!("GET /config/export for namespace '{namespace}' returned counts")
+        }),
+    ] {
+        assert!(found.is_sorted(), "{found:?}\n{out}\n{err}");
+    }
+    assert_eq!(repo.requests.lock().unwrap().len(), namespaces.len());
+}

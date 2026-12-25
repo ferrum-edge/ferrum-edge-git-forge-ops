@@ -578,6 +578,7 @@ the connect timeout for a slow load balancer.
 |---|---|---|
 | Environments per repository | no fixed limit | Each needs a GitHub Environment; the matrix runs them as parallel jobs, within your plan's concurrent-job limit. |
 | Namespaces per environment | no fixed limit | |
+| Admin API reads in flight | 4 | `diff`, `plan` and `review` read namespaces, and apply planning reads consumers, up to four at a time. After a `429`, a `5xx` or a failed request the run continues with one read at a time. Writes are always sent one at a time. |
 | Resources per apply | gateway-limited in api mode | Incremental apply is roughly O(changed resources). `full_replace` sends one large request per namespace; prefer incremental on very large gateways. |
 | Credential slots per environment | about 7,000 | 16 bundle shards; see [Storage](credential-broker.md#storage). |
 | Bundle write concurrency | one run per environment | The `ferrum-apply-<env>` group covers apply and rotate. |

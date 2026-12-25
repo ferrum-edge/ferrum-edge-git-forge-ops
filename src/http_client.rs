@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -15,6 +15,7 @@ use crate::diagnostics::{safe, safe_line};
 use crate::jwt::{self, JwtOptions};
 
 pub mod conditional;
+mod ordered_reads;
 use conditional::{ConditionalMetadata, ConsumerEvidence};
 
 /// Most namespaces [`AdminClient::issues_entity_tags`] looks in for a row.
@@ -967,15 +968,52 @@ impl AdminClient {
         &self,
         namespace: &str,
     ) -> crate::error::Result<BackupSnapshot> {
+        let resp = self.send_backup_read(namespace).await?;
+        self.accept_backup(&resp, namespace)
+    }
+
+    /// [`AdminClient::get_backup_snapshot`] for each of `namespaces`, with a
+    /// few requests in flight at once ([`ordered_reads`]).
+    ///
+    /// `each` receives the snapshots one at a time in the order of
+    /// `namespaces`. Nothing else about a response (parsing, secret
+    /// registration, warnings, its error) happens before its turn either, so
+    /// the run reads as if the requests had been made one after another. The
+    /// first error in that order, `each`'s own included, ends the reads and
+    /// drops the requests still in flight.
+    ///
+    /// For read-only comparisons. Each snapshot is one `GET /backup`; the set
+    /// is not one transaction, exactly as with one call per namespace.
+    pub async fn for_each_backup_snapshot(
+        &self,
+        namespaces: &[String],
+        mut each: impl FnMut(&str, BackupSnapshot) -> crate::error::Result<()>,
+    ) -> crate::error::Result<()> {
+        let names: Vec<&str> = namespaces.iter().map(String::as_str).collect();
+        ordered_reads::read_in_order(
+            &names,
+            |namespace| self.send_backup_read(namespace),
+            |namespace, resp| each(namespace, self.accept_backup(&resp, namespace)?),
+        )
+        .await
+    }
+
+    async fn send_backup_read(&self, namespace: &str) -> crate::error::Result<RawResponse> {
         let target = self.authorized("/backup")?;
-        let resp = self
-            .send_with_retry(RequestKind::Read, |bearer| {
-                target
-                    .request(Method::GET, bearer)
-                    .header("X-Ferrum-Namespace", namespace)
-            })
-            .await?;
-        self.check(&resp, RequestKind::Read)?;
+        self.send_with_retry(RequestKind::Read, |bearer| {
+            target
+                .request(Method::GET, bearer)
+                .header("X-Ferrum-Namespace", namespace)
+        })
+        .await
+    }
+
+    fn accept_backup(
+        &self,
+        resp: &RawResponse,
+        namespace: &str,
+    ) -> crate::error::Result<BackupSnapshot> {
+        self.check(resp, RequestKind::Read)?;
 
         let cached = resp
             .data_source
@@ -1027,15 +1065,47 @@ impl AdminClient {
         endpoint: &ExportEndpoint,
         namespace: &str,
     ) -> crate::error::Result<ConfigExport> {
+        let resp = self.send_export_read(endpoint, namespace).await?;
+        self.accept_export(&resp, namespace)
+    }
+
+    /// [`AdminClient::get_config_export`] for each of `namespaces`, overlapped
+    /// and delivered the way [`AdminClient::for_each_backup_snapshot`] does.
+    pub async fn for_each_config_export(
+        &self,
+        endpoint: &ExportEndpoint,
+        namespaces: &[String],
+        mut each: impl FnMut(&str, ConfigExport) -> crate::error::Result<()>,
+    ) -> crate::error::Result<()> {
+        let names: Vec<&str> = namespaces.iter().map(String::as_str).collect();
+        ordered_reads::read_in_order(
+            &names,
+            |namespace| self.send_export_read(endpoint, namespace),
+            |namespace, resp| each(namespace, self.accept_export(&resp, namespace)?),
+        )
+        .await
+    }
+
+    async fn send_export_read(
+        &self,
+        endpoint: &ExportEndpoint,
+        namespace: &str,
+    ) -> crate::error::Result<RawResponse> {
         let target = self.authorize(endpoint.as_str().to_string())?;
-        let resp = self
-            .send_with_retry(RequestKind::Read, |bearer| {
-                target
-                    .request(Method::GET, bearer)
-                    .header("X-Ferrum-Namespace", namespace)
-            })
-            .await?;
-        if let Err(error) = self.check(&resp, RequestKind::Read) {
+        self.send_with_retry(RequestKind::Read, |bearer| {
+            target
+                .request(Method::GET, bearer)
+                .header("X-Ferrum-Namespace", namespace)
+        })
+        .await
+    }
+
+    fn accept_export(
+        &self,
+        resp: &RawResponse,
+        namespace: &str,
+    ) -> crate::error::Result<ConfigExport> {
+        if let Err(error) = self.check(resp, RequestKind::Read) {
             return Err(explain_config_export_refusal(resp.status, namespace, error));
         }
         let header_cached = resp
@@ -1067,16 +1137,31 @@ impl AdminClient {
         id: &str,
         namespace: &str,
     ) -> crate::error::Result<Option<ConsumerEvidence>> {
+        let resp = self.send_verification_read(id, namespace).await?;
+        Self::accept_verification(&resp, id, namespace)
+    }
+
+    async fn send_verification_read(
+        &self,
+        id: &str,
+        namespace: &str,
+    ) -> crate::error::Result<RawResponse> {
         validate_resource_id_for_path(id)?;
         let path = format!("/consumers/{id}/verification");
         let target = self.authorized(&path)?;
-        let resp = self
-            .send_with_retry(RequestKind::Read, |bearer| {
-                target
-                    .request(Method::GET, bearer)
-                    .header("X-Ferrum-Namespace", namespace)
-            })
-            .await?;
+        self.send_with_retry(RequestKind::Read, |bearer| {
+            target
+                .request(Method::GET, bearer)
+                .header("X-Ferrum-Namespace", namespace)
+        })
+        .await
+    }
+
+    fn accept_verification(
+        resp: &RawResponse,
+        id: &str,
+        namespace: &str,
+    ) -> crate::error::Result<Option<ConsumerEvidence>> {
         if !resp.evidence_headers_valid {
             return Err(conditional::invalid());
         }
@@ -1139,39 +1224,39 @@ impl AdminClient {
     }
 
     /// Capture only consumers this run might write; other incremental rows need no new route.
+    ///
+    /// The reads overlap ([`ordered_reads`]), but each answer is checked against
+    /// the plan in id order, and the first failure in that order is the error.
     pub async fn capture_consumer_evidence(
         &self,
         snapshot: &mut BackupSnapshot,
         namespace: &str,
         ids: &BTreeSet<String>,
     ) -> crate::error::Result<()> {
-        for id in ids {
-            let evidence = self
-                .get_consumer_verification(id, namespace)
-                .await?
-                .ok_or_else(|| {
-                    crate::error::Error::StalePlan(
-                        "consumer disappeared while planning; re-run apply".to_string(),
-                    )
-                })?;
-            let planned = snapshot
-                .config
-                .consumers
-                .iter()
-                .find(|row| row.id == *id)
-                .ok_or_else(conditional::invalid)?;
+        let BackupSnapshot { config, extras, .. } = snapshot;
+        let mut planned_rows: HashMap<&str, &Consumer> = HashMap::new();
+        for row in &config.consumers {
+            planned_rows.entry(&row.id).or_insert(row);
+        }
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let send = |id| self.send_verification_read(id, namespace);
+        ordered_reads::read_in_order(&ids, send, |id, resp| {
+            let evidence = Self::accept_verification(&resp, id, namespace)?.ok_or_else(|| {
+                crate::error::Error::StalePlan(
+                    "consumer disappeared while planning; re-run apply".to_string(),
+                )
+            })?;
+            let planned = planned_rows.get(id).ok_or_else(conditional::invalid)?;
             if !evidence.matches_archival(planned)? {
                 return Err(crate::error::Error::StalePlan(
                     "consumer changed while capturing complete planned evidence; re-run apply"
                         .to_string(),
                 ));
             }
-            snapshot
-                .extras
-                .consumer_evidence
-                .insert(id.clone(), evidence);
-        }
-        Ok(())
+            extras.consumer_evidence.insert(id.to_string(), evidence);
+            Ok(())
+        })
+        .await
     }
 
     /// Recovery needs exact credentials; canonical archival exports cannot prove a write.

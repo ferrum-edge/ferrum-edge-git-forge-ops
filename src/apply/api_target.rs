@@ -835,16 +835,18 @@ pub fn consumer_evidence_targets(
         },
     )?;
     let rewritten = incremental_rewrite_keys(&desired, actual, &diff, ownership_scope, options)?;
+    let deleted: HashSet<&str> = diff
+        .diffs
+        .iter()
+        .filter(|diff| diff.kind == "Consumer" && diff.action == DiffAction::Delete)
+        .map(|diff| diff.id.as_str())
+        .collect();
     Ok(actual
         .consumers
         .iter()
         .filter(|row| {
             rewritten.contains(&state_key(namespace, "Consumer", &row.id))
-                || diff.diffs.iter().any(|diff| {
-                    diff.kind == "Consumer"
-                        && diff.id == row.id
-                        && diff.action == DiffAction::Delete
-                })
+                || deleted.contains(row.id.as_str())
         })
         .map(|row| row.id.clone())
         .collect())
