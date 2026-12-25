@@ -1039,6 +1039,9 @@ still runs (a job timeout would skip it).
   RFC 9110 idempotent method (`GET HEAD OPTIONS TRACE PUT DELETE`,
   case-sensitive) or explicit `replay_safe: true`. A wrong status is never
   retried.
+- No verification request reuses a connection. The polls of one readiness
+  sequence share a client (same check, CA and target) with pooling off;
+  every attempt of a check builds its own.
 - Propagation delay (CP/DP poll interval) belongs to the optional
   per-environment `readiness` probe (`ReadinessProbe`, #836), not to
   `attempts`. `runner::wait_until_ready` polls a GET/HEAD route with literal

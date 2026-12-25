@@ -2158,3 +2158,90 @@ fn the_readiness_wait_counts_toward_the_environment_budget() {
     .expect_err("over budget");
     assert!(error.contains("within_secs"), "{error}");
 }
+
+/// The polls of one readiness sequence share a prepared client, but never a
+/// connection: each must show that a new one can be made. The endpoint keeps
+/// connections open and serves the route on the third one it accepts.
+#[tokio::test]
+async fn every_readiness_poll_opens_its_own_connection() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind data plane");
+    let base_url = format!("http://{}", listener.local_addr().expect("addr"));
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&requests);
+    std::thread::spawn(move || {
+        let mut connection = 0;
+        while let Ok((mut stream, _)) = listener.accept() {
+            connection += 1;
+            let recorded = Arc::clone(&recorded);
+            std::thread::spawn(move || {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut head = Vec::new();
+                let mut byte = [0_u8; 1];
+                while let Ok(1) = stream.read(&mut byte) {
+                    head.push(byte[0]);
+                    if !head.ends_with(b"\r\n\r\n") {
+                        continue;
+                    }
+                    head.clear();
+                    recorded.lock().unwrap().push(connection);
+                    let status = if connection < 3 { 404 } else { 200 };
+                    if write!(
+                        stream,
+                        "HTTP/1.1 {status} STUB\r\ncontent-length: 0\r\n\r\n"
+                    )
+                    .is_err()
+                    {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    let config = readiness_config(
+        "      path: /orders/healthz\n      expect_status: 200\n      within_secs: 10\n\
+         \n      interval_ms: 100\n",
+    );
+    let staging = config.for_environment("staging").expect("staging");
+    let report = run_within(
+        "staging",
+        &base_url,
+        staging,
+        &ProbeCredentials::none(),
+        None,
+        deadline_budget(staging),
+    )
+    .await;
+    let readiness = report.readiness.as_ref().expect("readiness ran");
+    assert_eq!(readiness.outcome, Outcome::Passed, "{}", readiness.detail);
+    assert_eq!(readiness.attempts, 3);
+    assert_eq!(report.status(), VerifyStatus::Passed);
+    // Three polls and the check, one connection each.
+    assert_eq!(*requests.lock().unwrap(), [1, 2, 3, 4]);
+}
+
+/// An unusable CA is reported by every poll, not only the first.
+#[tokio::test]
+async fn an_unusable_ca_keeps_a_readiness_sequence_from_passing() {
+    let config = readiness_config(
+        "      path: /orders/healthz\n      expect_status: 200\n      within_secs: 1\n\
+         \n      interval_ms: 100\n",
+    );
+    let staging = config.for_environment("staging").expect("staging");
+    let report = run_within(
+        "staging",
+        "https://127.0.0.1:9",
+        staging,
+        &ProbeCredentials::none(),
+        Some("not base64!"),
+        deadline_budget(staging),
+    )
+    .await;
+    let readiness = report.readiness.as_ref().expect("readiness ran");
+    assert_eq!(readiness.outcome, Outcome::NotReady);
+    assert!(readiness.attempts > 1, "{}", readiness.detail);
+    assert!(
+        readiness.detail.contains("last: ") && readiness.detail.contains("verify CA cert decode"),
+        "{}",
+        readiness.detail
+    );
+}
