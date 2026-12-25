@@ -19,9 +19,10 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   reported error keep their order. The first `429`, `5xx` or retried connection
   failure on a read limits the rest of the run to one read at a time. Exports
   read with the viewer credential are still read one at a time.
-- Large configurations plan faster: breaking-change detection, the incremental
-  route guard, spec-preserving full replacement and additive overlay arrays no
-  longer search whole lists for every row.
+- Large configurations plan faster: the incremental route guard, spec-preserving
+  full replacement and additive overlay arrays no longer search whole lists for
+  every row, and breaking-change detection looks up in an index whether a
+  resource is in the desired or live configuration (#880).
 - The readiness probe parses the gateway CA once instead of for every poll.
   Every poll still opens a new connection and verifies the certificate.
 - `apply-on-merge.yml` fails a file-mode apply that would replace another
