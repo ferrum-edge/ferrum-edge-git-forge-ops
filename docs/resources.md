@@ -425,7 +425,12 @@ you distribute other config.
 
 The gateway and mesh output paths must differ. File-mode `validate`, `plan`
 and `apply` (and `export --output`) refuse before writing when they resolve to
-the same file, whether or not the repository declares mesh fragments.
+the same file, whether or not the repository declares mesh fragments. Two
+environments can meet in one file as well: `assembled/<env>-mesh.yaml` is the
+mesh document of `<env>` and the gateway document of `<env>-mesh`.
+`apply-on-merge.yml` fails a file-mode apply that would replace the other
+environment's document; see
+[the quickstart](quickstart.md) for the names to avoid.
 
 ### Retraction
 

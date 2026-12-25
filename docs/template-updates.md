@@ -110,26 +110,83 @@ refuses:
 - a path that does not resolve to somewhere under the repository root;
 - an upstream revision that records a managed path as a link or a submodule.
 
-Adopted files are written to a temporary file beside the destination and then
-renamed into place. A destination that is a hard link is therefore replaced in
-your repository, and the other copy is left alone. The tool runs on Linux and
+Adopted files are written to temporary files first and then moved into place. A
+destination that is a hard link is therefore replaced in your repository, and
+the other copy is left alone. The tool runs on Linux and
 macOS, and refuses to run on a platform that cannot open a file without
 following links.
 
 An adopted file gets the mode Git would check it out with: executable or not,
 as upstream records it, minus your umask. As in Git, only the owner's execute
-bit counts when comparing a local file, and not even that when your repository
-sets `core.fileMode=false`.
+bit counts when comparing a local file.
 
-**Leftover temporary files.** An interrupted `apply` can leave a file named
+### When `apply` stops before it is complete
+
+`apply` prefers stopping to guessing:
+
+- **Something changed while it ran.** Each path is compared with what was
+  planned before the first change, and again directly before it is removed or
+  replaced. An edited file, or one that appeared where a new file goes, is left
+  as it is and named in the error. Do not edit the repository during an update.
+- **Two names that are one file here.** Git tells `docs/x` and `docs/X` apart;
+  the usual macOS and Windows file systems do not. If upstream has both, or has
+  a name that your repository spells differently, `status`, `plan` and `apply`
+  refuse, name both and change nothing. Rename yours as the error says, or run
+  the update in a checkout on a case-sensitive file system. There, such names
+  work.
+- **No space, or another file error.** All new files are written before the
+  first removal, so this normally leaves the repository unchanged.
+
+In each case, and when a conflict or an executable bit is left, the baseline is
+not advanced and the output holds the command that continues the update. It
+names the **commit** that was being adopted. Use it rather than the branch: if
+upstream moved on, a run against the branch would compare the files already
+adopted with a revision they did not come from. It would miss, for example, a
+file that you adopted and upstream has since deleted. When the update is
+complete, the baseline records that commit; pass `--to main` at your next
+update to follow the branch again. A password in the upstream URL is printed as
+`CREDENTIALS`.
+
+### Executable bits with `core.fileMode=false`
+
+When your repository sets `core.fileMode=false`, Git ignores the execute bit in
+the work tree, and so does the comparison: a bit that differs there is not a
+local edit. Your repository then records a file's mode only in Git's index, and
+`git add` does not update it. So when **upstream** changes a mode (or adds an
+executable file), `plan` lists it under "Executable bits Git will not pick up
+here" with the command that records it:
+
+```bash
+git --literal-pathspecs add --chmod=+x -- .github/scripts/tool.sh
+```
+
+`apply` writes the file, exits 1 and **does not advance the baseline** until
+the index carries the new mode. Run the listed commands from the repository
+root, then the `apply` command below them. In `--format json` the commands are
+in `index_updates`. Two cases have their own message:
+
+- The file is **not in the index**. The command adds it. If your ignore rules
+  cover the file, the command says `--force`, because Git would refuse it
+  otherwise; it stays tracked from then on.
+- The index holds an **unfinished merge** of the file. Resolve that first; no
+  command is printed, since `git add` would settle the merge as a side effect.
+  `--format json` lists these in `index_unmerged`.
+
+If you keep or merge a file whose mode upstream also changed, the report says
+so; set the mode yourself if you want it. `detect-baseline` matches file
+contents only and lists the files whose executable bit differs from the commit
+it found.
+
+**Leftover temporary files.** An interrupted `apply` can leave files named
+`.gitforgeops-template-update-<16 hex digits>.tmp`; earlier versions left
 `.<file>.template-update-<16 hex digits>`. `detect-baseline`, `status`, `plan`
 and `apply` look for these beside each upstream-managed file and under each
 upstream-managed directory. In the repository root, `.github/` and
-`.gitforgeops/` they look only for the temporary of a managed file's own name.
+`.gitforgeops/` they accept the older form only for a managed file's own name.
 Only `apply` and `detect-baseline --write` delete one, and only once it is at
 least ten minutes old, since a younger one may belong to an update still
 running. Otherwise it is reported on stderr and left in place. Only a regular
-file with exactly that name is ever removed, and a nested clone's `.git`
+file with exactly such a name is ever removed, and a nested clone's `.git`
 directory is never searched.
 
 ## Finding out an update exists
@@ -142,14 +199,33 @@ There is no push notification. Check in one of these ways:
 2. **Run `status` on a schedule.** It is read-only and needs no credentials:
 
    ```bash
-   python3 .github/scripts/template_update.py status
+   python3 .github/scripts/template_update.py status --to main
    ```
 
-   For any file, its output includes the `git diff` command to inspect the
-   upstream change.
+   When there is a conflict, its output includes the `git diff` command to
+   inspect the upstream change.
 
-`status` always exits 0; it is a report. `plan` exits 1 when there is a
-conflict, so use `plan` if you want a job to go red.
+**Name the target.** Without `--to`, the target is the ref your last `apply`
+recorded in `.gitforgeops/baseline.json`. After `apply --to v0.2.0` that is the
+tag `v0.2.0`, which never moves, so a bare `status` keeps reporting "Nothing to
+adopt" whatever upstream publishes (and prints a note saying so).
+
+- To follow upstream's branch, pass `--to main`. It also reports changes that
+  are not released yet.
+- To adopt releases only, watch the releases page or list the tags, then name
+  the newer one yourself; nothing selects it for you:
+
+  ```bash
+  git ls-remote --tags --refs --sort=-v:refname \
+    https://github.com/ferrum-edge/ferrum-edge-git-forge-ops.git 'v*'
+  python3 .github/scripts/template_update.py status --to v0.3.0
+  ```
+
+`status` is a report: it exits 0 whenever it could compare the two revisions,
+even with updates or conflicts to report. It exits 1 when it could not, for
+example because the target does not exist or upstream cannot be reached, so do
+not discard the exit code of a scheduled run. `plan` also exits 1 when there is
+a conflict, so use `plan` if you want a job to go red.
 
 `plan` and `apply` compare only paths present in the recorded baseline tree or
 the target tree. A file you added at a path that exists in neither is not part
@@ -195,7 +271,8 @@ python3 .github/scripts/template_update.py apply --to v0.2.0
 ```
 
 `--to` takes any upstream revision: a release tag, a branch or a commit SHA.
-Without it, the ref recorded in your baseline (`main` by default) is used.
+Without it, the ref recorded in your baseline is used: `main` at first, and
+after an `apply --to` whatever that named.
 Branch names resolve the same way whether the upstream (`--upstream`, or the
 baseline's `upstream`; the HTTPS URL by default) is a URL or a local clone, so
 `main` needs no `origin/` prefix.
@@ -236,13 +313,23 @@ never recorded as complete. Resolve each conflict deliberately:
 
 `--keep` is never a default. It accepts only a path that is actually in
 conflict for this update, so a typo or a decision left over from an older
-update is refused. Once every conflict is resolved, re-run `apply` to record
-the baseline, and commit.
+update is refused. Once every conflict is resolved, run the `apply` command the
+output shows to record the baseline, and commit. An `apply` that was
+interrupted is resumed with the same command, or by repeating the one you ran
+if upstream has not moved: what it already wrote counts as adopted.
 
 When upstream turns a file into a directory, the new files under it are
 adopted only together with the file's removal. While that file is in conflict,
 they are reported as conflicts too. If you keep the file with `--keep`, name
-each of them with `--keep` as well, or adopt the removal instead.
+each of them with `--keep` as well, or adopt the removal instead. The same goes
+for a new upstream file below a path where you have a file of your own.
+
+When upstream turns a directory into a file, the new file is adopted once the
+directory holds nothing but files this update removes. Anything else in it (a
+file you edited or added, even one Git ignores) makes the new file a conflict
+that names what is in the way. Move or delete that, or keep the directory by
+naming the path with `--keep`. A kept file or directory stays reported as a
+local edit, and later upstream changes to it are conflicts again.
 
 ### Review it like the code change it is
 

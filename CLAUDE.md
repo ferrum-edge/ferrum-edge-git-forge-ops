@@ -634,6 +634,12 @@ gateway resources.
 - `validate` / `plan` / `apply` run a second pass, `ferrum-edge validate -m
   mesh`, over the rendered bytes.
 - Mesh never appears in `diff`; there is no live API to compare.
+- `apply-on-merge.yml` publishes it to `assembled/<env>-mesh.yaml`, also the
+  gateway document of an environment `<env>-mesh`. `output_files.py` (both jobs)
+  refuses only a real overwrite, told by the document already there: `check`
+  runs before the apply and warns while it cannot know; `restore` runs after it
+  and puts a replaced gateway document back, because only the apply decides
+  whether a mesh document is published.
 
 **Publication reconciles.** `apply::reconcile_mesh_file` is total over
 `Option<&MeshConfigSpec>`. Removing the last fragment **retracts** the
@@ -2063,6 +2069,23 @@ Invariants:
 - Conflicts (`L ≠ B` and `L ≠ U`) are reported, never overwritten, and the
   baseline does not advance while one remains. `--keep PATH` is refused for a
   path not in conflict.
+- Every state a stopped `apply` leaves must be plannable. A path that is a
+  directory here, or lies below a regular file, reads as an absent file; an
+  adoptable file waits as a conflict while local content the same update does
+  not remove is in its way (`_file_above`, `_entries_below`). Removals are
+  written first.
+- With `core.fileMode=false` the work tree's execute bit is noise, but an
+  upstream mode change is not: it is compared with the index
+  (`Plan.index_updates`), and the baseline waits until the printed
+  `git --literal-pathspecs add --chmod` has been run. An index without an entry
+  and one with an unfinished merge are cases of their own.
+- Stop and explain, with nothing changed, beats recovery. `apply` compares each
+  path with what was planned, prepares every temporary file before the first
+  removal, and compares again directly before each change; a new file is
+  published with `link`, which fails if the name was taken. Two names that this
+  file system treats as one are refused (`_refuse_aliases`).
+- An unfinished `apply` prints the command that continues it, pinned to the
+  target's commit so a moved branch is not mixed in.
 - `detect-baseline [--write]` finds the exact upstream commit whose managed
   files match (inexact needs `--accept-closest`), because a template copy
   inherits upstream's `baseline.json`. It lists local files with `git ls-files

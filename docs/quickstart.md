@@ -192,6 +192,10 @@ releases, re-run with `--release-tag-bypass app:<id>`, `user:<login>` or
 
 ## 4. Commit the repository configuration
 
+Step 3 protected `main`, so put this file on a branch and open one pull request
+with it and the resources from step 6. Merged on its own, it starts an apply
+that needs the secrets from step 5.
+
 **GitHub Actions deploys nothing without this file.** Local CLI use does not
 need it: `gitforgeops validate`, `diff` and `plan` fall back to a synthetic
 local `default` environment configured only by `FERRUM_*` variables. The
@@ -223,6 +227,15 @@ The environment name must match `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`, because
 it becomes a GitHub Actions matrix value, an `environment:` binding and a
 `.state/<name>.json` path. It must also equal the GitHub Environment name the
 bootstrap script created.
+
+In file mode, avoid declaring both `<env>` and `<env>-mesh` (`staging` and
+`staging-mesh`, say). The mesh document of the first and the gateway document
+of the second are the same file, `assembled/<env>-mesh.yaml`. Whichever
+environment writes it first owns it: `apply-on-merge.yml` fails an apply that
+would replace the other's document, and leaves that document as it was. Rename
+one of the two. If one of them uses API mode, or the first publishes no mesh
+policy, they do not collide. The workflow warns, naming both, while it cannot
+tell yet.
 
 Never put a URL, secret name or credential in this file.
 
@@ -428,8 +441,10 @@ Open the pull request. You should see:
   validation, with no gateway contact.
 - **`rust-ci-check`**, **`security-*`**, **`trusted-supply-chain-policy`** and
   **`state-guard-reject-state-edits`**: the other required checks.
-- **`GitForgeOps Trusted PR Live Review`**, waiting for the environment
-  reviewer. Once approved, it posts a review comment listing the resources that
+- **`GitForgeOps Trusted PR Live Review`**. On this first pull request it has
+  nothing to review, because it reads the environments from `main`, which has
+  no `config.yaml` yet. On later ones it waits for the environment reviewer.
+  Once approved, it posts a review comment listing the resources that
   would be added, the credential slots awaiting allocation, and the verdict.
 
 Merge it. The required checks must pass; no approving review is required.
@@ -534,7 +549,9 @@ revision with its own overlay.
 For a real promotion path (staging applies, representative traffic is
 verified, and only then is production authorized for the same revision), set
 `promotion.requires: staging` on production and declare staging's checks in
-`.gitforgeops/smoke.yaml`. See [Staged promotion](../README.md#staged-promotion).
+`.gitforgeops/smoke.yaml`. Without those checks production stays blocked. See
+[Add staging in front of production](../README.md#add-staging-in-front-of-production)
+for everything the first staged merge needs.
 
 ---
 

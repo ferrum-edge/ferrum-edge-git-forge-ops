@@ -6,6 +6,20 @@
 # (gateway URL, JWT secret, TLS certs) lives in GitHub Environment Secrets,
 # *not* in this file — each env name here maps by-convention to a GitHub
 # Environment of the same name.
+#
+# This example is a STAGED setup, not a first setup. For a first apply, declare
+# one shared environment as README.md, "Set up your own repository", shows.
+# Merged as it is, this file blocks production until all of these exist:
+#
+#   - a GitHub Environment with a reviewer and secrets for EVERY environment
+#     below (delete the ones you do not use: an environment that cannot apply
+#     also stops the promotion);
+#   - `.gitforgeops/smoke.yaml` with checks for `staging`;
+#   - the FERRUM_VERIFY_BASE_URL secret in the `staging` GitHub Environment, and
+#     its FERRUM_VERIFY_PROBE_CONSUMERS variable if a check sends a credential.
+#
+# Its production is also `exclusive`: it deletes what the repository does not
+# declare. See README.md, "Add staging in front of production".
 
 version: 1
 

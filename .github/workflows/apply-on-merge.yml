@@ -281,6 +281,21 @@ jobs:
             "$TRIGGER_SHA" "$fresh_head" --branch "$DEFAULT_BRANCH"
           echo "applied_sha=$fresh_head" >> "$GITHUB_OUTPUT"
 
+      # File mode publishes `assembled/<env>.yaml` and, for the mesh document,
+      # `assembled/<env>-mesh.yaml`. The second is also the gateway document of
+      # an environment named `<env>-mesh` (#884). Refuse before anything is
+      # written when that file is known to be the other environment's; warn when
+      # it may become so. The step after the apply covers what only the apply
+      # can tell.
+      - name: Refuse to replace another environment's output
+        timeout-minutes: 1
+        if: steps.deployment-mode.outputs.mode == 'file'
+        env:
+          ENVIRONMENT: ${{ matrix.environment }}
+          INDEPENDENT: ${{ needs.list-envs.outputs.envs }}
+          PROMOTED: ${{ needs.list-envs.outputs.promotions }}
+        run: python3 -I .github/scripts/output_files.py check
+
       - name: Download ferrum-edge binary
         timeout-minutes: 5
         env:
@@ -515,6 +530,18 @@ jobs:
           GITFORGEOPS_PR_NUMBER: ${{ steps.pr.outputs.number }}
         run: gitforgeops apply --auto-approve
 
+      # Whether this environment publishes mesh policy is decided by the apply.
+      # If its mesh document replaced another environment's gateway document,
+      # put that one back and fail. The commit below still runs, so the ledger
+      # records what the apply did.
+      - name: Keep another environment's output
+        timeout-minutes: 1
+        if: ${{ !cancelled() && steps.deployment-mode.outputs.mode == 'file' && steps.apply-file.outcome != 'skipped' }}
+        env:
+          ENVIRONMENT: ${{ matrix.environment }}
+          INDEPENDENT: ${{ needs.list-envs.outputs.envs }}
+          PROMOTED: ${{ needs.list-envs.outputs.promotions }}
+        run: python3 -I .github/scripts/output_files.py restore
 
       # A successful apply proves the gateway accepted a configuration write.
       # It does not prove the route answers, the upstream is reachable, or that
@@ -771,7 +798,7 @@ jobs:
     # Every step carries its own timeout and this job budget covers their sum,
     # so a hung step fails (and is recorded) while the ledger commit still
     # runs. A job timeout cancels the job, which skips that commit.
-    timeout-minutes: 260
+    timeout-minutes: 265
     permissions:
       contents: read
       pull-requests: write
@@ -908,6 +935,21 @@ jobs:
             python3 -I - classify \
             "$TRIGGER_SHA" "$fresh_head" --branch "$DEFAULT_BRANCH"
           echo "applied_sha=$fresh_head" >> "$GITHUB_OUTPUT"
+
+      # File mode publishes `assembled/<env>.yaml` and, for the mesh document,
+      # `assembled/<env>-mesh.yaml`. The second is also the gateway document of
+      # an environment named `<env>-mesh` (#884). Refuse before anything is
+      # written when that file is known to be the other environment's; warn when
+      # it may become so. The step after the apply covers what only the apply
+      # can tell.
+      - name: Refuse to replace another environment's output
+        timeout-minutes: 1
+        if: steps.deployment-mode.outputs.mode == 'file'
+        env:
+          ENVIRONMENT: ${{ matrix.scope.environment }}
+          INDEPENDENT: ${{ needs.list-envs.outputs.envs }}
+          PROMOTED: ${{ needs.list-envs.outputs.promotions }}
+        run: python3 -I .github/scripts/output_files.py check
 
       # The revision is fixed by the guard above. Now prove it is the one the
       # predecessor applied and verified — or a descendant of it that differs
@@ -1175,6 +1217,18 @@ jobs:
           GITFORGEOPS_PR_NUMBER: ${{ steps.pr.outputs.number }}
         run: gitforgeops apply --auto-approve
 
+      # Whether this environment publishes mesh policy is decided by the apply.
+      # If its mesh document replaced another environment's gateway document,
+      # put that one back and fail. The commit below still runs, so the ledger
+      # records what the apply did.
+      - name: Keep another environment's output
+        timeout-minutes: 1
+        if: ${{ !cancelled() && steps.deployment-mode.outputs.mode == 'file' && steps.apply-file.outcome != 'skipped' }}
+        env:
+          ENVIRONMENT: ${{ matrix.scope.environment }}
+          INDEPENDENT: ${{ needs.list-envs.outputs.envs }}
+          PROMOTED: ${{ needs.list-envs.outputs.promotions }}
+        run: python3 -I .github/scripts/output_files.py restore
 
       # A successful apply proves the gateway accepted a configuration write.
       # It does not prove the route answers, the upstream is reachable, or that

@@ -44,8 +44,9 @@ Usage::
     template_update.py apply    [--upstream PATH|URL] [--to REF] [--keep PATH ...]
 
 `apply` writes only the clean updates and refuses to advance the recorded
-baseline while any conflict remains, so a half-adopted update cannot be
-mistaken for a completed one. `--keep PATH` is how a conflict is resolved in
+baseline while any conflict remains, or while Git's index does not record an
+executable-bit change that `core.fileMode=false` hides from it, so a
+half-adopted update cannot be mistaken for a completed one. `--keep PATH` is how a conflict is resolved in
 favour of the local file: it is a decision named on the command line, never a
 default, and it may only name a path that is actually in conflict.
 
@@ -61,9 +62,14 @@ directory at a time from the repository root, never through a symbolic link:
 a link, or a special file, at a managed path or at any directory above it is
 refused with an error before anything is written, and a path that does not
 normalize to somewhere under the root is refused outright. Adopted files are
-written to a sibling temporary file and renamed into place, so a destination
-that is a link to (or a hard link of) a file elsewhere has its own directory
-entry replaced instead of the other file written through it.
+written to temporary files before the first change and moved into place, so a
+destination that is a link to (or a hard link of) a file elsewhere has its own
+directory entry replaced instead of the other file written through it.
+
+Where something is not what the plan was computed from, `apply` stops and says
+so instead of recovering: a file edited since, a destination that appeared
+since, or two names that this file system treats as one (`docs/x` and `docs/X`
+where case is ignored).
 """
 
 from __future__ import annotations
@@ -71,18 +77,22 @@ from __future__ import annotations
 import argparse
 import contextlib
 import errno
+import hashlib
 import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import time
-from dataclasses import dataclass, field
+import unicodedata
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Optional
 
 BASELINE_PATH = Path(".gitforgeops/baseline.json")
 DEFAULT_UPSTREAM = "https://github.com/ferrum-edge/ferrum-edge-git-forge-ops.git"
@@ -331,7 +341,16 @@ def require_confinement_support() -> None:
         and hasattr(os, "O_DIRECTORY")
         and all(
             call in os.supports_dir_fd
-            for call in (os.open, os.stat, os.mkdir, os.rename, os.unlink, os.readlink)
+            for call in (
+                os.open,
+                os.stat,
+                os.link,
+                os.mkdir,
+                os.rename,
+                os.rmdir,
+                os.unlink,
+                os.readlink,
+            )
         )
         and os.listdir in os.supports_fd
         and os.stat in os.supports_follow_symlinks
@@ -385,12 +404,14 @@ def _refusal(relative: str, shown: str, what: str) -> UpdateError:
 
 @contextlib.contextmanager
 def _parent_directory(
-    root: Path, relative: str, *, create: bool = False, missing_parent: bool = False
+    root: Path, relative: str, *, create: bool = False, any_shape: bool = False
 ):
     """The directory holding `relative`, reached without following any link.
 
     Yields (descriptor, final component), or (None, final component) when a
-    parent directory does not exist and `create` is false. Each component is
+    parent directory does not exist and `create` is false. With `any_shape`, a
+    regular file where a parent directory would be counts as a missing parent,
+    since nothing can exist below it. Each component is
     opened relative to the descriptor of the one before it, so a link swapped
     in while the path is walked is refused rather than followed.
     """
@@ -420,7 +441,7 @@ def _parent_directory(
                         f"directory: {error}"
                     ) from error
             except OSError as error:
-                if missing_parent and error.errno == errno.ENOTDIR:
+                if any_shape and error.errno == errno.ENOTDIR:
                     info = _lstat_at(current, part)
                     if info is not None and stat.S_ISREG(info.st_mode):
                         missing = True
@@ -435,19 +456,22 @@ def _parent_directory(
         os.close(current)
 
 
-def read_local(
-    root: Path, relative: str, *, missing_parent: bool = False
-) -> bytes | None:
+def read_local(root: Path, relative: str) -> bytes | None:
     """A regular file's bytes, or None when it (or a parent) does not exist."""
-    found = _read_local_file(root, relative, missing_parent=missing_parent)
+    found = _read_local_file(root, relative)
     return None if found is None else found[0]
 
 
 def _read_local_file(
-    root: Path, relative: str, *, missing_parent: bool = False
+    root: Path, relative: str, *, any_shape: bool = False
 ) -> tuple[bytes, int] | None:
-    """A regular file's bytes and the mode of the very file they were read from."""
-    with _parent_directory(root, relative, missing_parent=missing_parent) as (parent, name):
+    """A regular file's bytes and the mode of the very file they were read from.
+
+    With `any_shape`, a path that is a directory here, or that lies below a
+    regular file, holds no file and reads as absent. A link or a special file
+    is refused either way.
+    """
+    with _parent_directory(root, relative, any_shape=any_shape) as (parent, name):
         if parent is None:
             return None
         try:
@@ -460,11 +484,89 @@ def _read_local_file(
             info = _lstat_at(parent, name)
             what = "not readable" if info is None else _kind(info.st_mode)
             raise _refusal(relative, relative, what) from None
+        # Checked before `fdopen`, which raises its own error for a directory.
+        mode = os.fstat(descriptor).st_mode
+        if not stat.S_ISREG(mode):
+            os.close(descriptor)
+            if any_shape and stat.S_ISDIR(mode):
+                return None
+            raise _refusal(relative, relative, _kind(mode))
         with os.fdopen(descriptor, "rb") as handle:
-            mode = os.fstat(handle.fileno()).st_mode
-            if not stat.S_ISREG(mode):
-                raise _refusal(relative, relative, _kind(mode))
             return handle.read(), mode
+
+
+def _file_above(root: Path, relative: str) -> str | None:
+    """The parent of `relative` that is a regular file here, if one is."""
+    parts = _components(relative)
+    for length in range(1, len(parts)):
+        ancestor = "/".join(parts[:length])
+        with _parent_directory(root, ancestor) as (parent, name):
+            info = None if parent is None else _lstat_at(parent, name)
+        if info is None:
+            return None
+        if stat.S_ISREG(info.st_mode):
+            return ancestor
+    return None
+
+
+def _entries_below(root: Path, relative: str) -> list[str]:
+    """Everything but directories below `relative`, without following a link.
+
+    Empty when `relative` is not a directory. Nothing is left out (an ignored
+    file, a nested clone's `.git`): the caller asks what would be lost if the
+    directory went away.
+    """
+    found: list[str] = []
+
+    def walk(parent: int, name: str, shown: str) -> None:
+        descriptor = os.open(name, _DIRECTORY_FLAGS, dir_fd=parent)
+        try:
+            for child in sorted(os.listdir(descriptor)):
+                info = _lstat_at(descriptor, child)
+                if info is None:
+                    continue
+                if stat.S_ISDIR(info.st_mode):
+                    walk(descriptor, child, f"{shown}/{child}")
+                else:
+                    found.append(f"{shown}/{child}")
+        finally:
+            os.close(descriptor)
+
+    with _parent_directory(root, relative, any_shape=True) as (parent, name):
+        info = None if parent is None else _lstat_at(parent, name)
+        if info is not None and stat.S_ISDIR(info.st_mode):
+            walk(parent, name, relative)
+    return found
+
+
+def _remove_empty_directory(root: Path, relative: str) -> None:
+    """Remove the directory at `relative` when it holds nothing but directories.
+
+    Git does not track an empty directory, so this loses nothing. A file that
+    appeared below it since the plan was computed stops the run instead.
+    """
+
+    def remove(parent: int, name: str, shown: str) -> None:
+        descriptor = os.open(name, _DIRECTORY_FLAGS, dir_fd=parent)
+        try:
+            for child in os.listdir(descriptor):
+                info = _lstat_at(descriptor, child)
+                if info is None:
+                    continue
+                if not stat.S_ISDIR(info.st_mode):
+                    raise UpdateError(
+                        f"refusing {relative}: the directory here still holds "
+                        f"{shown}/{child}; re-run to plan again"
+                    )
+                remove(descriptor, child, f"{shown}/{child}")
+        finally:
+            os.close(descriptor)
+        os.rmdir(name, dir_fd=parent)
+
+    with _parent_directory(root, relative) as (parent, name):
+        info = None if parent is None else _lstat_at(parent, name)
+        if info is not None and stat.S_ISDIR(info.st_mode):
+            remove(parent, name, relative)
 
 
 def _umask() -> int:
@@ -473,55 +575,316 @@ def _umask() -> int:
     return mask
 
 
+# What a path held when it was planned: a file's bytes and mode, or None for no
+# file. `_ANYTHING` is for a caller that planned nothing.
+Evidence = Optional[tuple[bytes, int]]
+_ANYTHING = object()
+
+
+def _require_planned(
+    parent: int | None, name: str, relative: str, planned: object
+) -> bool:
+    """Whether a regular file is at `name`; refuses one the plan did not see.
+
+    Called directly before each removal and each replacement, so an edit made
+    while the update runs is left alone instead of being lost.
+    """
+    info = None if parent is None else _lstat_at(parent, name)
+    if info is not None and not stat.S_ISREG(info.st_mode):
+        raise _refusal(relative, relative, _kind(info.st_mode))
+    if planned is _ANYTHING:
+        return info is not None
+    current: Evidence = None
+    if info is not None:
+        descriptor = os.open(
+            name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent
+        )
+        with os.fdopen(descriptor, "rb") as handle:
+            current = handle.read(), os.fstat(handle.fileno()).st_mode
+    if current != planned:
+        raise _changed_since_planned(relative, current, planned)
+    return info is not None
+
+
+def _changed_since_planned(
+    relative: str, current: Evidence, planned: object
+) -> UpdateError:
+    if planned is None:
+        what = "appeared"
+    elif current is None:
+        what = "was removed"
+    else:
+        what = "changed"
+    return UpdateError(
+        f"{relative} {what} while the update was running, so it was left as it "
+        "is. Make sure nothing else is writing to this repository, then plan again"
+    )
+
+
+def _temporary_name() -> str:
+    # Of fixed length: a name built from the destination's own can be too long
+    # for the file system although the destination's is not.
+    return f".gitforgeops-template-update-{secrets.token_hex(8)}.tmp"
+
+
+def _prepare_local(root: Path, relative: str, content: bytes, executable: bool) -> str:
+    """Write a temporary file for `relative` and return its path.
+
+    It goes into the closest directory above the destination that exists. The
+    destination's own directory may not exist yet, or may still be the file
+    this update turns into a directory.
+    """
+    mode = (0o777 if executable else 0o666) & ~_umask()
+    parts = _components(relative)
+    for length in range(len(parts) - 1, -1, -1):
+        temporary = "/".join([*parts[:length], _temporary_name()])
+        with _parent_directory(root, temporary, any_shape=True) as (parent, name):
+            if parent is None:
+                continue
+            descriptor = os.open(
+                name,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                0o666,
+                dir_fd=parent,
+            )
+            try:
+                with os.fdopen(descriptor, "wb") as handle:
+                    handle.write(content)
+                    os.fchmod(handle.fileno(), mode)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            except BaseException:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(name, dir_fd=parent)
+                raise
+        return temporary
+    raise AssertionError("the repository root is always a directory")
+
+
+def _discard_temporary(root: Path, temporary: str) -> None:
+    with _parent_directory(root, temporary, any_shape=True) as (parent, name):
+        if parent is not None:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(name, dir_fd=parent)
+
+
+# What a file system without hard links answers to `link`.
+_NO_HARD_LINKS = (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS)
+
+
+def _publish_local(
+    root: Path, relative: str, temporary: str, planned: object
+) -> None:
+    """Move a prepared temporary file to `relative`, if it is still as planned."""
+    with (
+        _parent_directory(root, temporary) as (source, source_name),
+        _parent_directory(root, relative, create=True) as (parent, name),
+    ):
+        exists = _require_planned(parent, name, relative, planned)
+        if not exists and planned is not _ANYTHING:
+            # A link, unlike a rename, fails when the name was taken meanwhile.
+            try:
+                os.link(
+                    source_name,
+                    name,
+                    src_dir_fd=source,
+                    dst_dir_fd=parent,
+                    follow_symlinks=False,
+                )
+            except FileExistsError:
+                raise _changed_since_planned(relative, None, None) from None
+            except OSError as error:
+                if error.errno not in _NO_HARD_LINKS:
+                    raise
+            else:
+                os.unlink(source_name, dir_fd=source)
+                return
+        os.rename(source_name, name, src_dir_fd=source, dst_dir_fd=parent)
+
+
 def write_local(
-    root: Path, relative: str, content: bytes, executable: bool = False
+    root: Path,
+    relative: str,
+    content: bytes,
+    executable: bool = False,
+    planned: object = _ANYTHING,
 ) -> None:
     """Replace a regular file (or create it) without following any link.
 
-    The bytes go to a sibling temporary file that is renamed over the
-    destination, which replaces the destination's own directory entry: a hard
-    link to a file elsewhere is detached from it rather than written through.
-    The new file's mode is the one Git would check out, `0777` or `0666` less
-    the umask; the permission and special bits of the file it replaces are
-    not carried over.
+    The bytes go to a temporary file that is renamed over the destination,
+    which replaces the destination's own directory entry: a hard link to a
+    file elsewhere is detached from it rather than written through. The new
+    file's mode is the one Git would check out, `0777` or `0666` less the
+    umask; the permission and special bits of the file it replaces are not
+    carried over.
     """
-    mode = (0o777 if executable else 0o666) & ~_umask()
-    with _parent_directory(root, relative, create=True) as (parent, name):
-        existing = _lstat_at(parent, name)
-        if existing is not None and not stat.S_ISREG(existing.st_mode):
-            raise _refusal(relative, relative, _kind(existing.st_mode))
-        temporary = f".{name}.template-update-{secrets.token_hex(8)}"
-        descriptor = os.open(
-            temporary,
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-            0o666,
-            dir_fd=parent,
-        )
-        try:
-            with os.fdopen(descriptor, "wb") as handle:
-                handle.write(content)
-                os.fchmod(handle.fileno(), mode)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.rename(temporary, name, src_dir_fd=parent, dst_dir_fd=parent)
-        except BaseException:
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(temporary, dir_fd=parent)
-            raise
+    temporary = _prepare_local(root, relative, content, executable)
+    try:
+        _publish_local(root, relative, temporary, planned)
+    except BaseException:
+        _discard_temporary(root, temporary)
+        raise
 
 
-def remove_local(root: Path, relative: str) -> bool:
+def remove_local(root: Path, relative: str, planned: object = _ANYTHING) -> bool:
     """Unlink a regular file; False when there was nothing to remove."""
-    with _parent_directory(root, relative) as (parent, name):
-        if parent is None:
+    with _parent_directory(root, relative, any_shape=True) as (parent, name):
+        if not _require_planned(parent, name, relative, planned):
             return False
-        existing = _lstat_at(parent, name)
-        if existing is None:
-            return False
-        if not stat.S_ISREG(existing.st_mode):
-            raise _refusal(relative, relative, _kind(existing.st_mode))
         os.unlink(name, dir_fd=parent)
         return True
+
+
+# -- names a file system treats as one ------------------------------------------
+#
+# Git's trees tell `docs/x` and `docs/X` apart. A file system that ignores case
+# does not, so there one of them can be removed or overwritten as the other.
+
+
+def _folded(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+class _DiskNames:
+    """How the entries of this repository are really spelled on disk."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self._listings: dict[str, frozenset[str] | None] = {}
+        self._ignores_case: dict[str, bool] = {}
+
+    def _listing(self, directory: str) -> frozenset[str] | None:
+        """The names in a real directory; None for anything else."""
+        if directory not in self._listings:
+            names: frozenset[str] | None = None
+            if not directory:
+                names = frozenset(os.listdir(self.root))
+            else:
+                with _parent_directory(self.root, directory, any_shape=True) as (
+                    parent,
+                    name,
+                ):
+                    info = None if parent is None else _lstat_at(parent, name)
+                    if info is not None and stat.S_ISDIR(info.st_mode):
+                        descriptor = os.open(name, _DIRECTORY_FLAGS, dir_fd=parent)
+                        try:
+                            names = frozenset(os.listdir(descriptor))
+                        finally:
+                            os.close(descriptor)
+            self._listings[directory] = names
+        return self._listings[directory]
+
+    def _exists(self, relative: str) -> bool:
+        with _parent_directory(self.root, relative, any_shape=True) as (parent, name):
+            return parent is not None and _lstat_at(parent, name) is not None
+
+    def spelled(self, relative: str) -> tuple[str, str | None]:
+        """(the part of `relative` that exists, its spelling on disk if different)."""
+        actual = ""
+        asked = ""
+        for part in _components(relative):
+            names = self._listing(actual)
+            if names is None:
+                break
+            here = f"{actual}/{part}" if actual else part
+            if part not in names:
+                if not self._exists(here):
+                    break
+                # It exists under a name the directory does not list: the file
+                # system found another spelling of it.
+                same = sorted(name for name in names if _folded(name) == _folded(part))
+                if not same:
+                    raise UpdateError(
+                        f"{here} exists here, but its directory lists no such "
+                        "name; the template updater cannot tell which file it is"
+                    )
+                here = f"{actual}/{same[0]}" if actual else same[0]
+            asked = f"{asked}/{part}" if asked else part
+            actual = here
+        return asked, None if actual == asked else actual
+
+    def ignores_case(self, directory: str) -> bool:
+        """Whether names in `directory` (existing or not) match in any case.
+
+        Asked of an entry that is there, so a read-only command writes nothing.
+        A directory with nothing to ask about answers as the one above it.
+        """
+        if directory not in self._ignores_case:
+            answer: bool | None = None
+            names = self._listing(directory) or frozenset()
+            for name in sorted(names):
+                other = name.swapcase()
+                if other not in names and _folded(other) == _folded(name):
+                    answer = self._exists(f"{directory}/{other}" if directory else other)
+                    break
+            if answer is None:
+                answer = bool(directory) and self.ignores_case(
+                    directory.rpartition("/")[0]
+                )
+            self._ignores_case[directory] = answer
+        return self._ignores_case[directory]
+
+    def same_entry(self, directory: str, one: str, other: str) -> bool:
+        if self.ignores_case(directory):
+            return True
+        # macOS file systems ignore how an accent is composed even where they
+        # respect case.
+        return sys.platform == "darwin" and unicodedata.normalize(
+            "NFC", one
+        ) == unicodedata.normalize("NFC", other)
+
+
+def _refuse_aliases(
+    root: Path, before_tree: dict[str, TreeEntry], after_tree: dict[str, TreeEntry]
+) -> set[str]:
+    """Refuse an update in which two names are one entry on this file system.
+
+    Returns the baseline-only paths that count as already removed: their file
+    was renamed by hand to the spelling the target uses.
+    """
+    disk = _DiskNames(root)
+    siblings: dict[tuple[str, str], str] = {}
+    for path in sorted(after_tree):
+        parts = _components(path)
+        for index, part in enumerate(parts):
+            directory = "/".join(parts[:index])
+            first = siblings.setdefault((directory, _folded(part)), part)
+            if first != part and disk.same_entry(directory, first, part):
+                prefix = f"{directory}/" if directory else ""
+                raise UpdateError(
+                    f"upstream has both {prefix}{first} and {prefix}{part}, which "
+                    "are one and the same name on this file system, so one would "
+                    "replace the other. Nothing was changed. Run the update in a "
+                    "checkout on a case-sensitive file system"
+                )
+    renamed: set[str] = set()
+    for path in sorted(set(before_tree) | set(after_tree)):
+        asked, actual = disk.spelled(path)
+        if actual is None:
+            continue
+        if path not in after_tree:
+            if asked != path:
+                # Only a directory above it is spelled differently; the file
+                # itself is gone, which is what upstream did.
+                renamed.add(path)
+                continue
+            if actual in after_tree:
+                renamed.add(path)
+                continue
+            raise UpdateError(
+                f"upstream removed {path}, but this repository has it as {actual}, "
+                "and both are one and the same name on this file system. Nothing "
+                f"was changed. Remove {actual} (`git rm`) if you do not need it, or "
+                f"rename it to a name that differs from {path} in more than case, "
+                "then re-run"
+            )
+        raise UpdateError(
+            f"upstream has {asked}, but this repository has it as {actual}, and "
+            "both are one and the same name on this file system. Nothing was "
+            f"changed. Rename it to upstream's spelling (`git mv {shlex.quote(actual)} "
+            f"{shlex.quote(asked)}`), then re-run"
+        )
+    return renamed
 
 
 @dataclass
@@ -558,7 +921,7 @@ class Baseline:
             validate_object_id(data["commit"], f"{BASELINE_PATH} commit"),
         )
 
-    def write(self, root: Path) -> None:
+    def write(self, root: Path, planned: object = _ANYTHING) -> None:
         write_local(
             root,
             BASELINE_PATH.as_posix(),
@@ -579,6 +942,7 @@ class Baseline:
                 )
                 + "\n"
             ).encode("utf-8"),
+            planned=planned,
         )
 
 
@@ -621,6 +985,40 @@ class TreeEntry:
         return f"a {self.kind} with mode {self.mode}"
 
 
+@dataclass(frozen=True)
+class IndexUpdate:
+    """An executable bit upstream changed that Git's index here lacks."""
+
+    executable: bool
+    # What the index has: another "mode", nothing ("missing"), or the sides of
+    # an unfinished merge ("unmerged").
+    state: str
+    # Missing, and the repository's ignore rules cover the path.
+    ignored: bool = False
+
+    def command(self, path: str) -> str | None:
+        """How to record it; None when a merge has to be finished first."""
+        if self.state == "unmerged":
+            return None
+        return _index_command(path, self.executable, force=self.ignored)
+
+    def describe(self) -> str:
+        what = f"upstream made it {_mode_name(self.executable)}"
+        if self.state == "unmerged":
+            return (
+                f"{what}, but Git's index holds an unfinished merge of it; resolve "
+                "that first"
+            )
+        if self.ignored:
+            return (
+                f"{what}; it is not in Git's index, and your ignore rules cover it, "
+                "so the command below adds it with --force"
+            )
+        if self.state == "missing":
+            return f"{what}; it is not in Git's index yet"
+        return f"{what}; Git's index records the other mode"
+
+
 @dataclass
 class Plan:
     baseline: Baseline
@@ -629,6 +1027,12 @@ class Plan:
     # The target revision's managed entries, so `apply` writes exactly the blob
     # and mode the plan was computed from.
     target_tree: dict[str, TreeEntry] = field(default_factory=dict)
+    # What each path to adopt held here when it was planned.
+    planned: dict[str, Evidence] = field(default_factory=dict)
+    # Adopted paths whose executable bit upstream changed while Git's index
+    # here does not record the new one, and `core.fileMode=false` keeps
+    # `git add` from noticing.
+    index_updates: dict[str, IndexUpdate] = field(default_factory=dict)
 
     @property
     def adoptable(self) -> list[Change]:
@@ -678,22 +1082,13 @@ def _object(mirror: Path, object_id: str) -> bytes:
     return result.stdout
 
 
-def _local_state(
-    root: Path, relative: str, *, missing_parent: bool = False
-) -> tuple[bytes, bool] | None:
-    """A local file's bytes and, as Git records it, whether it is executable."""
-    found = _read_local_file(root, relative, missing_parent=missing_parent)
-    if found is None:
-        return None
-    content, mode = found
-    return content, bool(mode & stat.S_IXUSR)
-
-
 def _honours_file_mode(root: Path) -> bool:
     """False when the customer repository sets `core.fileMode=false`.
 
     Git then ignores the executable bit in the work tree, so neither does the
     comparison: a checkout on a filesystem without one is not a local edit.
+    Outside a Git work tree there is no index to record a mode instead, so the
+    executable bit counts whatever a global `core.fileMode` says.
     """
     result = subprocess.run(
         [
@@ -717,7 +1112,94 @@ def _honours_file_mode(root: Path) -> bool:
         raise UpdateError(
             f"git config core.fileMode failed in {root}: {result.stderr.strip()}"
         )
-    return result.stdout.strip() != "false"
+    return result.stdout.strip() != "false" or not _inside_work_tree(root)
+
+
+def _index_modes(root: Path) -> dict[str, str]:
+    """The mode Git's index records for each tracked upstream-managed path.
+
+    "unmerged" stands for the sides of an unfinished merge.
+    """
+    listing = subprocess.run(
+        [
+            "git",
+            "-c",
+            "core.fsmonitor=false",
+            "ls-files",
+            "-z",
+            "--stage",
+            "--",
+            *UPSTREAM_MANAGED,
+        ],
+        cwd=str(root),
+        check=False,
+        capture_output=True,
+        env=_c_locale(),
+    )
+    if listing.returncode != 0:
+        raise UpdateError(
+            f"git ls-files failed in {root}: "
+            f"{listing.stderr.decode('utf-8', 'replace').strip()}"
+        )
+    modes: dict[str, str] = {}
+    for record in listing.stdout.split(b"\0"):
+        meta, _, path = record.partition(b"\t")
+        parts = meta.split()
+        if len(parts) == 3:
+            modes[os.fsdecode(path)] = (
+                parts[0].decode("ascii") if parts[2] == b"0" else "unmerged"
+            )
+    return modes
+
+
+def _mode_name(executable: bool) -> str:
+    return "executable (mode 100755)" if executable else "non-executable (mode 100644)"
+
+
+def _index_command(path: str, executable: bool, *, force: bool = False) -> str:
+    """The command that records a file and its executable bit in Git's index.
+
+    Literal, because Git reads a path like `tool*.sh` as a pattern otherwise,
+    and would change the files it matches as well.
+    """
+    return (
+        f"git --literal-pathspecs add {'--force ' if force else ''}"
+        f"--chmod={'+x' if executable else '-x'} -- {shlex.quote(path)}"
+    )
+
+
+def _index_commands(updates: dict[str, IndexUpdate]) -> list[str]:
+    commands = (update.command(path) for path, update in sorted(updates.items()))
+    return [command for command in commands if command is not None]
+
+
+def _ignored_paths(root: Path, paths: list[str]) -> set[str]:
+    """Those of `paths`, none of them tracked, that `git add` would refuse."""
+    if not paths:
+        return set()
+    # `check-ignore` takes names, not patterns; `./` keeps a leading `:` a name.
+    result = subprocess.run(
+        [
+            "git",
+            "-c",
+            "core.fsmonitor=false",
+            "check-ignore",
+            "-z",
+            "--stdin",
+        ],
+        cwd=str(root),
+        check=False,
+        capture_output=True,
+        input=b"".join(b"./" + os.fsencode(path) + b"\0" for path in paths),
+        env=_c_locale(),
+    )
+    # 1: none of them is ignored.
+    if result.returncode not in (0, 1):
+        raise UpdateError(
+            f"git check-ignore failed in {root}: "
+            f"{result.stderr.decode('utf-8', 'replace').strip()}"
+        )
+    return {os.fsdecode(path)[2:] for path in result.stdout.split(b"\0") if path}
 
 
 def is_customer_owned(path: str) -> bool:
@@ -755,19 +1237,21 @@ def build_plan(
     target: str,
     keep: tuple[str, ...] = (),
     *,
-    file_mode: bool = True,
+    index_modes: dict[str, str] | None = None,
 ) -> Plan:
     """Classify every upstream-managed path between the baseline and `target`.
 
-    Like Git, only a file's executable bit takes part in the comparison, and
-    not even that when `file_mode` is false (`core.fileMode=false`).
+    Like Git, only a file's executable bit takes part in the comparison.
+    `index_modes` is given when Git ignores that bit in the work tree
+    (`core.fileMode=false`). The bit is then noise, except where upstream
+    itself changed it: such a change is adopted only once the index, the one
+    place this repository records it, carries it too.
     """
     before_tree = _tree_entries(mirror, baseline.commit)
     after_tree = _tree_entries(mirror, target)
-    removed_files = set(before_tree) - set(after_tree)
+    already_removed = _refuse_aliases(root, before_tree, after_tree)
     plan = Plan(baseline=baseline, target=target, target_tree=after_tree)
     for path in sorted(set(before_tree) | set(after_tree)):
-        contents: list[bytes | None] = []
         for tree, rev in ((before_tree, baseline.commit), (after_tree, target)):
             entry = tree.get(path)
             if entry is not None and not entry.regular:
@@ -776,20 +1260,38 @@ def build_plan(
                     "template updater adopts only regular files, so this path has "
                     "to be reviewed and adopted by hand"
                 )
-            contents.append(None if entry is None else _object(mirror, entry.object_id))
-        before, after = contents
-        local_state = _local_state(
-            root,
-            path,
-            missing_parent=any(path.startswith(f"{removed}/") for removed in removed_files),
+        before_entry, after_entry = before_tree.get(path), after_tree.get(path)
+        # Contents are compared by blob ID; `apply` alone reads upstream's bytes.
+        before = None if before_entry is None else before_entry.object_id
+        after = None if after_entry is None else after_entry.object_id
+        # None when there is no file: upstream may have made this path a
+        # directory, or a file out of a directory above it, before or after
+        # this repository did.
+        evidence = (
+            None
+            if path in already_removed
+            else _read_local_file(root, path, any_shape=True)
         )
-        local = None if local_state is None else local_state[0]
-        local_executable = False if local_state is None else local_state[1]
-        before_executable = before_tree.get(path) is not None and before_tree[path].executable
-        after_executable = after_tree.get(path) is not None and after_tree[path].executable
+        plan.planned[path] = evidence
+        local = (
+            None if evidence is None else _blob_hash(evidence[0], before or after or "")
+        )
+        local_executable = evidence is not None and bool(evidence[1] & stat.S_IXUSR)
+        before_executable = before_entry is not None and before_entry.executable
+        after_executable = after_entry is not None and after_entry.executable
+        mode_changed = after is not None and before_executable != after_executable
+        if index_modes is None:
+            mode_pending = mode_changed and local_executable != after_executable
+        else:
+            # The index either records the target's mode or it does not. No
+            # entry, or an unfinished merge, records none.
+            mode_pending = mode_changed and index_modes.get(path) != after_entry.mode
+        index_pending = mode_pending and index_modes is not None
 
-        def matches(content: bytes | None, executable: bool) -> bool:
-            return local == content and (not file_mode or local_executable == executable)
+        def matches(content: str | None, executable: bool) -> bool:
+            return local == content and (
+                index_modes is not None or local_executable == executable
+            )
 
         if before == after and before_executable == after_executable:
             edited = not matches(before, before_executable)
@@ -802,9 +1304,29 @@ def build_plan(
                 )
             )
             continue
-        if matches(after, after_executable):
+        if index_pending and (local == after or local == before):
+            recorded = index_modes.get(path)
+            plan.index_updates[path] = IndexUpdate(
+                after_executable,
+                "missing"
+                if recorded is None
+                else "unmerged"
+                if recorded == "unmerged"
+                else "mode",
+            )
+        if matches(after, after_executable) and not index_pending:
             plan.changes.append(
                 Change(path, ALREADY, "already matches the target revision")
+            )
+            continue
+        if matches(after, after_executable):
+            plan.changes.append(
+                Change(
+                    path,
+                    ADOPT,
+                    f"upstream made it {_mode_name(after_executable)}; Git's index "
+                    "here does not record that yet",
+                )
             )
             continue
         if matches(before, before_executable):
@@ -818,12 +1340,19 @@ def build_plan(
                 )
             )
             continue
+        # Whoever merges or keeps the file by hand decides about its mode too.
+        mode_note = (
+            f"; upstream also made it {_mode_name(after_executable)}"
+            if mode_pending
+            else ""
+        )
         if path in keep:
             plan.changes.append(
                 Change(
                     path,
                     KEPT,
-                    "changed upstream AND locally; your version kept by --keep",
+                    "changed upstream AND locally; your version kept by --keep"
+                    + mode_note,
                 )
             )
             continue
@@ -831,50 +1360,70 @@ def build_plan(
             Change(
                 path,
                 CONFLICT,
-                "changed upstream AND locally since the recorded baseline",
+                "changed upstream AND locally since the recorded baseline" + mode_note,
             )
         )
 
-    # Upstream replaced a file with a directory. Nothing can be written under
-    # that path while the file's removal is itself a conflict or kept by
-    # --keep, so the new files there wait for the same decision instead of
-    # stopping `apply` half-way through.
+    # A file and a directory cannot share a path. Where upstream swapped one for
+    # the other, or this repository did, a new file waits for whatever local
+    # content is in its way, instead of stopping `apply` half-way through. What
+    # this same update removes is not in its way.
     actions = {change.path: change.action for change in plan.changes}
+    removing = {
+        path
+        for path, action in actions.items()
+        if action == ADOPT and path not in after_tree
+    }
     for change in plan.changes:
         if change.action != ADOPT or change.path not in after_tree:
             continue
-        blocking = [
-            removed
-            for removed in sorted(removed_files)
-            if change.path.startswith(f"{removed}/") and actions[removed] in (CONFLICT, KEPT)
-        ]
-        if not blocking:
-            continue
-        parent = blocking[0]
+        parent = _file_above(root, change.path)
+        if parent is not None and parent not in removing:
+            if actions.get(parent) == KEPT:
+                why = "which upstream made a directory but --keep keeps as a file here"
+                remedy = (
+                    f"adopt the removal of {parent} instead, or name this path "
+                    "with --keep as well"
+                )
+            elif actions.get(parent) == CONFLICT:
+                why = "which upstream made a directory but which is in conflict here"
+                remedy = f"resolve {parent} first"
+            else:
+                why = "which is a directory upstream but a file of your own here"
+                remedy = (
+                    f"move or remove {parent} first, or name this path with --keep"
+                )
+            added = f"upstream adds it under {parent}, {why}"
+        else:
+            held = [
+                path for path in _entries_below(root, change.path) if path not in removing
+            ]
+            if not held:
+                continue
+            more = f" and {len(held) - 1} more" if len(held) > 1 else ""
+            added = (
+                "upstream has a file here, but it is a directory in this "
+                f"repository that still holds {held[0]}{more}"
+            )
+            remedy = (
+                "resolve, move or remove what it holds first, or keep the "
+                "directory by naming this path with --keep"
+            )
+        plan.index_updates.pop(change.path, None)
         if change.path in keep:
             change.action = KEPT
-            here = (
-                "--keep keeps as a file here"
-                if actions[parent] == KEPT
-                else "which is in conflict here"
-            )
-            change.detail = (
-                f"upstream adds it under {parent}, which upstream made a directory "
-                f"but {here}; not adopted, kept by --keep"
-            )
-        elif actions[parent] == KEPT:
-            change.action = CONFLICT
-            change.detail = (
-                f"upstream adds it under {parent}, which upstream made a directory "
-                "but --keep keeps as a file here; adopt the removal of "
-                f"{parent} instead, or name this path with --keep as well"
-            )
+            change.detail = f"{added}; not adopted, kept by --keep"
         else:
             change.action = CONFLICT
-            change.detail = (
-                f"upstream adds it under {parent}, which upstream made a directory "
-                f"but which is in conflict here; resolve {parent} first"
-            )
+            change.detail = f"{added}; {remedy}"
+
+    missing = [
+        path
+        for path, update in plan.index_updates.items()
+        if update.state == "missing"
+    ]
+    for path in _ignored_paths(root, missing):
+        plan.index_updates[path] = replace(plan.index_updates[path], ignored=True)
 
     # A `--keep` that matches no conflict is a typo or a stale decision. Either
     # way, silently ignoring it would let an operator believe they had resolved
@@ -890,11 +1439,14 @@ def build_plan(
     return plan
 
 
-def _blob_hash(content: bytes) -> str:
-    """The git blob id of `content`, without needing the local tree in git."""
-    import hashlib
+def _blob_hash(content: bytes, like: str = "") -> str:
+    """The git blob id of `content`, without needing the local tree in git.
 
-    return hashlib.sha1(b"blob %d\0" % len(content) + content).hexdigest()
+    `like` is an object ID of the repository to compare with: 64 characters
+    mean SHA-256.
+    """
+    algorithm = hashlib.sha256 if len(like) == 64 else hashlib.sha1
+    return algorithm(b"blob %d\0" % len(content) + content).hexdigest()
 
 
 def _walk_local(root: Path) -> list[str]:
@@ -923,15 +1475,8 @@ def _walk_local(root: Path) -> list[str]:
     return found
 
 
-def _local_paths(root: Path) -> list[str]:
-    """Upstream-managed paths in this tree that Git would not ignore.
-
-    A Git work tree is listed by Git itself — tracked files plus untracked ones
-    its ignore rules do not exclude — so a `__pycache__/` or `.DS_Store` left by
-    running the tools is not mistaken for a local edit (#362), while a
-    genuinely added source file still is. A tree outside Git has no ignore
-    rules to apply, so every file counts.
-    """
+def _inside_work_tree(root: Path) -> bool:
+    """Whether `root` is in a Git work tree; anything unclear is an error."""
     inside = subprocess.run(
         ["git", "-c", "core.fsmonitor=false", "rev-parse", "--is-inside-work-tree"],
         cwd=str(root),
@@ -944,13 +1489,27 @@ def _local_paths(root: Path) -> list[str]:
     if inside.returncode != 0:
         error = inside.stderr.strip()
         if "not a git repository" in error.lower():
-            return _walk_local(root)
+            return False
         raise UpdateError(f"git rev-parse failed in {root}: {error or 'unknown error'}")
     answer = inside.stdout.strip()
     if answer != "true":
         raise UpdateError(
             f"git rev-parse in {root} did not identify a Git work tree: {answer!r}"
         )
+    return True
+
+
+def _local_paths(root: Path) -> list[str]:
+    """Upstream-managed paths in this tree that Git would not ignore.
+
+    A Git work tree is listed by Git itself — tracked files plus untracked ones
+    its ignore rules do not exclude — so a `__pycache__/` or `.DS_Store` left by
+    running the tools is not mistaken for a local edit (#362), while a
+    genuinely added source file still is. A tree outside Git has no ignore
+    rules to apply, so every file counts.
+    """
+    if not _inside_work_tree(root):
+        return _walk_local(root)
     listing = subprocess.run(
         [
             "git",
@@ -987,11 +1546,18 @@ def _local_managed_hashes(root: Path) -> dict[str, tuple[str, str]]:
             # inside it. It is still something upstream never shipped there.
             hashes[relative.rstrip("/")] = ("repository", "")
             continue
-        with _parent_directory(root, relative) as (parent, name):
+        with _parent_directory(root, relative, any_shape=True) as (parent, name):
             if parent is None:
                 continue
             info = _lstat_at(parent, name)
             if info is None:
+                continue
+            if (
+                stat.S_ISDIR(info.st_mode)
+                and _index_modes(root).get(relative) != "160000"
+            ):
+                # Git still tracks the file this directory replaced. What the
+                # directory holds is listed on its own.
                 continue
             if stat.S_ISLNK(info.st_mode):
                 target = os.fsencode(os.readlink(name, dir_fd=parent))
@@ -1003,6 +1569,36 @@ def _local_managed_hashes(root: Path) -> dict[str, tuple[str, str]]:
             else:
                 raise _refusal(relative, relative, _kind(info.st_mode))
     return hashes
+
+
+def _mode_commands(root: Path, mirror: Path, rev: str) -> list[str]:
+    """How to give each file here the executable bit upstream records at `rev`."""
+    index_modes = None if _honours_file_mode(root) else _index_modes(root)
+    differences: dict[str, bool] = {}
+    for path, entry in _tree_entries(mirror, rev).items():
+        if not entry.regular:
+            continue
+        if index_modes is not None:
+            if index_modes.get(path) not in ("100644", "100755"):
+                continue
+            executable = index_modes[path] == "100755"
+        else:
+            with _parent_directory(root, path, any_shape=True) as (parent, name):
+                info = None if parent is None else _lstat_at(parent, name)
+            if info is None or not stat.S_ISREG(info.st_mode):
+                continue
+            executable = bool(info.st_mode & stat.S_IXUSR)
+        if executable != entry.executable:
+            differences[path] = entry.executable
+    if index_modes is not None:
+        return [
+            _index_command(path, executable)
+            for path, executable in sorted(differences.items())
+        ]
+    return [
+        f"chmod {'+x' if executable else '-x'} -- {shlex.quote(path)}"
+        for path, executable in sorted(differences.items())
+    ]
 
 
 def _tree_hashes(mirror: Path, rev: str) -> dict[str, tuple[str, str]]:
@@ -1077,17 +1673,18 @@ def prepare_mirror(upstream: str, refs: tuple[str, ...], workdir: Path) -> Path:
     # The fetch runs inside the mirror, so a relative directory is anchored to
     # where the operator named it first.
     location = str(source.resolve()) if source.is_dir() else upstream
-    _git(workdir, "init", "--quiet", "--bare", str(mirror))
-    for key, value in MIRROR_CONFIG:
-        _git(mirror, "config", key, value)
+    _git(workdir, "init", "--quiet", "--bare", "--template=", str(mirror))
     _git(mirror, "remote", "add", MIRROR_REMOTE, "--", location)
-    _git(
-        mirror,
-        "config",
-        "--add",
-        f"remote.{MIRROR_REMOTE}.fetch",
-        "+refs/heads/*:refs/heads/*",
-    )
+    # Appended in one go: every `git config` is a process of its own.
+    with (mirror / "config").open("a", encoding="utf-8") as config:
+        for key, value in (
+            *MIRROR_CONFIG,
+            (f"remote.{MIRROR_REMOTE}.fetch", "+refs/heads/*:refs/heads/*"),
+        ):
+            section, _, name = key.rpartition(".")
+            section, _, subsection = section.partition(".")
+            shown = f'{section} "{subsection}"' if subsection else section
+            config.write(f"[{shown}]\n\t{name} = {value}\n")
     _git(mirror, "fetch", "--quiet", "--tags", MIRROR_REMOTE)
     for ref in refs:
         # Fail here, with the ref named, rather than deep inside a comparison.
@@ -1119,10 +1716,13 @@ def resolve(mirror: Path, ref: str) -> str:
     return resolved
 
 
-# The name `write_local` gives its temporary file (the group is the name of the
-# file it was writing), and how old one has to be before no run can still be
-# writing it.
-TEMPORARY_NAME = re.compile(r"\.(.+)\.template-update-[0-9a-f]{16}")
+# The names an update gives its temporary files, and how old one has to be before
+# no run can still be writing it. Earlier versions put the name of the file they
+# were writing (the group) in it.
+TEMPORARY_NAME = re.compile(
+    r"\.gitforgeops-template-update-[0-9a-f]{16}\.tmp"
+    r"|\.(.+)\.template-update-[0-9a-f]{16}"
+)
 STALE_TEMPORARY_SECONDS = 10 * 60
 
 
@@ -1136,8 +1736,8 @@ def _sweep_temporaries(
 ) -> list[str]:
     """Deal with the temporaries in one open directory; return its subdirectories.
 
-    `owners` limits the sweep to the temporaries of those file names; None
-    accepts the temporary of any file.
+    `owners` limits the sweep to the temporaries of those file names, where a
+    name says whose it is; None accepts the temporary of any file.
     """
     minutes = STALE_TEMPORARY_SECONDS // 60
     subdirectories: list[str] = []
@@ -1154,7 +1754,10 @@ def _sweep_temporaries(
         if not stat.S_ISREG(child_info.st_mode):
             continue
         match = TEMPORARY_NAME.fullmatch(child)
-        if match is None or (owners is not None and match.group(1) not in owners):
+        if match is None:
+            continue
+        owner = match.group(1)
+        if owner is not None and owners is not None and owner not in owners:
             continue
         shown = f"{directory}/{child}" if directory else child
         stale = now - child_info.st_mtime >= STALE_TEMPORARY_SECONDS
@@ -1183,12 +1786,12 @@ def _sweep_temporaries(
 
 
 def _remove_stale_temporaries(root: Path, *, remove: bool) -> None:
-    """Deal with sibling files an interrupted atomic write left behind.
+    """Deal with temporary files an interrupted atomic write left behind.
 
     Only a command that writes (`apply`, `detect-baseline --write`) removes
     one, and only once it is old enough that no other run can still own it;
     otherwise it is reported and left in place. Nothing but a regular file
-    with exactly the name `write_local` gives is ever touched.
+    with exactly the name an update gives is ever touched.
     """
     now = time.time()
     pending = list(UPSTREAM_MANAGED)
@@ -1210,8 +1813,9 @@ def _remove_stale_temporaries(root: Path, *, remove: bool) -> None:
     # A managed file that is not inside a managed directory — `Cargo.toml` at
     # the root, `.github/dependabot.yml`, the `.gitforgeops/` examples and the
     # baseline record — leaves its temporary in a directory the walk above
-    # never enters. That directory is looked at too, without descending, and
-    # only for the temporaries of those files' own names.
+    # never enters, and so does one whose directory did not exist yet. That
+    # directory is looked at too, without descending, and only for this tool's
+    # own names or the temporaries of those files.
     owners: dict[str, tuple[str, set[str]]] = {}
     for relative in (*UPSTREAM_MANAGED, BASELINE_PATH.as_posix()):
         directory, _, name = relative.rpartition("/")
@@ -1262,7 +1866,37 @@ def identify(root: Path) -> dict:
     }
 
 
-def render_plan(plan: Plan) -> str:
+def _resume_command(root: Path, upstream: str, target: str, keep: list[str]) -> str:
+    """The `apply` that continues this very update.
+
+    It names the commit rather than the branch. Upstream may move on before the
+    next run, and what this update already wrote would then be compared with a
+    revision it did not come from.
+    """
+    # A URL may carry a password, which does not belong in a log.
+    shown = re.sub(r"\A(https?://)[^/@]*@", r"\1CREDENTIALS@", upstream)
+    words = ["python3", ".github/scripts/template_update.py"]
+    if root != Path("."):
+        words += ["--repo-root", str(root)]
+    words += ["apply", "--upstream", shown, "--to", target]
+    for path in keep:
+        words += ["--keep", path]
+    return shlex.join(words)
+
+
+def _resume_note(target_ref: str, target: str) -> str:
+    if target_ref == target:
+        return ""
+    return (
+        f"It names the commit {target_ref} stood for, so that a later upstream "
+        "change is not mixed into this update. That commit is then what is "
+        f"recorded; to follow {target_ref} again, pass `--to {target_ref}` at your "
+        "next update.\n"
+    )
+
+
+def render_plan(plan: Plan, resume: str = "") -> str:
+    again = resume or "template_update.py apply"
     lines = [
         "=== GitForgeOps template update ===",
         f"baseline: {plan.baseline.commit} ({plan.baseline.ref})",
@@ -1273,6 +1907,27 @@ def render_plan(plan: Plan) -> str:
         lines.append(f"Adopt ({len(plan.adoptable)}):")
         lines += [f"  {change.path}" for change in plan.adoptable]
         lines.append("")
+    if plan.index_updates:
+        lines.append(
+            f"Executable bits Git will not pick up here ({len(plan.index_updates)}):"
+        )
+        lines += [
+            f"  {path} — {update.describe()}"
+            for path, update in sorted(plan.index_updates.items())
+        ]
+        commands = _index_commands(plan.index_updates)
+        lines += ["", "core.fileMode=false hides them from `git add`."]
+        if commands:
+            lines += [
+                "After `apply`, record them in the index from the repository root:",
+                *(f"  {command}" for command in commands),
+            ]
+        lines += [
+            "Then finish the update with:",
+            f"  {again}",
+            "The baseline does not advance before that.",
+            "",
+        ]
     if plan.preserved:
         lines.append(f"Preserved local edits ({len(plan.preserved)}):")
         lines += [f"  {change.path} — {change.detail}" for change in plan.preserved]
@@ -1288,9 +1943,12 @@ def render_plan(plan: Plan) -> str:
             "",
             "Each of these changed upstream AND in this repository since the "
             "recorded baseline. Nothing is overwritten. Compare them with:",
-            f"  git -C <upstream-clone> diff {plan.baseline.commit}..{plan.target} -- <path>",
+            "  git -C <upstream-clone> --literal-pathspecs diff "
+            f"{plan.baseline.commit}..{plan.target} -- <path>",
             "resolve each one deliberately — take upstream's version, merge the "
-            "two, or keep yours with `--keep <path>` — then re-run `apply`.",
+            "two, or keep yours by adding `--keep <path>` — then finish the "
+            "update with:",
+            f"  {again}",
             "",
         ]
     if not plan.adoptable and not plan.conflicts:
@@ -1302,22 +1960,61 @@ def render_plan(plan: Plan) -> str:
     return "\n".join(lines) + "\n"
 
 
-def apply_plan(root: Path, mirror: Path, plan: Plan) -> list[str]:
-    written: list[str] = []
+def _require_plan_still_holds(root: Path, plan: Plan) -> None:
+    """Refuse to start when anything this update touches is not as planned."""
+    removing = {
+        change.path for change in plan.adoptable if change.path not in plan.target_tree
+    }
     for change in plan.adoptable:
         # The plan only ever names managed paths; a write outside the fence
         # would be a bug, and it is refused as one rather than carried out.
         if not is_upstream_managed(change.path):
             raise UpdateError(f"refusing {change.path}: it is not upstream-managed")
-        entry = plan.target_tree.get(change.path)
-        if entry is None:
-            if remove_local(root, change.path):
+        planned = plan.planned[change.path]
+        current = _read_local_file(root, change.path, any_shape=True)
+        if current != planned:
+            raise _changed_since_planned(change.path, current, planned)
+        for held in _entries_below(root, change.path):
+            if held not in removing:
+                raise _changed_since_planned(held, None, None)
+
+
+def apply_plan(
+    root: Path, mirror: Path, plan: Plan, written: list[str] | None = None
+) -> list[str]:
+    """Carry the plan out, adding to `written` as each path is done.
+
+    Everything that can be checked or prepared comes before the first change,
+    so running out of space, for one, leaves the repository as it was.
+    """
+    written = [] if written is None else written
+    _require_plan_still_holds(root, plan)
+    prepared: dict[str, str] = {}
+    try:
+        for change in plan.adoptable:
+            entry = plan.target_tree.get(change.path)
+            if entry is not None:
+                prepared[change.path] = _prepare_local(
+                    root, change.path, _object(mirror, entry.object_id), entry.executable
+                )
+        # Removals go first: a file upstream made a directory, or the files of
+        # a directory it made a file, have to be gone before the new one is
+        # moved into place.
+        for change in plan.adoptable:
+            if change.path not in prepared and remove_local(
+                root, change.path, plan.planned[change.path]
+            ):
                 written.append(f"removed {change.path}")
-            continue
-        write_local(
-            root, change.path, _object(mirror, entry.object_id), entry.executable
-        )
-        written.append(change.path)
+        for path, temporary in list(prepared.items()):
+            _remove_empty_directory(root, path)
+            _publish_local(root, path, temporary, plan.planned[path])
+            del prepared[path]
+            written.append(path)
+    finally:
+        for temporary in prepared.values():
+            # What cannot be removed now is swept by a later run.
+            with contextlib.suppress(OSError, UpdateError):
+                _discard_temporary(root, temporary)
     return written
 
 
@@ -1367,6 +2064,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "detect-baseline":
+            recorded_file = _read_local_file(root, BASELINE_PATH.as_posix())
             recorded = Baseline.load(root)
             upstream = args.upstream or (recorded.upstream if recorded else DEFAULT_UPSTREAM)
             if upstream.startswith("-"):
@@ -1378,6 +2076,7 @@ def main(argv: list[str] | None = None) -> int:
             with tempfile.TemporaryDirectory() as temporary:
                 mirror = prepare_mirror(upstream, (ref,), Path(temporary))
                 commit, differing, examined = detect_baseline(root, mirror, ref)
+                mode_commands = _mode_commands(root, mirror, commit)
             if differing and not (args.write and args.accept_closest):
                 print(
                     f"closest upstream commit: {commit} ({differing} upstream-managed "
@@ -1396,11 +2095,23 @@ def main(argv: list[str] | None = None) -> int:
                 )
             else:
                 print(f"exact match: this tree was copied from {commit}.")
+            if mode_commands:
+                # The match compares contents only, so a baseline recorded here
+                # would otherwise pass over these without a word.
+                print(
+                    f"{len(mode_commands)} file(s) differ from {commit} in their executable "
+                    "bit, which the match does not count and later updates will not "
+                    "change. To take upstream's, run from the repository root:"
+                )
+                for command in mode_commands:
+                    print(f"  {command}")
             if recorded and recorded.commit == commit:
                 print(f"{BASELINE_PATH} already records it.")
                 return 0
             if args.write:
-                Baseline(upstream=upstream, ref=ref, commit=commit).write(root)
+                Baseline(upstream=upstream, ref=ref, commit=commit).write(
+                    root, recorded_file
+                )
                 print(f"Recorded {commit} in {BASELINE_PATH}.")
             elif recorded:
                 print(
@@ -1409,6 +2120,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             return 0
 
+        recorded_file = _read_local_file(root, BASELINE_PATH.as_posix())
         baseline = Baseline.load(root)
         if baseline is None:
             raise UpdateError(
@@ -1423,16 +2135,34 @@ def main(argv: list[str] | None = None) -> int:
             args.to or baseline.ref or DEFAULT_REF, "target ref"
         )
         _remove_stale_temporaries(root, remove=args.command == "apply")
-        file_mode = _honours_file_mode(root)
+        index_modes = None if _honours_file_mode(root) else _index_modes(root)
 
         with tempfile.TemporaryDirectory() as temporary:
             workdir = Path(temporary)
             mirror = prepare_mirror(upstream, (baseline.commit, target_ref), workdir)
             target = resolve(mirror, target_ref)
+            if args.to is None and not (
+                _mirror_refname(mirror, target_ref) or ""
+            ).startswith(("refs/heads/", "refs/remotes/")):
+                # Adopting a tag records it, and a tag does not move: without
+                # this, every later check says there is nothing to adopt.
+                print(
+                    f"note: comparing with {target_ref}, the fixed revision "
+                    f"{BASELINE_PATH} records from the last update. Later upstream "
+                    f"changes do not show up here; pass --to {DEFAULT_REF} or a "
+                    "newer release tag to look for them.",
+                    file=sys.stderr,
+                )
             plan = build_plan(
-                root, mirror, baseline, target, tuple(args.keep), file_mode=file_mode
+                root,
+                mirror,
+                baseline,
+                target,
+                tuple(args.keep),
+                index_modes=index_modes,
             )
 
+            resume = _resume_command(root, upstream, target, args.keep)
             if args.command in ("status", "plan"):
                 if args.format == "json":
                     print(
@@ -1443,32 +2173,69 @@ def main(argv: list[str] | None = None) -> int:
                                 "changes": [
                                     change.__dict__ for change in plan.changes
                                 ],
+                                "index_updates": _index_commands(
+                                    plan.index_updates
+                                ),
+                                "index_unmerged": sorted(
+                                    path
+                                    for path, update in plan.index_updates.items()
+                                    if update.state == "unmerged"
+                                ),
                             },
                             indent=2,
                         )
                     )
                 else:
-                    print(render_plan(plan), end="")
-                # `status` answers "is there anything to do"; `plan` also fails
-                # on a conflict so it can gate a pull request.
+                    print(render_plan(plan, resume), end="")
+                # `status` answers "is there anything to do", so any answer is
+                # a success; `plan` also fails on a conflict so it can gate a
+                # pull request. Both fail when no answer could be computed.
                 if args.command == "plan" and plan.conflicts:
                     return 1
                 return 0
 
-            written = apply_plan(root, mirror, plan)
-            print(render_plan(plan), end="")
+            written: list[str] = []
+            try:
+                apply_plan(root, mirror, plan, written)
+            except (OSError, UpdateError):
+                done = (
+                    f"{len(written)} path(s) were already updated: "
+                    f"{', '.join(written)}"
+                    if written
+                    else "No file was changed"
+                )
+                print(
+                    f"The update stopped before it was complete. {done}. The "
+                    "baseline was not advanced. Once the cause below is dealt with, "
+                    f"continue with:\n  {resume}\n{_resume_note(target_ref, target)}",
+                    file=sys.stderr,
+                )
+                raise
+            print(render_plan(plan, resume), end="")
             for path in written:
                 print(f"updated {path}")
             if plan.conflicts:
                 print(
                     "\nBaseline NOT advanced: "
                     f"{len(plan.conflicts)} conflict(s) remain. Resolve them and "
-                    "re-run `apply`; a half-adopted update must not be recorded "
-                    "as a completed one.",
+                    "run the `apply` above; a half-adopted update must not be "
+                    "recorded as a completed one.",
                     file=sys.stderr,
                 )
+            if plan.index_updates:
+                print(
+                    "\nBaseline NOT advanced: Git's index does not record "
+                    f"{len(plan.index_updates)} executable-bit change(s) that "
+                    "core.fileMode=false hides. Record them as shown above, then "
+                    "run the `apply` above.",
+                    file=sys.stderr,
+                )
+            if plan.conflicts or plan.index_updates:
+                print(_resume_note(target_ref, target), end="", file=sys.stderr)
                 return 1
-            Baseline(upstream=upstream, ref=target_ref, commit=target).write(root)
+            Baseline(upstream=upstream, ref=target_ref, commit=target).write(
+                root, recorded_file
+            )
             print(f"\nBaseline advanced to {target}.")
             print("\nRe-run before deploying:")
             for command, why in POST_ADOPTION_CHECKS:
