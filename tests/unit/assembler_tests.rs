@@ -1413,3 +1413,106 @@ fn retry_backoff_tag_loads_on_proxies_only() {
         assert!(error.contains("kind: Proxy"), "{error}");
     }
 }
+
+/// An overlay item merges into the first item with its identity, appended
+/// items included; an item without an identity is appended unless an equal one
+/// is there already.
+#[test]
+fn overlay_additive_arrays_merge_into_the_first_match_and_into_appended_items() {
+    let target = |yaml: &str| -> gitforgeops::config::schema::UpstreamTarget {
+        gitforgeops::yaml::from_str(yaml).unwrap()
+    };
+    let mut upstream = make_upstream("pool");
+    if let Resource::Upstream { spec } = &mut upstream {
+        spec.targets = vec![
+            target("{host: a, port: 1, weight: 1}"),
+            target("{host: a, port: 1, weight: 2}"),
+            target("{host: a, port: 1, path: /x, weight: 3}"),
+            target("{host: b, port: 1, weight: 4}"),
+        ];
+    }
+    let temp = tempfile::tempdir().unwrap();
+    write_overlay(
+        temp.path(),
+        "team-alpha/upstreams/pool.yaml",
+        r#"
+kind: Upstream
+spec:
+  id: pool
+  targets:
+    - {host: a, port: 1, weight: 10}
+    - {host: c, port: 1, weight: 11, tags: {first: "1"}}
+    - {host: a, port: 1, tags: {again: "1"}}
+    - {host: c, port: 1, weight: 12, tags: {second: "2"}}
+    - {host: a, port: 1, path: /x, weight: 13}
+"#,
+    );
+    let mut resources = vec![("team-alpha".to_string(), upstream)];
+    apply_overlay(&mut resources, temp.path()).unwrap();
+    let config = assemble_gateway(resources);
+    let targets: Vec<_> = config.upstreams[0]
+        .targets
+        .iter()
+        .map(|target| {
+            let tags: Vec<_> = target.tags.keys().cloned().collect();
+            (target.host.as_str(), target.weight, tags.join(","))
+        })
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            ("a", 10, "again".to_string()),
+            ("a", 2, String::new()),
+            ("a", 13, String::new()),
+            ("b", 4, String::new()),
+            ("c", 12, "first,second".to_string()),
+        ]
+    );
+}
+
+/// Host `::1` port 80 path `443:` and host `::1:80` port 443 share an identity
+/// until the merge replaces host and port and keeps the path. The merged item
+/// then no longer takes the next patch: a later item with the identity does,
+/// or the patch is appended.
+#[test]
+fn overlay_targets_follow_an_identity_that_a_merge_changes() {
+    let patch = "{host: \"::1:80\", port: 443, weight: 5}";
+    let first = "{host: \"::1\", port: 80, path: \"443:\", weight: 1}";
+    let same = "{host: \"::1:80\", port: 443, weight: 2}";
+    let merged = ("::1:80", 443, Some("443:"), 5);
+    let patched = ("::1:80", 443, None, 5);
+    for (base, patches, expected) in [
+        (vec![first], 1, vec![merged]),
+        (vec![first], 2, vec![merged, patched]),
+        (vec![first], 3, vec![merged, patched]),
+        (vec![first, same], 2, vec![merged, patched]),
+        (vec![first, first], 3, vec![merged, merged, patched]),
+    ] {
+        let mut upstream = make_upstream("pool");
+        if let Resource::Upstream { spec } = &mut upstream {
+            spec.targets = base
+                .iter()
+                .map(|target| gitforgeops::yaml::from_str(target).unwrap())
+                .collect();
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let targets = format!("    - {patch}\n").repeat(patches);
+        write_overlay(
+            temp.path(),
+            "team-alpha/upstreams/pool.yaml",
+            &format!("kind: Upstream\nspec:\n  id: pool\n  targets:\n{targets}"),
+        );
+        let mut resources = vec![("team-alpha".to_string(), upstream)];
+        apply_overlay(&mut resources, temp.path()).unwrap();
+        let config = assemble_gateway(resources);
+        let actual: Vec<_> = config.upstreams[0]
+            .targets
+            .iter()
+            .map(|target| {
+                let path = target.path.as_deref();
+                (target.host.as_str(), target.port, path, target.weight)
+            })
+            .collect();
+        assert_eq!(actual, expected, "{base:?} patched {patches} times");
+    }
+}

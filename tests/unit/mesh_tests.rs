@@ -1668,3 +1668,44 @@ fn identified_mesh_merge_preserves_order_and_conflicts_across_many_fragments() {
         "{err}"
     );
 }
+
+#[test]
+fn overlay_workloads_merge_into_the_first_match_and_keep_identity_free_items() {
+    let mesh = overlaid_mesh(
+        &[(
+            "ferrum/mesh/core.yaml",
+            r#"
+kind: MeshConfig
+spec:
+  workloads:
+    - {spiffe_id: s1, a: 1}
+    - {note: anonymous}
+    - {spiffe_id: 7, note: numeric}
+"#,
+        )],
+        &[(
+            "ferrum/mesh/core.yaml",
+            r#"
+kind: MeshConfig
+spec:
+  workloads:
+    - {note: anonymous}
+    - {spiffe_id: 7, note: numeric}
+    - {spiffe_id: 7, note: other}
+    - {spiffe_id: s2, a: 2}
+    - {spiffe_id: s1, b: 3}
+    - {spiffe_id: s2, b: 4}
+"#,
+        )],
+    );
+    assert_eq!(
+        serde_json::Value::from(mesh.workloads.clone()),
+        serde_json::json!([
+            {"spiffe_id": "s1", "a": 1, "b": 3},
+            {"note": "anonymous"},
+            {"spiffe_id": 7, "note": "numeric"},
+            {"spiffe_id": 7, "note": "other"},
+            {"spiffe_id": "s2", "a": 2, "b": 4},
+        ])
+    );
+}

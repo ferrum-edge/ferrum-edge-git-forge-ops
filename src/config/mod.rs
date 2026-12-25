@@ -30,7 +30,7 @@ pub use resolved::{
 pub use schema::{GatewayConfig, MeshConfigSpec, PassthroughFields, Resource};
 pub use strict::LoadOptions;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 pub fn filter_config_by_namespace(config: &GatewayConfig, namespace: &str) -> GatewayConfig {
     GatewayConfig {
@@ -60,6 +60,55 @@ pub fn filter_config_by_namespace(config: &GatewayConfig, namespace: &str) -> Ga
             .cloned()
             .collect(),
     }
+}
+
+/// [`filter_config_by_namespace`] for each of `namespaces`, in their order, in
+/// one pass over `config`.
+pub fn split_config_by_namespaces(
+    config: &GatewayConfig,
+    namespaces: &[String],
+) -> Vec<GatewayConfig> {
+    let empty = GatewayConfig {
+        version: config.version.clone(),
+        proxies: Vec::new(),
+        consumers: Vec::new(),
+        plugin_configs: Vec::new(),
+        upstreams: Vec::new(),
+    };
+    let mut slices = vec![empty; namespaces.len()];
+    let mut first_slice: HashMap<&str, usize> = HashMap::with_capacity(namespaces.len());
+    for (position, namespace) in namespaces.iter().enumerate() {
+        first_slice.entry(namespace).or_insert(position);
+    }
+    let slice_of = |namespace: &str| first_slice.get(namespace).copied();
+
+    for proxy in &config.proxies {
+        if let Some(slice) = slice_of(&proxy.namespace) {
+            slices[slice].proxies.push(proxy.clone());
+        }
+    }
+    for consumer in &config.consumers {
+        if let Some(slice) = slice_of(&consumer.namespace) {
+            slices[slice].consumers.push(consumer.clone());
+        }
+    }
+    for plugin_config in &config.plugin_configs {
+        if let Some(slice) = slice_of(&plugin_config.namespace) {
+            slices[slice].plugin_configs.push(plugin_config.clone());
+        }
+    }
+    for upstream in &config.upstreams {
+        if let Some(slice) = slice_of(&upstream.namespace) {
+            slices[slice].upstreams.push(upstream.clone());
+        }
+    }
+    // A namespace listed again gets the same slice as its first entry.
+    for (position, namespace) in namespaces.iter().enumerate() {
+        if let Some(first) = slice_of(namespace).filter(|first| *first != position) {
+            slices[position] = slices[first].clone();
+        }
+    }
+    slices
 }
 
 pub fn select_config_namespace(

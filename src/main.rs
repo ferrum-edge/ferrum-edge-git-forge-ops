@@ -780,19 +780,35 @@ async fn load_namespace_pairs_for(
     desired: &GatewayConfig,
     namespaces: &[String],
 ) -> gitforgeops::error::Result<Vec<NamespaceSnapshot>> {
-    let mut pairs = Vec::new();
-    for namespace in namespaces {
-        let desired_namespace = config::filter_config_by_namespace(desired, namespace);
-        let snapshot = client.get_backup_snapshot(namespace).await?;
-        pairs.push(NamespaceSnapshot {
-            namespace: namespace.clone(),
-            desired: desired_namespace,
-            actual: snapshot.config,
-            extras: snapshot.extras,
-            cached: snapshot.cached,
-        });
-    }
+    let mut desired = config::split_config_by_namespaces(desired, namespaces).into_iter();
+    let mut pairs = Vec::with_capacity(namespaces.len());
+    client
+        .for_each_backup_snapshot(namespaces, |namespace, snapshot| {
+            pairs.push(NamespaceSnapshot {
+                namespace: namespace.to_string(),
+                desired: next_slice(&mut desired, namespace)?,
+                actual: snapshot.config,
+                extras: snapshot.extras,
+                cached: snapshot.cached,
+            });
+            Ok(())
+        })
+        .await?;
     Ok(pairs)
+}
+
+/// The next of [`config::split_config_by_namespaces`]' slices, which are taken
+/// in the order of the live reads they pair with. A missing one is refused: an
+/// empty desired side would read as a plan to delete the whole namespace.
+fn next_slice(
+    slices: &mut impl Iterator<Item = GatewayConfig>,
+    namespace: &str,
+) -> gitforgeops::error::Result<GatewayConfig> {
+    slices.next().ok_or_else(|| {
+        gitforgeops::error::Error::Config(format!(
+            "internal error: no desired configuration was prepared for namespace `{namespace}`"
+        ))
+    })
 }
 
 /// Every `namespace:Kind:id` the ownership ledger already lists as managed.
@@ -1705,16 +1721,20 @@ async fn load_export_pairs_for(
     namespaces: &[String],
 ) -> gitforgeops::error::Result<(Vec<NamespaceSnapshot>, ExportComparison)> {
     let endpoint = gitforgeops::http_client::ExportEndpoint::from_env(env_config)?;
-    let mut pairs = Vec::new();
+    let mut desired = config::split_config_by_namespaces(desired, namespaces).into_iter();
+    let mut unresolved = config::split_config_by_namespaces(unresolved, namespaces).into_iter();
+    let mut pairs = Vec::with_capacity(namespaces.len());
     let mut comparison = ExportComparison {
         exports: Vec::new(),
         uncompared: 0,
         masked_ancestors: 0,
     };
+    // One at a time: the gateway loads one export from its database at once and
+    // answers any other from its cache, which no comparison may rest on.
     for namespace in namespaces {
-        let desired_ns = config::filter_config_by_namespace(desired, namespace);
-        let unresolved_ns = config::filter_config_by_namespace(unresolved, namespace);
         let export = client.get_config_export(&endpoint, namespace).await?;
+        let desired_ns = next_slice(&mut desired, namespace)?;
+        let unresolved_ns = next_slice(&mut unresolved, namespace)?;
         if let Some(notice) = &export.count_seal_notice {
             eoutln!(
                 "Warning: GET /config/export for namespace '{}' returned counts that do not match the document ({}). Resource data is used as received.",
