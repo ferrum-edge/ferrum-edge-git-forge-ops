@@ -545,31 +545,30 @@ fn the_validator_install_advice_fits_the_platform() {
 
     let linux = validator_install_advice("linux", "x86_64");
     assert!(linux.contains("install-ferrum-edge.sh"), "{linux}");
-    for (os, arch, asset, homebrew) in [
-        ("linux", "aarch64", "`ferrum-edge-linux-aarch64`", true),
-        ("macos", "aarch64", "`ferrum-edge-macos-aarch64`", true),
-        ("macos", "x86_64", "`ferrum-edge-macos-x86_64`", true),
-        (
-            "windows",
-            "x86_64",
-            "`ferrum-edge-windows-x86_64.exe`",
-            false,
-        ),
+    for (os, arch, asset) in [
+        ("linux", "aarch64", "`ferrum-edge-linux-aarch64`"),
+        ("macos", "aarch64", "`ferrum-edge-macos-aarch64`"),
+        ("macos", "x86_64", "`ferrum-edge-macos-x86_64`"),
     ] {
         let advice = validator_install_advice(os, arch);
-        assert!(advice.contains(asset), "{advice}");
-        assert!(advice.contains(".sha256"), "{advice}");
+        for part in [asset, ".sha256", "brew install ferrum-edge/tap/ferrum-edge"] {
+            assert!(advice.contains(part), "{advice}");
+        }
         assert!(!advice.contains("install-ferrum-edge.sh"), "{advice}");
-        assert_eq!(
-            advice.contains("brew install ferrum-edge/tap/ferrum-edge"),
-            homebrew,
-            "{advice}"
-        );
     }
-    for (os, arch) in [("windows", "aarch64"), ("freebsd", "x86_64")] {
-        let advice = validator_install_advice(os, arch);
-        assert!(advice.contains("publishes no build"), "{advice}");
-        assert!(!advice.contains("install-ferrum-edge.sh"), "{advice}");
+    let other = validator_install_advice("freebsd", "x86_64");
+    assert!(other.contains("publishes no build"), "{other}");
+    assert!(!other.contains("install-ferrum-edge.sh"), "{other}");
+    // Validation needs an owner-only file, which it refuses to write on
+    // Windows, so no binary is offered there.
+    for arch in ["x86_64", "aarch64"] {
+        let advice = validator_install_advice("windows", arch);
+        for part in ["on Windows", "macOS or Linux", "pull request checks"] {
+            assert!(advice.contains(part), "{advice}");
+        }
+        for unusable in [".exe", "FERRUM_EDGE_BINARY_PATH", "download", "brew"] {
+            assert!(!advice.contains(unusable), "{advice}");
+        }
     }
 
     // The checks give the advice for the platform they run on.

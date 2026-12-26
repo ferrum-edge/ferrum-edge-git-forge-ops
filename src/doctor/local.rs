@@ -452,10 +452,20 @@ fn validator(root: &Path, env: Option<&EnvConfig>) -> Vec<Check> {
         .unwrap_or_else(|| "ferrum-edge".to_string());
     let located = which_binary(&binary);
     let executable = match &located {
-        Located::Executable(path) => Some(path.clone()),
+        Located::Executable(path) if !cfg!(windows) => Some(path.clone()),
         _ => None,
     };
     let availability = match located {
+        // Whatever is installed: `validate::runner` refuses to write the
+        // private file that the validator reads.
+        _ if cfg!(windows) => Check::new(
+            "validator-binary",
+            "ferrum-edge validator is available",
+            Scope::Local,
+            Status::Fail,
+            "local validation does not run on Windows",
+        )
+        .remedy(validator_install_advice(OS, ARCH)),
         Located::Executable(path) => Check::pass(
             "validator-binary",
             "ferrum-edge validator is available",
@@ -471,7 +481,7 @@ fn validator(root: &Path, env: Option<&EnvConfig>) -> Vec<Check> {
         )
         .remedy(format!(
             "`validate`, `plan`, `review` and `apply` all execute it. `chmod +x` a binary \
-             you verified, or reinstall it: {}",
+             you verified, or reinstall it. {}",
             validator_install_advice(OS, ARCH)
         )),
         Located::Missing => Check::new(
@@ -482,8 +492,7 @@ fn validator(root: &Path, env: Option<&EnvConfig>) -> Vec<Check> {
             format!("{binary} is not on PATH"),
         )
         .remedy(format!(
-            "`validate`, `plan`, `review` and `apply` all shell out to it. {} If it is not \
-             on PATH, point FERRUM_EDGE_BINARY_PATH at it.",
+            "`validate`, `plan`, `review` and `apply` all shell out to it. {}",
             validator_install_advice(OS, ARCH)
         )),
     };
@@ -615,17 +624,25 @@ fn validator_digest(executable: Option<&str>, allowlist: Option<&str>) -> Check 
 /// is the answer on Linux x86_64 alone. The other platforms have a release
 /// asset with a published `.sha256`; the Homebrew formula
 /// `ferrum-edge/tap/ferrum-edge` installs the same assets on macOS and Linux.
+/// On Windows no binary helps: the validator's input can hold credentials, and
+/// GitForgeOps writes it only where it can make the file owner-only.
 pub fn validator_install_advice(os: &str, arch: &str) -> String {
+    if os == "windows" {
+        return "`validate`, `plan`, `review` and `apply` cannot run the validator on Windows, with \
+                any binary: they need a private file that only macOS and Linux give them. Run \
+                them on macOS or Linux, or leave validation to the pull request checks."
+            .to_string();
+    }
     let asset = match (os, arch) {
         ("linux", "x86_64") => {
             return "Install the pinned build with .github/scripts/install-ferrum-edge.sh, which \
-                    makes it executable only after its digest matches."
+                    makes it executable only after its digest matches, or point \
+                    FERRUM_EDGE_BINARY_PATH at a verified copy."
                 .to_string()
         }
         ("linux", "aarch64") => "ferrum-edge-linux-aarch64",
         ("macos", "aarch64") => "ferrum-edge-macos-aarch64",
         ("macos", "x86_64") => "ferrum-edge-macos-x86_64",
-        ("windows", "x86_64") => "ferrum-edge-windows-x86_64.exe",
         _ => {
             return format!(
                 "Ferrum Edge publishes no build for {os} {arch}. Leave validation to the pull \
@@ -633,21 +650,13 @@ pub fn validator_install_advice(os: &str, arch: &str) -> String {
             )
         }
     };
-    let download = format!(
-        "download `{asset}` from the Ferrum Edge release that `validator.version` in \
+    format!(
+        "To install it, download `{asset}` from the Ferrum Edge release that `validator.version` in \
          release/baseline.json pins \
          (https://github.com/ferrum-edge/ferrum-edge/releases), check it against \
-         `{asset}.sha256`"
-    );
-    if os == "windows" {
-        return format!(
-            "To install it, {download} and set FERRUM_EDGE_BINARY_PATH to the full path of the file."
-        );
-    }
-    format!(
-        "To install it, {download}, make it executable and name it `ferrum-edge`. Or run \
-         `brew install ferrum-edge/tap/ferrum-edge`, which installs the tap's current release; \
-         compare `ferrum-edge version` with that pin."
+         `{asset}.sha256`, make it executable, and name it `ferrum-edge` on PATH or point \
+         FERRUM_EDGE_BINARY_PATH at it. Or run `brew install ferrum-edge/tap/ferrum-edge`, \
+         which installs the tap's current release; compare `ferrum-edge version` with that pin."
     )
 }
 

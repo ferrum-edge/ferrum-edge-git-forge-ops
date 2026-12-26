@@ -400,6 +400,11 @@ matching private key: you decrypt with `age -d -i ~/.ssh/id_ed25519`.
 
 ### Set up the local tools
 
+`validate`, `plan`, `review` and `apply` run on macOS and Linux only. On Windows
+they refuse to write the private file that the validator reads, whichever
+binary is installed. Use a macOS or Linux machine, or skip local validation as
+described at the end of this section.
+
 Install Rust and build this repository with `cargo build`, then run the CLI as
 `./target/debug/gitforgeops` (or install it with `cargo install --path .`).
 `validate` calls a separate Ferrum Edge validator. Use the approved Ferrum Edge
@@ -408,10 +413,9 @@ v1.4.0 binary, either on `PATH` as `ferrum-edge` or selected with
 `44d03cea153ec9db9d6274de3eb87940c986a3940b72a7656a98f44ed33ac557` is the
 digest of the Linux x86_64 asset, `ferrum-edge-linux-x86_64`, which the bundled
 workflows run and check against `.github/ferrum-edge-checksums.txt` before use.
-Other platforms have their own digests: on macOS, Linux ARM64 or Windows,
-download the asset for your platform (`ferrum-edge-macos-aarch64`,
-`ferrum-edge-macos-x86_64`, `ferrum-edge-linux-aarch64` or
-`ferrum-edge-windows-x86_64.exe`) from the
+Other platforms have their own digests: on macOS or Linux ARM64, download the
+asset for your platform (`ferrum-edge-macos-aarch64`,
+`ferrum-edge-macos-x86_64` or `ferrum-edge-linux-aarch64`) from the
 [v1.4.0 release](https://github.com/ferrum-edge/ferrum-edge/releases/tag/v1.4.0)
 and check it against that asset's published `.sha256` file, not the Linux
 x86_64 digest above.
