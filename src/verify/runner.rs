@@ -75,6 +75,8 @@ fn client(
 
 /// The certificates of `FERRUM_GATEWAY_CA_CERT` (base64 of PEM).
 fn parse_ca(ca_b64: &str) -> crate::error::Result<Vec<reqwest::Certificate>> {
+    #[cfg(test)]
+    tests::CA_PARSES.with(|parses| parses.set(parses.get() + 1));
     let ca_pem = base64::engine::general_purpose::STANDARD
         .decode(ca_b64)
         .map_err(|error| {
@@ -84,34 +86,39 @@ fn parse_ca(ca_b64: &str) -> crate::error::Result<Vec<reqwest::Certificate>> {
         .map_err(|error| crate::error::Error::HttpClient(format!("verify client: {error}")))
 }
 
-/// How long [`send_check`] keeps the parsed CA.
+/// The CA of one check, or of one readiness sequence, parsed at most once.
 ///
-/// Only the parsed certificates are ever kept, never a client. A client holds
-/// open connections and TLS sessions, and a resumed session skips the
-/// certificate: every attempt must open its own connection and verify the
-/// certificate it is shown.
-enum Trust {
-    /// Parsed again for every attempt.
-    PerAttempt,
-    /// Parsed once for the polls of one readiness sequence, whose CA never
-    /// changes. A CA that cannot be parsed is not remembered, so each poll
-    /// reports it.
-    Readiness(Option<Vec<reqwest::Certificate>>),
+/// It is parsed by the first attempt that needs it, so an unusable CA is
+/// reported where it always was: after the target and the credential slots, on
+/// the first attempt. A CA that cannot be parsed is not remembered, so each
+/// readiness poll reports it.
+///
+/// Only the parsed certificates are kept, never a client. A client keeps
+/// connections (a timed-out HTTP/2 request leaves its connection open) and TLS
+/// sessions, and a resumed session skips the certificate. Every attempt must
+/// open its own connection and verify the certificate it is shown; [`send_check`]
+/// also relies on that to know that a connect error sent no request.
+struct Trust<'a> {
+    ca_cert: Option<&'a str>,
+    parsed: Option<Vec<reqwest::Certificate>>,
 }
 
-impl Trust {
-    fn certificates(
-        &mut self,
-        ca_cert: Option<&str>,
-    ) -> crate::error::Result<Option<Vec<reqwest::Certificate>>> {
-        let Some(ca_b64) = ca_cert else {
+impl<'a> Trust<'a> {
+    fn new(ca_cert: Option<&'a str>) -> Self {
+        Self {
+            ca_cert,
+            parsed: None,
+        }
+    }
+
+    fn certificates(&mut self) -> crate::error::Result<Option<Vec<reqwest::Certificate>>> {
+        let Some(ca_b64) = self.ca_cert else {
             return Ok(None);
         };
-        match self {
-            Self::PerAttempt => parse_ca(ca_b64).map(Some),
-            Self::Readiness(Some(parsed)) => Ok(Some(parsed.clone())),
-            Self::Readiness(parsed) => Ok(Some(parsed.insert(parse_ca(ca_b64)?).clone())),
+        if self.parsed.is_none() {
+            self.parsed = Some(parse_ca(ca_b64)?);
         }
+        Ok(self.parsed.clone())
     }
 }
 
@@ -167,23 +174,16 @@ pub async fn run_check(
     credentials: &ProbeCredentials,
     ca_cert: Option<&str>,
 ) -> CheckResult {
-    send_check(
-        base_url,
-        check,
-        credentials,
-        ca_cert,
-        &mut Trust::PerAttempt,
-    )
-    .await
+    send_check(base_url, check, credentials, &mut Trust::new(ca_cert)).await
 }
 
-/// [`run_check`], given how long to keep the parsed CA.
+/// [`run_check`] with the CA to trust, which a readiness sequence shares
+/// between its polls.
 async fn send_check(
     base_url: &str,
     check: &SmokeCheck,
     credentials: &ProbeCredentials,
-    ca_cert: Option<&str>,
-    trust: &mut Trust,
+    trust: &mut Trust<'_>,
 ) -> CheckResult {
     let url = join(base_url, &check.path);
     let failed = |outcome: Outcome, attempts: u32, detail: String| CheckResult {
@@ -227,7 +227,7 @@ async fn send_check(
             tokio::time::sleep(check.backoff(attempt)).await;
         }
         let client = match trust
-            .certificates(ca_cert)
+            .certificates()
             .and_then(|certificates| client(check, certificates, &target))
         {
             Ok(client) => client,
@@ -446,13 +446,13 @@ pub async fn wait_until_ready(
     let started = tokio::time::Instant::now();
     let deadline = (started + probe.within()).min(outer_deadline);
     let credentials = ProbeCredentials::none();
-    let mut trust = Trust::Readiness(None);
+    let mut trust = Trust::new(ca_cert);
     let mut polls = 0;
     let mut last_status = None;
     let mut last = String::from("no poll was sent");
     while tokio::time::Instant::now() < deadline {
         polls += 1;
-        let poll = send_check(base_url, &check, &credentials, ca_cert, &mut trust);
+        let poll = send_check(base_url, &check, &credentials, &mut trust);
         match tokio::time::timeout_at(deadline, poll).await {
             Ok(result) if result.outcome.passed() => {
                 return CheckResult {
@@ -509,5 +509,115 @@ fn deadline_result(check: &SmokeCheck, detail: String) -> CheckResult {
         outcome: Outcome::TimedOut,
         attempts: 0,
         detail,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use super::*;
+
+    thread_local! {
+        /// CA parses on this thread. `#[tokio::test]` runs on one thread, so
+        /// tests do not see each other's.
+        pub(super) static CA_PARSES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn parses_during(before: usize) -> usize {
+        CA_PARSES.with(Cell::get) - before
+    }
+
+    /// A self-signed certificate; nothing is ever verified against it here.
+    const CA_PEM: &str = "-----BEGIN CERTIFICATE-----\n\
+        MIIBiTCCAS+gAwIBAgIUXZlZpMZlK6UNdXhoxLNul6hS5gUwCgYIKoZIzj0EAwIw\n\
+        GTEXMBUGA1UEAwwOdmVyaWZ5IHRlc3QgQ0EwIBcNMjYxMjI2MTQ0NTQ5WhgPMjEy\n\
+        NjEyMDIxNDQ1NDlaMBkxFzAVBgNVBAMMDnZlcmlmeSB0ZXN0IENBMFkwEwYHKoZI\n\
+        zj0CAQYIKoZIzj0DAQcDQgAE1YUbExWaycoeZuh/tH64EwpjljROrRPO8Mv2A9wM\n\
+        t5rpUcBFwefhyUABNZtzL7s1vnzs49H5ZStCEPrc6YnJ1KNTMFEwHQYDVR0OBBYE\n\
+        FPlltiQ9aZEaNs5VzJwgWUbOlLMPMB8GA1UdIwQYMBaAFPlltiQ9aZEaNs5VzJwg\n\
+        WUbOlLMPMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSAAwRQIhANXyd+p4\n\
+        Vn60GHlF5J/bGYqLRX+DqJeMj9lhXSAOJzZ4AiBJXkuOwuM4ioczYDrTQCAiEq1E\n\
+        N2sW2AN4lUDSINZpcw==\n\
+        -----END CERTIFICATE-----\n";
+
+    fn ca() -> String {
+        base64::engine::general_purpose::STANDARD.encode(CA_PEM)
+    }
+
+    fn check(attempts: u32) -> SmokeCheck {
+        serde_json::from_value(serde_json::json!({
+            "name": "orders",
+            "path": "/orders",
+            "expect_status": 200,
+            "timeout_secs": 5,
+            "attempts": attempts,
+            "retry_backoff_ms": 1,
+        }))
+        .expect("a check")
+    }
+
+    /// Accept and drop connections, so that every attempt fails after it has
+    /// dialed. Returns the base URL and the number of connections accepted.
+    fn dropping_endpoint() -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind endpoint");
+        let base = format!("https://{}", listener.local_addr().expect("address"));
+        let dialed = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&dialed);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                count.fetch_add(1, Ordering::SeqCst);
+                drop(stream);
+            }
+        });
+        (base, dialed)
+    }
+
+    #[tokio::test]
+    async fn the_attempts_of_a_check_share_one_parsed_ca_and_still_dial_each_time() {
+        let (base, dialed) = dropping_endpoint();
+        let ca = ca();
+        let none = ProbeCredentials::none();
+        let before = CA_PARSES.with(Cell::get);
+
+        let result = run_check(&base, &check(3), &none, Some(&ca)).await;
+        assert_eq!(result.outcome, Outcome::Unreachable, "{}", result.detail);
+        assert_eq!(result.attempts, 3);
+        assert_eq!(dialed.load(Ordering::SeqCst), 3);
+        assert_eq!(parses_during(before), 1);
+
+        // The next check is on its own.
+        run_check(&base, &check(2), &none, Some(&ca)).await;
+        assert_eq!(dialed.load(Ordering::SeqCst), 5);
+        assert_eq!(parses_during(before), 2);
+    }
+
+    #[tokio::test]
+    async fn an_unusable_ca_ends_a_check_on_its_first_attempt() {
+        let (base, dialed) = dropping_endpoint();
+        let none = ProbeCredentials::none();
+        let result = run_check(&base, &check(3), &none, Some("not base64!")).await;
+        assert_eq!(result.outcome, Outcome::Unreachable);
+        assert_eq!(result.attempts, 1);
+        assert!(
+            result.detail.contains("verify CA cert decode"),
+            "{}",
+            result.detail
+        );
+
+        // A target the runner will not use is reported before the CA.
+        let before = CA_PARSES.with(Cell::get);
+        let result = run_check("http://example.com", &check(3), &none, Some("not base64!")).await;
+        assert_eq!(result.attempts, 0);
+        assert!(
+            result.detail.contains("refused before sending"),
+            "{}",
+            result.detail
+        );
+        assert_eq!(parses_during(before), 0);
+        assert_eq!(dialed.load(Ordering::SeqCst), 0);
     }
 }

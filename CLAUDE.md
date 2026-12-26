@@ -1048,8 +1048,8 @@ still runs (a job timeout would skip it).
   case-sensitive) or explicit `replay_safe: true`. A wrong status is never
   retried.
 - Every verification attempt builds its own client, so none reuses a connection
-  or resumes a TLS session that skipped the certificate. The polls of one
-  readiness sequence share only the parsed CA.
+  or resumes a TLS session that skipped the certificate. The attempts of one
+  check, and the polls of one readiness sequence, share only the parsed CA.
 - Propagation delay (CP/DP poll interval) belongs to the optional
   per-environment `readiness` probe (`ReadinessProbe`, #836), not to
   `attempts`. `runner::wait_until_ready` polls a GET/HEAD route with literal
