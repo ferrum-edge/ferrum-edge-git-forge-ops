@@ -3929,7 +3929,7 @@ fn request_variables_import_as_settings_but_a_secret_around_one_does_not() {
         std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
         config
     };
-    let literal_blockers = |config| {
+    let literal_blockers = |config: &_| {
         let findings = gitforgeops::diff::security::audit_security(config);
         gitforgeops::diff::security::security_blockers(&findings)
             .iter()
@@ -3950,19 +3950,28 @@ fn request_variables_import_as_settings_but_a_secret_around_one_does_not() {
         })
     };
 
-    let config = write_backup("$(client_ip)");
-    let written = import("variable", None).expect("a request variable is not a credential");
-    assert!(written.contains("$(client_ip)"), "{written}");
-    assert!(!written.contains("gh-env-secret"), "{written}");
-    assert_eq!(literal_blockers(&config), 0);
+    for (index, value) in ["$(client_ip)", "$(query.routing_key)"].iter().enumerate() {
+        let config = write_backup(value);
+        let written = import(&format!("variable-{index}"), None)
+            .expect("a request variable is not a credential");
+        assert!(written.contains(value), "{written}");
+        assert!(!written.contains("gh-env-secret"), "{written}");
+        assert_eq!(literal_blockers(&config), 0, "{value}");
+    }
 
-    let config = write_backup("synthetic-secret-$(client_ip)");
-    import("refused", None).expect_err("a secret needs a credential bundle");
-    let bundle = destination.path().join("bundle.json");
-    let written = import("brokered", Some(&bundle)).expect("brokered");
-    assert!(!written.contains("synthetic-secret"), "{written}");
-    assert!(written.contains("gh-env-secret"), "{written}");
-    assert_eq!(literal_blockers(&config), 1);
+    // The second is a source Edge refuses as a credential's.
+    for (index, value) in ["synthetic-secret-$(client_ip)", "$(header.x-session-id)"]
+        .iter()
+        .enumerate()
+    {
+        let config = write_backup(value);
+        import(&format!("refused-{index}"), None).expect_err("needs a credential bundle");
+        let bundle = destination.path().join(format!("bundle-{index}.json"));
+        let written = import(&format!("brokered-{index}"), Some(&bundle)).expect("brokered");
+        assert!(!written.contains(value), "{written}");
+        assert!(written.contains("gh-env-secret"), "{written}");
+        assert_eq!(literal_blockers(&config), 1, "{value}");
+    }
 }
 
 /// Issue #801: a transformer rule's `key` (and a rename's `new_key`) is the
