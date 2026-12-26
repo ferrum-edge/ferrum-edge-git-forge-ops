@@ -536,6 +536,60 @@ fn a_validator_binary_without_the_execute_bit_fails() {
     assert_eq!(find(&checks, "validator-binary").status, Status::Pass);
 }
 
+/// `install-ferrum-edge.sh` installs the Linux x86_64 build only, so only that
+/// platform is sent to it. The other asset names are those of a Ferrum Edge
+/// release.
+#[test]
+fn the_validator_install_advice_fits_the_platform() {
+    use gitforgeops::doctor::local::validator_install_advice;
+
+    let linux = validator_install_advice("linux", "x86_64");
+    assert!(linux.contains("install-ferrum-edge.sh"), "{linux}");
+    for (os, arch, asset, homebrew) in [
+        ("linux", "aarch64", "`ferrum-edge-linux-aarch64`", true),
+        ("macos", "aarch64", "`ferrum-edge-macos-aarch64`", true),
+        ("macos", "x86_64", "`ferrum-edge-macos-x86_64`", true),
+        (
+            "windows",
+            "x86_64",
+            "`ferrum-edge-windows-x86_64.exe`",
+            false,
+        ),
+    ] {
+        let advice = validator_install_advice(os, arch);
+        assert!(advice.contains(asset), "{advice}");
+        assert!(advice.contains(".sha256"), "{advice}");
+        assert!(!advice.contains("install-ferrum-edge.sh"), "{advice}");
+        assert_eq!(
+            advice.contains("brew install ferrum-edge/tap/ferrum-edge"),
+            homebrew,
+            "{advice}"
+        );
+    }
+    for (os, arch) in [("windows", "aarch64"), ("freebsd", "x86_64")] {
+        let advice = validator_install_advice(os, arch);
+        assert!(advice.contains("publishes no build"), "{advice}");
+        assert!(!advice.contains("install-ferrum-edge.sh"), "{advice}");
+    }
+
+    // The checks give the advice for the platform they run on.
+    let dir = repo(&[(
+        ".gitforgeops/config.yaml",
+        "version: 1\nenvironments:\n  a: {}\n",
+    )]);
+    let env = EnvConfig {
+        edge_binary_path: dir.path().join("missing/ferrum-edge").display().to_string(),
+        ..api_env()
+    };
+    let checks = doctor::local::run(dir.path(), Some(&env));
+    let remedy = find(&checks, "validator-binary")
+        .remediation
+        .as_deref()
+        .expect("remediation");
+    let here = validator_install_advice(std::env::consts::OS, std::env::consts::ARCH);
+    assert!(remedy.contains(&here), "{remedy}");
+}
+
 // -- the validator's digest is compared with the allowlist -------------------
 
 /// A repository with an executable stand-in validator and an allowlist whose

@@ -9,6 +9,7 @@
 //! operating system (`faccessat(2)` with `AT_EACCESS` on Unix), never tested
 //! by creating a file.
 
+use std::env::consts::{ARCH, OS};
 use std::path::{Path, PathBuf};
 
 use super::{Check, Scope, Status};
@@ -468,11 +469,11 @@ fn validator(root: &Path, env: Option<&EnvConfig>) -> Vec<Check> {
             Status::Fail,
             format!("{binary} resolves to {path}, which is not executable"),
         )
-        .remedy(
-            "`validate`, `plan`, `review` and `apply` all execute it. Reinstall it \
-             with .github/scripts/install-ferrum-edge.sh (which sets the execute bit \
-             only after the digest matches), or `chmod +x` a binary you verified.",
-        ),
+        .remedy(format!(
+            "`validate`, `plan`, `review` and `apply` all execute it. `chmod +x` a binary \
+             you verified, or reinstall it: {}",
+            validator_install_advice(OS, ARCH)
+        )),
         Located::Missing => Check::new(
             "validator-binary",
             "ferrum-edge validator is available",
@@ -480,11 +481,11 @@ fn validator(root: &Path, env: Option<&EnvConfig>) -> Vec<Check> {
             Status::Fail,
             format!("{binary} is not on PATH"),
         )
-        .remedy(
-            "Install it with .github/scripts/install-ferrum-edge.sh, or point \
-             FERRUM_EDGE_BINARY_PATH at the binary. `validate`, `plan`, `review` and \
-             `apply` all shell out to it.",
-        ),
+        .remedy(format!(
+            "`validate`, `plan`, `review` and `apply` all shell out to it. {} If it is not \
+             on PATH, point FERRUM_EDGE_BINARY_PATH at it.",
+            validator_install_advice(OS, ARCH)
+        )),
     };
 
     let pin_path = root.join(VALIDATOR_PIN);
@@ -593,15 +594,61 @@ fn validator_digest(executable: Option<&str>, allowlist: Option<&str>) -> Check 
             Status::Warn,
             format!("{path} has sha256 {actual}, which {VALIDATOR_PIN} does not allowlist"),
         )
-        .remedy(
+        .remedy(format!(
             "CI validates with an allowlisted build only, so local `validate`/`plan` \
-             results may differ from CI's. On Linux x86_64, install the pinned build \
-             with .github/scripts/install-ferrum-edge.sh. On another platform the \
-             allowlist cannot name your build: confirm it is the release \
-             release/baseline.json pins and that its digest matches the publisher's \
-             .sha256 for your platform.",
-        ),
+             results may differ from CI's. {}",
+            if (OS, ARCH) == ("linux", "x86_64") {
+                validator_install_advice(OS, ARCH)
+            } else {
+                "The allowlist names only the Linux x86_64 build, never one for this \
+                 platform: confirm that yours is the release `validator.version` in \
+                 release/baseline.json pins and that its digest matches the publisher's \
+                 .sha256 for your platform."
+                    .to_string()
+            }
+        )),
     }
+}
+
+/// How to install the validator on a platform, named as [`std::env::consts`]
+/// names it. `install-ferrum-edge.sh` installs only [`VALIDATOR_ASSET`], so it
+/// is the answer on Linux x86_64 alone. The other platforms have a release
+/// asset with a published `.sha256`; the Homebrew formula
+/// `ferrum-edge/tap/ferrum-edge` installs the same assets on macOS and Linux.
+pub fn validator_install_advice(os: &str, arch: &str) -> String {
+    let asset = match (os, arch) {
+        ("linux", "x86_64") => {
+            return "Install the pinned build with .github/scripts/install-ferrum-edge.sh, which \
+                    makes it executable only after its digest matches."
+                .to_string()
+        }
+        ("linux", "aarch64") => "ferrum-edge-linux-aarch64",
+        ("macos", "aarch64") => "ferrum-edge-macos-aarch64",
+        ("macos", "x86_64") => "ferrum-edge-macos-x86_64",
+        ("windows", "x86_64") => "ferrum-edge-windows-x86_64.exe",
+        _ => {
+            return format!(
+                "Ferrum Edge publishes no build for {os} {arch}. Leave validation to the pull \
+                 request checks, or run gitforgeops on a platform with a published build."
+            )
+        }
+    };
+    let download = format!(
+        "download `{asset}` from the Ferrum Edge release that `validator.version` in \
+         release/baseline.json pins \
+         (https://github.com/ferrum-edge/ferrum-edge/releases), check it against \
+         `{asset}.sha256`"
+    );
+    if os == "windows" {
+        return format!(
+            "To install it, {download} and set FERRUM_EDGE_BINARY_PATH to the full path of the file."
+        );
+    }
+    format!(
+        "To install it, {download}, make it executable and name it `ferrum-edge`. Or run \
+         `brew install ferrum-edge/tap/ferrum-edge`, which installs the tap's current release; \
+         compare `ferrum-edge version` with that pin."
+    )
 }
 
 /// The asset every allowlist entry names; `install-ferrum-edge.sh` installs
