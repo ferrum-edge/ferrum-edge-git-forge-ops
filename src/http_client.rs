@@ -2461,47 +2461,56 @@ pub fn restore_integrity_row(
 ///
 /// The field is `[{"resource_type": "<type>", "resource_id": "<id>"}]`, with
 /// `resource_id` left out when Edge does not know it. Its values pass the same
-/// checks as the text's. A field in any other shape, `null` and any number of
-/// entries but one included, identifies nothing, and neither does one the
-/// text contradicts: a `restore_errors` in Edge's documented form that names
-/// another row, or more than one entry in it. A text in no form this build
-/// knows contradicts nothing, so Edge may reword it.
+/// display checks as the text's. A field in any other shape, `null` and any
+/// number of entries but one included, identifies nothing. A member this build
+/// does not know is ignored and never shown, so Edge may add one.
+///
+/// Neither does a field the text contradicts: an entry of `restore_errors` that
+/// opens as Edge's documented text must be exactly what Edge writes for this
+/// type and id. An entry in any other form contradicts nothing.
 pub fn restore_abort_row<'a>(
     details: Option<&'a serde_json::Value>,
     restore_errors: Option<&'a [serde_json::Value]>,
 ) -> RestoreIntegrityRow<'a> {
-    let text = restore_integrity_row(restore_errors);
-    let Some(details) = details else {
-        return text;
-    };
-    let structured = restore_details_row(details);
-    let several = restore_errors.is_some_and(|errors| errors.len() > 1);
-    if several || (text != RestoreIntegrityRow::Unidentified && text != structured) {
-        return RestoreIntegrityRow::Unidentified;
+    match details {
+        Some(details) => restore_details_row(details, restore_errors.unwrap_or_default())
+            .unwrap_or(RestoreIntegrityRow::Unidentified),
+        None => restore_integrity_row(restore_errors),
     }
-    structured
 }
 
-/// The one entry of a `restore_error_details` field.
-fn restore_details_row(details: &serde_json::Value) -> RestoreIntegrityRow<'_> {
-    let Some([entry]) = details.as_array().map(Vec::as_slice) else {
-        return RestoreIntegrityRow::Unidentified;
+/// The one entry of a `restore_error_details` field, when the field is well
+/// formed and `restore_errors` agrees with it.
+fn restore_details_row<'a>(
+    details: &'a serde_json::Value,
+    restore_errors: &[serde_json::Value],
+) -> Option<RestoreIntegrityRow<'a>> {
+    let [entry] = details.as_array()?.as_slice() else {
+        return None;
     };
-    let Some(kind) = entry
-        .get("resource_type")
-        .and_then(serde_json::Value::as_str)
-        .filter(|kind| is_restore_integrity_type(kind))
-    else {
-        return RestoreIntegrityRow::Unidentified;
+    let kind = entry.get("resource_type")?.as_str()?;
+    let id = match entry.get("resource_id") {
+        Some(id) => Some(id.as_str()?),
+        None => None,
     };
-    match entry.get("resource_id") {
-        None => RestoreIntegrityRow::TypeOnly(kind),
-        Some(serde_json::Value::String(id)) if is_edge_resource_id(id) => {
-            RestoreIntegrityRow::Row { kind, id }
-        }
-        Some(serde_json::Value::String(_)) => RestoreIntegrityRow::TypeWithheldId(kind),
-        Some(_) => RestoreIntegrityRow::Unidentified,
+    // Compared as sent, before any display rule: two ids that are both
+    // withheld may still differ.
+    let text = match id {
+        Some(id) => format!("{RESTORE_INTEGRITY_PREFIX}{kind} resource {id:?}"),
+        None => format!("{RESTORE_INTEGRITY_PREFIX}{kind}{RESTORE_INTEGRITY_ID_UNAVAILABLE}"),
+    };
+    let contradicted = restore_errors
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .any(|entry| entry.starts_with(RESTORE_INTEGRITY_PREFIX) && entry != text);
+    if contradicted || !is_restore_integrity_type(kind) {
+        return None;
     }
+    Some(match id {
+        None => RestoreIntegrityRow::TypeOnly(kind),
+        Some(id) if is_edge_resource_id(id) => RestoreIntegrityRow::Row { kind, id },
+        Some(_) => RestoreIntegrityRow::TypeWithheldId(kind),
+    })
 }
 
 fn is_restore_integrity_type(kind: &str) -> bool {

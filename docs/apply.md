@@ -127,9 +127,9 @@ Never retried:
   documented form only: `data-integrity failure decoding <type> resource
   "<id>"`. Without an id (`resource_id` left out, or `(id unavailable)` in the
   text), or with an id outside that grammar, only the type is named. Any other
-  text, a malformed `restore_error_details`, more than one entry in it, or one
-  that contradicts the text names nothing. A `400` means the gateway's own checks refused the
-  payload before it deleted anything, so the namespace is unchanged. The
+  text names nothing, and neither does a malformed `restore_error_details`, more
+  than one entry in it, or one that differs from a documented text beside it.
+  A `400` means the gateway's own checks refused the payload before it deleted anything, so the namespace is unchanged. The
   repository's resources passed `ferrum-edge validate` before the request, so
   look for the cause in what that check does not see: a gateway of another
   release, or the live rows that API specs own, which `full_replace` sends back

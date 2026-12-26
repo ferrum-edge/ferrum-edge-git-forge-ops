@@ -1256,8 +1256,26 @@ fn restore_abort_row_prefers_the_structured_identity_and_never_guesses() {
             "{details} {entry}"
         );
     }
-    let withheld = json!([{"resource_type": "proxy", "resource_id": "secret value"}]);
-    assert_eq!(row(Some(withheld), &[bad_id]), "type proxy, id withheld");
+    // An id that is not shown is still compared, quoted as Edge quotes it.
+    let withheld = |id: &str| json!([{"resource_type": "proxy", "resource_id": id}]);
+    let quoted = r#"data-integrity failure decoding proxy resource "a\"b""#;
+    for (id, entry, expected) in [
+        ("secret value", bad_id, "type proxy, id withheld"),
+        ("a\"b", quoted, "type proxy, id withheld"),
+        ("secret other", bad_id, "unidentified"),
+        ("a\"c", quoted, "unidentified"),
+        (
+            "a\"b",
+            r#"data-integrity failure decoding upstream resource "a\"b""#,
+            "unidentified",
+        ),
+        ("orders", &format!("{text} and more"), "unidentified"),
+    ] {
+        assert_eq!(row(Some(withheld(id)), &[entry]), expected, "{id} {entry}");
+    }
+    // A member this build does not know is ignored.
+    let extended = json!([{"resource_type": "proxy", "resource_id": "orders", "reason": "x"}]);
+    assert_eq!(row(Some(extended), &[text]), "proxy orders");
 
     // Malformed: no fallback to the text, which is fine here.
     for details in [
@@ -1283,8 +1301,8 @@ fn restore_abort_row_prefers_the_structured_identity_and_never_guesses() {
             "{details}"
         );
     }
-    // More than one text entry cannot match the one identity.
-    assert_eq!(row(Some(orders.clone()), &[text, text]), "unidentified");
+    // Every documented text must agree.
+    assert_eq!(row(Some(orders.clone()), &[text, bad_id]), "unidentified");
     assert_eq!(
         restore_abort_row(Some(&orders), None),
         RestoreIntegrityRow::Row {
