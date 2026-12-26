@@ -2176,6 +2176,12 @@ pub struct ApiErrorBody {
     pub failure_class: Option<String>,
     #[serde(default)]
     pub restore_errors: Option<Vec<serde_json::Value>>,
+    /// The structured identity of the row a data-integrity restore abort could
+    /// not decode, beside the unchanged `restore_errors` (Edge after 1.4.0).
+    /// Kept as sent, `null` included, so a malformed value is seen as present
+    /// ([`restore_abort_row`]) and does not spoil the rest of the envelope.
+    #[serde(default, deserialize_with = "present_value")]
+    pub restore_error_details: Option<serde_json::Value>,
     /// Present on the 409 that guards API specs from a full replace.
     #[serde(default)]
     pub api_specs_at_risk: Option<serde_json::Value>,
@@ -2186,6 +2192,14 @@ pub struct ApiErrorBody {
     /// count, say) is not that refusal ([`is_precommit_connectivity_refusal`]).
     #[serde(flatten)]
     pub unmodeled_fields: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+}
+
+/// Any JSON value, with `null` kept apart from an absent field.
+fn present_value<'de, D>(deserializer: D) -> Result<Option<serde_json::Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    serde_json::Value::deserialize(deserializer).map(Some)
 }
 
 impl ApiErrorBody {
@@ -2292,8 +2306,8 @@ pub fn classify_retry(status: u16, body: &ApiErrorBody, kind: RequestKind) -> Re
 /// handler runs, to every config-database mutation (CRUD, batch, specs,
 /// restore) while the database is marked unavailable, and `/restore` answers
 /// it for its own pre-delete aborts. Any other field beside it (`applied`,
-/// `reason`, `rollback`, `restore_errors`, the API-spec guard's fields, or one
-/// this build does not model, such as a `created` count) means the response is
+/// `reason`, `rollback`, `restore_errors`, `restore_error_details`, the
+/// API-spec guard's fields, or one this build does not model, such as a `created` count) means the response is
 /// not that refusal alone, so it proves nothing.
 pub fn is_precommit_connectivity_refusal(status: u16, body: &ApiErrorBody) -> bool {
     status == 503
@@ -2302,6 +2316,7 @@ pub fn is_precommit_connectivity_refusal(status: u16, body: &ApiErrorBody) -> bo
         && body.rollback.is_none()
         && body.reason.is_none()
         && body.restore_errors.is_none()
+        && body.restore_error_details.is_none()
         && body.api_specs_at_risk.is_none()
         && body.confirmation_required.is_none()
         && body.unmodeled_fields.is_empty()
@@ -2355,7 +2370,7 @@ fn rollback_left_prior_state(rollback: Option<&str>) -> bool {
 // `post_restore` withholds the gateway's text but keeps these
 // (`conditional::withhold_restore_error`). None carries response data except
 // the data-integrity remedy's row identity, which is shown only in Edge's
-// checked form (`restore_integrity_row`).
+// checked form (`restore_abort_row`).
 const API_SPECS_AT_RISK_REMEDY: &str = "API specs are managed through the admin API, not this \
      repo. Use incremental apply to keep them, or re-run `gitforgeops apply \
      --confirm-api-spec-deletion` to delete the complete ownership graph deliberately.";
@@ -2372,6 +2387,7 @@ const RESTORE_DATA_INTEGRITY_REPAIR: &str = "Re-running apply fails the same way
 /// (ferrum-edge `src/config/db_backend.rs`): `data-integrity failure decoding
 /// <type> resource "<id>"`, or `… <type> resource (id unavailable)`. The type
 /// is one of Edge's own static labels and the id is Rust `{:?}` quoting.
+/// Edge up to 1.4.0 identifies the row only here.
 const RESTORE_INTEGRITY_PREFIX: &str = "data-integrity failure decoding ";
 const RESTORE_INTEGRITY_ID_UNAVAILABLE: &str = " resource (id unavailable)";
 const RESTORE_INTEGRITY_ID_OPEN: &str = " resource \"";
@@ -2379,8 +2395,8 @@ const RESTORE_INTEGRITY_ID_OPEN: &str = " resource \"";
 /// short lowercase identifiers; anything else is not shown.
 const MAX_RESTORE_INTEGRITY_TYPE_LEN: usize = 32;
 
-/// What a data-integrity restore abort's `restore_errors` safely says about
-/// the row Edge could not decode.
+/// What a data-integrity restore abort safely says about the row Edge could
+/// not decode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RestoreIntegrityRow<'a> {
     /// Nothing in Edge's documented form: free text is never shown.
@@ -2438,6 +2454,65 @@ pub fn restore_integrity_row(
     }
 }
 
+/// The undecodable row's identity from a data-integrity abort: Edge's
+/// structured `restore_error_details` when the field is present, otherwise the
+/// text of `restore_errors` ([`restore_integrity_row`]), which is all Edge up
+/// to 1.4.0 sends.
+///
+/// The field is `[{"resource_type": "<type>", "resource_id": "<id>"}]`, with
+/// `resource_id` left out when Edge does not know it. Its values pass the same
+/// display checks as the text's. A field in any other shape, `null` and any
+/// number of entries but one included, identifies nothing. A member this build
+/// does not know is ignored and never shown, so Edge may add one.
+///
+/// Neither does a field the text contradicts: an entry of `restore_errors` that
+/// opens as Edge's documented text must be exactly what Edge writes for this
+/// type and id. An entry in any other form contradicts nothing.
+pub fn restore_abort_row<'a>(
+    details: Option<&'a serde_json::Value>,
+    restore_errors: Option<&'a [serde_json::Value]>,
+) -> RestoreIntegrityRow<'a> {
+    match details {
+        Some(details) => restore_details_row(details, restore_errors.unwrap_or_default())
+            .unwrap_or(RestoreIntegrityRow::Unidentified),
+        None => restore_integrity_row(restore_errors),
+    }
+}
+
+/// The one entry of a `restore_error_details` field, when the field is well
+/// formed and `restore_errors` agrees with it.
+fn restore_details_row<'a>(
+    details: &'a serde_json::Value,
+    restore_errors: &[serde_json::Value],
+) -> Option<RestoreIntegrityRow<'a>> {
+    let [entry] = details.as_array()?.as_slice() else {
+        return None;
+    };
+    let kind = entry.get("resource_type")?.as_str()?;
+    let id = match entry.get("resource_id") {
+        Some(id) => Some(id.as_str()?),
+        None => None,
+    };
+    // Compared as sent, before any display rule: two ids that are both
+    // withheld may still differ.
+    let text = match id {
+        Some(id) => format!("{RESTORE_INTEGRITY_PREFIX}{kind} resource {id:?}"),
+        None => format!("{RESTORE_INTEGRITY_PREFIX}{kind}{RESTORE_INTEGRITY_ID_UNAVAILABLE}"),
+    };
+    let contradicted = restore_errors
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .any(|entry| entry.starts_with(RESTORE_INTEGRITY_PREFIX) && entry != text);
+    if contradicted || !is_restore_integrity_type(kind) {
+        return None;
+    }
+    Some(match id {
+        None => RestoreIntegrityRow::TypeOnly(kind),
+        Some(id) if is_edge_resource_id(id) => RestoreIntegrityRow::Row { kind, id },
+        Some(_) => RestoreIntegrityRow::TypeWithheldId(kind),
+    })
+}
+
 fn is_restore_integrity_type(kind: &str) -> bool {
     let mut bytes = kind.bytes();
     kind.len() <= MAX_RESTORE_INTEGRITY_TYPE_LEN
@@ -2465,7 +2540,7 @@ fn peer_text_shown_unchanged(text: &str) -> bool {
 }
 
 /// GitForgeOps' remedy for a data-integrity restore abort, naming the row
-/// when [`restore_integrity_row`] can show it. It carries nothing else from
+/// when [`restore_abort_row`] can show it. It carries nothing else from
 /// the response, so `post_restore` keeps it whole while withholding the rest.
 /// A type or id the display registry would alter is withheld as well.
 fn restore_data_integrity_remedy(row: RestoreIntegrityRow<'_>) -> String {
@@ -2495,8 +2570,7 @@ fn restore_data_integrity_remedy(row: RestoreIntegrityRow<'_>) -> String {
              because it is not a valid resource id or is not safe to show."
         ),
         RestoreIntegrityRow::Unidentified => "A stored row in the namespace could not be \
-             decoded, and the gateway's `restore_errors` did not identify it in a form safe to \
-             show."
+             decoded, and the gateway's answer did not identify it in a form safe to show."
             .to_string(),
     };
     format!("{RESTORE_DATA_INTEGRITY_INTACT} {row} {RESTORE_DATA_INTEGRITY_REPAIR}")
@@ -2781,7 +2855,10 @@ pub fn map_api_error_with_redirect_base(
         // text, so the variant carries the tool's own remedy alone, with the
         // row identity only in Edge's checked form.
         return crate::error::Error::RestoreDataIntegrity(restore_data_integrity_remedy(
-            restore_integrity_row(parsed.restore_errors.as_deref()),
+            restore_abort_row(
+                parsed.restore_error_details.as_ref(),
+                parsed.restore_errors.as_deref(),
+            ),
         ));
     }
 

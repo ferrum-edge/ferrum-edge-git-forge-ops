@@ -834,6 +834,8 @@ fn edge_database_unavailable_refusal_is_replayed_and_stops_every_mutation_kind()
         r#"{"error":"x","failure_class":"connectivity","reason":"sequence_unavailable"}"#,
         r#"{"error":"x","failure_class":"connectivity","rollback":"completed"}"#,
         r#"{"error":"x","failure_class":"connectivity","restore_errors":["x"]}"#,
+        r#"{"error":"x","failure_class":"connectivity","restore_error_details":[]}"#,
+        r#"{"error":"x","failure_class":"connectivity","restore_error_details":null}"#,
         r#"{"error":"x","failure_class":"connectivity","api_specs_at_risk":["s"]}"#,
         r#"{"error":"x","failure_class":"connectivity","confirmation_required":"x"}"#,
         // Fields this build does not model are not part of the gate's refusal.
@@ -1200,6 +1202,151 @@ fn restore_integrity_row_accepts_only_edges_checked_identity() {
         restore_integrity_row(Some(&not_a_string)),
         RestoreIntegrityRow::Unidentified
     );
+}
+
+/// #867: Edge's structured identity is read first, under the text's rules, and
+/// is withheld when it is malformed or the text names another row.
+#[test]
+fn restore_abort_row_prefers_the_structured_identity_and_never_guesses() {
+    use gitforgeops::http_client::{restore_abort_row, RestoreIntegrityRow};
+    use serde_json::json;
+
+    let row = |details: Option<serde_json::Value>, entries: &[&str]| {
+        let errors = integrity_errors(entries);
+        match restore_abort_row(details.as_ref(), Some(&errors)) {
+            RestoreIntegrityRow::Unidentified => "unidentified".to_string(),
+            RestoreIntegrityRow::TypeOnly(kind) => format!("type {kind}"),
+            RestoreIntegrityRow::TypeWithheldId(kind) => format!("type {kind}, id withheld"),
+            RestoreIntegrityRow::Row { kind, id } => format!("{kind} {id}"),
+        }
+    };
+    let text = r#"data-integrity failure decoding proxy resource "orders""#;
+    let no_id = "data-integrity failure decoding proxy resource (id unavailable)";
+    let bad_id = r#"data-integrity failure decoding proxy resource "secret value""#;
+    let orders = json!([{"resource_type": "proxy", "resource_id": "orders"}]);
+    let proxy = json!([{"resource_type": "proxy"}]);
+
+    // Edge up to 1.4.0: the text alone.
+    assert_eq!(row(None, &[text]), "proxy orders");
+
+    for (details, entry, expected) in [
+        (&orders, text, "proxy orders"),
+        (&proxy, no_id, "type proxy"),
+        // The point of the field: Edge may reword its text.
+        (&orders, "proxy orders is unreadable", "proxy orders"),
+        (&proxy, "proxy is unreadable", "type proxy"),
+        // The text names another row, another type, or an id the field lacks.
+        (
+            &orders,
+            r#"data-integrity failure decoding proxy resource "other""#,
+            "unidentified",
+        ),
+        (
+            &orders,
+            r#"data-integrity failure decoding upstream resource "orders""#,
+            "unidentified",
+        ),
+        (&orders, no_id, "unidentified"),
+        (&orders, bad_id, "unidentified"),
+        (&proxy, text, "unidentified"),
+    ] {
+        assert_eq!(
+            row(Some(details.clone()), &[entry]),
+            expected,
+            "{details} {entry}"
+        );
+    }
+    // An id that is not shown is still compared, quoted as Edge quotes it.
+    let withheld = |id: &str| json!([{"resource_type": "proxy", "resource_id": id}]);
+    let quoted = r#"data-integrity failure decoding proxy resource "a\"b""#;
+    for (id, entry, expected) in [
+        ("secret value", bad_id, "type proxy, id withheld"),
+        ("a\"b", quoted, "type proxy, id withheld"),
+        ("secret other", bad_id, "unidentified"),
+        ("a\"c", quoted, "unidentified"),
+        (
+            "a\"b",
+            r#"data-integrity failure decoding upstream resource "a\"b""#,
+            "unidentified",
+        ),
+        ("orders", &format!("{text} and more"), "unidentified"),
+    ] {
+        assert_eq!(row(Some(withheld(id)), &[entry]), expected, "{id} {entry}");
+    }
+    // A member this build does not know is ignored.
+    let extended = json!([{"resource_type": "proxy", "resource_id": "orders", "reason": "x"}]);
+    assert_eq!(row(Some(extended), &[text]), "proxy orders");
+
+    // Malformed: no fallback to the text, which is fine here.
+    for details in [
+        json!(null),
+        json!("proxy orders"),
+        json!({"resource_type": "proxy", "resource_id": "orders"}),
+        json!([]),
+        json!([{"resource_type": "proxy", "resource_id": "orders"},
+               {"resource_type": "proxy", "resource_id": "orders"}]),
+        json!(["proxy"]),
+        json!([{}]),
+        json!([{"resource_id": "orders"}]),
+        json!([{"resource_type": null, "resource_id": "orders"}]),
+        json!([{"resource_type": "Proxy", "resource_id": "orders"}]),
+        json!([{"resource_type": "proxy row", "resource_id": "orders"}]),
+        json!([{"resource_type": "a".repeat(33), "resource_id": "orders"}]),
+        json!([{"resource_type": "proxy", "resource_id": null}]),
+        json!([{"resource_type": "proxy", "resource_id": 7}]),
+    ] {
+        assert_eq!(
+            row(Some(details.clone()), &[text]),
+            "unidentified",
+            "{details}"
+        );
+    }
+    // Every documented text must agree.
+    assert_eq!(row(Some(orders.clone()), &[text, bad_id]), "unidentified");
+    assert_eq!(
+        restore_abort_row(Some(&orders), None),
+        RestoreIntegrityRow::Row {
+            kind: "proxy",
+            id: "orders"
+        }
+    );
+
+    // Through the error, a malformed field spoils neither the abort's meaning
+    // nor its remedy, and its content is not shown.
+    let remedy = |details: serde_json::Value| {
+        let raw = json!({
+            "error": "restore aborted",
+            "failure_class": "data_integrity",
+            "restore_errors": ["reworded private-detail"],
+            "restore_error_details": details,
+        })
+        .to_string();
+        match map_api_error(500, &raw, RequestKind::Restore) {
+            gitforgeops::error::Error::RestoreDataIntegrity(message) => message,
+            other => panic!("expected RestoreDataIntegrity, got {other:?}"),
+        }
+    };
+    let named = remedy(orders);
+    assert!(
+        named.contains("could not decode the stored proxy \"orders\""),
+        "{named}"
+    );
+    for details in [
+        json!(null),
+        json!("private-detail"),
+        json!([{"private-detail": 1}]),
+    ] {
+        let message = remedy(details);
+        assert!(
+            message.contains("prior configuration is intact"),
+            "{message}"
+        );
+        assert!(
+            message.contains("did not identify it in a form safe to show"),
+            "{message}"
+        );
+        assert!(!message.contains("private-detail"), "{message}");
+    }
 }
 
 #[test]

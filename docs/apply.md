@@ -63,9 +63,9 @@ Retried:
 - HTTP 408, 429 and 5xx (except 501) on reads and idempotent `PUT`/`DELETE`;
 - HTTP 503 with Ferrum Edge's precommit `failure_class: connectivity` and no
   other field besides `error` (no `applied`, `reason`, `rollback`,
-  `restore_errors`, `api_specs_at_risk`, `confirmation_required`, or any field
-  this build does not model) and a valid UTF-8 body, on **every** mutation,
-  creates and `POST /batch` included. Edge's admin write gate returns this
+  `restore_errors`, `restore_error_details`, `api_specs_at_risk`,
+  `confirmation_required`, or any field this build does not model) and a valid
+  UTF-8 body, on **every** mutation, creates and `POST /batch` included. Edge's admin write gate returns this
   body, before any handler runs, to every config-database mutation for as long
   as the database is marked unavailable after a failed poll, and `/restore`
   returns it for its own pre-delete aborts, so nothing was written. The
@@ -119,13 +119,17 @@ Never retried:
   namespace cannot be decoded and every retry fails the same way until it is
   repaired on the gateway. Other namespaces are still reconciled. The error
   names the row (for example `the stored proxy "orders"`) when Ferrum Edge
-  identifies it in `restore_errors` in its documented form, `data-integrity
-  failure decoding <type> resource "<id>"`, and the id passes Edge's
-  resource-id grammar (an ASCII letter or digit, then letters, digits, `.`,
-  `_` or `-`; at most 254 characters). With `(id unavailable)`, or an id
-  outside that grammar, only the type is named; any other `restore_errors`
-  text names nothing. A `400` means the gateway's own checks refused the
-  payload before it deleted anything, so the namespace is unchanged. The
+  identifies it and the id passes Edge's resource-id grammar (an ASCII letter
+  or digit, then letters, digits, `.`, `_` or `-`; at most 254 characters).
+  The identity comes from the structured field `restore_error_details`,
+  `[{"resource_type": "<type>", "resource_id": "<id>"}]`. Edge up to 1.4.0
+  does not send it; there the text of `restore_errors` is read, in its
+  documented form only: `data-integrity failure decoding <type> resource
+  "<id>"`. Without an id (`resource_id` left out, or `(id unavailable)` in the
+  text), or with an id outside that grammar, only the type is named. Any other
+  text names nothing, and neither does a malformed `restore_error_details`, more
+  than one entry in it, or one that differs from a documented text beside it.
+  A `400` means the gateway's own checks refused the payload before it deleted anything, so the namespace is unchanged. The
   repository's resources passed `ferrum-edge validate` before the request, so
   look for the cause in what that check does not see: a gateway of another
   release, or the live rows that API specs own, which `full_replace` sends back

@@ -40,7 +40,7 @@ gitforgeops rotate   --consumer ID --credential PATH [--namespace NS] [--recipie
 
 | Command | Does |
 |---|---|
-| `validate` | Loads and assembles the tree, checks namespace scope, resolves credential placeholders and runs `ferrum-edge validate` (and the mesh validator when mesh resources exist). It does **not** run the security audit or policy checks; use `plan` for those. `--format github` is an alias for `github-annotations`. |
+| `validate` | Loads and assembles the tree, checks namespace scope, resolves credential placeholders and runs `ferrum-edge validate` (and the mesh validator when mesh resources exist). It also reports an environment pair `<env>` / `<env>-mesh` that would publish to one file ([Shared output files](#shared-output-files)). It does **not** run the security audit or policy checks; use `plan` for those. `--format github` is an alias for `github-annotations`. |
 | `diff` | Compares desired state with the live gateway: `GET /config/export` with `FERRUM_ADMIN_JWT_VIEWER_SECRET` when it is set, otherwise `GET /backup` with the admin credential. See [Viewer-credential drift reads](#viewer-credential-drift-reads). |
 | `plan` | Shows what `apply` would do, and exits non-zero for every offline reason `apply` would refuse. |
 | `apply` | Reconciles the gateway (api mode) or writes the assembled files (file mode). |
@@ -103,6 +103,29 @@ read was not cached. The `/backup` path has none of these.
 `--fingerprint-baseline`, `--write-fingerprint-baseline`, `--force-baseline`
 and `--accept-unverified-secrets` are refused there (exit `1`), since they only
 apply to the export.
+
+### Shared output files
+
+The workflows publish the mesh document of `<env>` and the gateway document of
+an environment named `<env>-mesh` to the same `assembled/<env>-mesh.yaml`.
+`apply-on-merge.yml` refuses an apply that would replace the other environment's
+document. `validate` reports such a declared pair earlier:
+
+- an **error** (exit `1`) when `FERRUM_GATEWAY_MODE=file` is set and the file
+  holds the other environment's document. That apply would be refused now;
+- a **warning** when that may happen but the environment's mode is not given, as
+  in a pull-request job, or when the file does not exist yet. Committed files
+  alone never cause an error, because they may be left over from an earlier
+  mode;
+- nothing when `FERRUM_GATEWAY_MODE=api` is set, when `<env>` neither declares
+  nor has published mesh policy, when either environment has a
+  `.state/<env>.json` but no file at `assembled/<env>.yaml` (it was applied in
+  API mode), or when the validated environment already holds the file (the other
+  one's `validate` reports it).
+
+`--format json` adds `output_files`, a list of `{severity, message}`, only when
+there is something to report. An error there makes the command exit `1` but
+leaves `success` and the validators' own results as they were.
 
 ### `plan` blockers
 

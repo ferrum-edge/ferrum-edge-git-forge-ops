@@ -642,6 +642,10 @@ gateway resources.
   whether a mesh document is published. `yield` runs when the state push was
   rejected: the document already on the branch stays, and the ledger is still
   pushed. The shared path is staged only after a successful `restore`.
+  `validate` reports the pair before the merge
+  (`validate::output_files::output_file_findings`): an error only when it is
+  told file mode and the file holds the other environment's document, a warning
+  for what the committed files merely suggest. Keep the two in step.
 
 **Publication reconciles.** `apply::reconcile_mesh_file` is total over
 `Option<&MeshConfigSpec>`. Removing the last fragment **retracts** the
@@ -1048,8 +1052,8 @@ still runs (a job timeout would skip it).
   case-sensitive) or explicit `replay_safe: true`. A wrong status is never
   retried.
 - Every verification attempt builds its own client, so none reuses a connection
-  or resumes a TLS session that skipped the certificate. The polls of one
-  readiness sequence share only the parsed CA.
+  or resumes a TLS session that skipped the certificate. The attempts of one
+  check, and the polls of one readiness sequence, share only the parsed CA.
 - Propagation delay (CP/DP poll interval) belongs to the optional
   per-environment `readiness` probe (`ReadinessProbe`, #836), not to
   `attempts`. `runner::wait_until_ready` polls a GET/HEAD route with literal

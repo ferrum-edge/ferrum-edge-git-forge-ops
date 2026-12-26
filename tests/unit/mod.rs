@@ -30,6 +30,7 @@ mod log_injection_tests;
 mod mesh_minimal_tests;
 mod mesh_tests;
 mod namespace_filter_guard_tests;
+mod output_files_tests;
 mod overlapping_reads_tests;
 mod override_tests;
 mod ownership_tests;

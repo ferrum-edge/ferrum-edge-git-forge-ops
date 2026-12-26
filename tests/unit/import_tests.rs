@@ -3904,6 +3904,67 @@ fn backup_decode_records_unknown_keys_inside_identity_trigger_predicates() {
     );
 }
 
+/// A `request_transformer` value that is only one of Edge's request variables
+/// is a setting: it is imported as written, without a credential bundle, and
+/// does not block apply. A secret that merely contains one is still brokered.
+#[test]
+fn request_variables_import_as_settings_but_a_secret_around_one_does_not() {
+    let source = tempfile::tempdir().unwrap();
+    let backup_path = source.path().join("backup.yaml");
+    let destination = tempfile::tempdir().unwrap();
+    let write_backup = |value: &str| {
+        let mut config = make_test_config();
+        config.consumers.clear();
+        config.plugin_configs = vec![serde_json::from_value(serde_json::json!({
+            "id": "client-address",
+            "plugin_name": "request_transformer",
+            "namespace": "ferrum",
+            "scope": "global",
+            "config": {"rules": [
+                {"operation": "update", "target": "header",
+                 "key": "x-envoy-external-address", "value": value}
+            ]}
+        }))
+        .unwrap()];
+        std::fs::write(&backup_path, gitforgeops::yaml::to_string(&config).unwrap()).unwrap();
+        config
+    };
+    let literal_blockers = |config| {
+        let findings = gitforgeops::diff::security::audit_security(config);
+        gitforgeops::diff::security::security_blockers(&findings)
+            .iter()
+            .filter(|finding| finding.message.contains("Literal plugin-config secret"))
+            .count()
+    };
+    let import = |name: &str, bundle: Option<&std::path::Path>| {
+        let output = destination.path().join(name);
+        gitforgeops::import::from_file::import_from_file(
+            &backup_path,
+            &output,
+            bundle,
+            &strict_passthrough(),
+            &[],
+        )
+        .map(|_| {
+            std::fs::read_to_string(output.join("ferrum/plugins/client-address.yaml")).unwrap()
+        })
+    };
+
+    let config = write_backup("$(client_ip)");
+    let written = import("variable", None).expect("a request variable is not a credential");
+    assert!(written.contains("$(client_ip)"), "{written}");
+    assert!(!written.contains("gh-env-secret"), "{written}");
+    assert_eq!(literal_blockers(&config), 0);
+
+    let config = write_backup("synthetic-secret-$(client_ip)");
+    import("refused", None).expect_err("a secret needs a credential bundle");
+    let bundle = destination.path().join("bundle.json");
+    let written = import("brokered", Some(&bundle)).expect("brokered");
+    assert!(!written.contains("synthetic-secret"), "{written}");
+    assert!(written.contains("gh-env-secret"), "{written}");
+    assert_eq!(literal_blockers(&config), 1);
+}
+
 /// Issue #801: a transformer rule's `key` (and a rename's `new_key`) is the
 /// name of the header, query parameter or body field it acts on, not a
 /// credential. Import writes those rules without an allowance and nothing
