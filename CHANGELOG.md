@@ -5,6 +5,34 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `validate` reports environments `<env>` and `<env>-mesh` that would publish to
+  the same `assembled/<env>-mesh.yaml`: an error when `FERRUM_GATEWAY_MODE=file`
+  is set and the file holds the other environment's document, a warning when only
+  the committed files suggest a collision. `--format json` adds `output_files`
+  when there is something to report; an error there makes the command exit `1`
+  while `success` keeps the validators' own result.
+
+### Changed
+
+- A restore that Ferrum Edge aborts for undecodable stored data names the row
+  from the structured `restore_error_details` field when the gateway sends it.
+  The text of `restore_errors` is still read for Ferrum Edge up to 1.4.0 (#867).
+- `verify` parses the gateway CA once per traffic check instead of for every
+  attempt. Every attempt still opens a new connection and verifies the
+  certificate (#890).
+
+### Fixed
+
+- `import` and `apply` no longer take a `request_transformer` header or query
+  value that is only a request variable, such as `$(client_ip)`, for a secret. A
+  variable with other text around it, or with a credential-like source name such
+  as `$(header.authorization)`, still counts as one.
+- `doctor` recommends `install-ferrum-edge.sh` on Linux x86_64 only, names the
+  published build for macOS and Linux ARM64, and says that local validation does
+  not run on Windows.
+
 ## [1.4.0] - 2026-12-26
 
 There is no 1.3.0: all Ferrum products move to 1.4.0 together. To update a
