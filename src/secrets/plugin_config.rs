@@ -11,7 +11,6 @@ use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
 
-use super::template_source::template_source_name_is_sensitive;
 use super::MIN_SCRUB_LENGTH;
 use crate::plugin_catalog::is_builtin;
 
@@ -1276,8 +1275,10 @@ fn request_variable_paths(plugin_name: &str, config: &Value) -> BTreeSet<Vec<Con
 /// Whether `text` is exactly one of the request variables Edge documents for
 /// `request_transformer` values: `$(consumer.username)`, `$(client_ip)`,
 /// `$(request_id)`, `$(header.<name>)` or `$(query.<name>)`. A source name must
-/// read as a name ([`is_rule_name`]) and must be one Edge accepts as a source
-/// ([`template_source_name_is_sensitive`]).
+/// read as a name ([`is_rule_name`]) and must not look like a credential's by
+/// the heuristic used for every other name here. Edge refuses credential
+/// sources by a list of its own when it loads the rule, so a difference between
+/// the two only decides whether the value needs a credential slot.
 fn is_request_variable(text: &str) -> bool {
     let Some(variable) = text
         .strip_prefix("$(")
@@ -1288,13 +1289,12 @@ fn is_request_variable(text: &str) -> bool {
         return false;
     };
     let source = |name: &str, syntax| {
-        !name.is_empty() && is_rule_name(name, syntax) && !template_source_name_is_sensitive(name)
+        !name.is_empty() && is_rule_name(name, syntax) && !name_looks_like_credential(name)
     };
     match variable {
         "consumer.username" | "client_ip" | "request_id" => true,
         _ => match variable.split_once('.') {
-            // Edge judges a header name in lowercase.
-            Some(("header", name)) => source(&name.to_ascii_lowercase(), NameSyntax::Header),
+            Some(("header", name)) => source(name, NameSyntax::Header),
             Some(("query", name)) => source(name, NameSyntax::Query),
             _ => false,
         },
@@ -2107,10 +2107,6 @@ mod tests {
             "$(request_id)",
             "$(header.x-tenant)",
             "$(query.tenant id)",
-            // Names our own heuristics flag and Edge accepts.
-            "$(query.routing_key)",
-            "$(header.X-Cache-Key)",
-            "$(query.ai_total_tokens)",
         ] {
             for target in ["header", "query"] {
                 assert!(!classify("request_transformer", target, value), "{value}");
@@ -2137,12 +2133,6 @@ mod tests {
             "$(header.authorization)",
             "$(header.x-api-key)",
             "$(query.access_token)",
-            // Names only Edge's rule flags.
-            "$(header.x-session-id)",
-            "$(header.X-Session-Id)",
-            "$(query.userSid)",
-            "$(query.api key)",
-            "$(query._dedup_x)",
             "$(query.a)hunter2(b)",
             "$(query.https://u:hunter2@example.test/)",
             "$(query.Bearer abcdefghijkl)",

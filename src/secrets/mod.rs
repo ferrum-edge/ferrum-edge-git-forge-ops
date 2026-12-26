@@ -9,7 +9,6 @@ pub(crate) mod plugin_trigger;
 pub mod resolver;
 pub mod scrubber;
 pub(crate) mod service_discovery;
-mod template_source;
 pub(crate) mod tls_material;
 pub(crate) mod url_userinfo;
 

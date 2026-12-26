@@ -309,9 +309,8 @@ apply as a literal; a shorter one is an ordinary setting that stays literal.
 So is a header or query `request_transformer` rule value that is exactly one of
 Ferrum Edge's request variables (`$(consumer.username)`, `$(client_ip)`,
 `$(request_id)`, `$(header.<name>)`, `$(query.<name>)`): the gateway fills it in
-per request. With any other text around it, or with a source name that Ferrum
-Edge refuses as a credential's (`authorization`, `x-session-id`,
-`access_token`), the value is treated as a secret as before.
+per request. With any other text around it, or with a credential-like source
+name, the value is treated as a secret as before.
 When such a short value's header, parameter or field name looks like a
 credential (`authorization`, a name ending in `token` or `key`), whether the
 name is its map key or a sibling field such as a `request_transformer` rule's
