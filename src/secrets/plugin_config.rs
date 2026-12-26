@@ -29,7 +29,8 @@ enum RuleKind {
     /// a credential there, so a string of at least [`MIN_SCRUB_LENGTH`] bytes
     /// is brokered, masked, scrubbed and gated like a secret. Such values are
     /// just as often ordinary settings (`value: "1"`), so a shorter one, which
-    /// could neither be brokered nor scrubbed, stays literal, and none is
+    /// could neither be brokered nor scrubbed, stays literal, as does one that
+    /// is only a request variable ([`request_variable_paths`]), and none is
     /// rule-declared for display admission. Whatever its length or JSON type,
     /// the matched value is a site `/config/export` fingerprints
     /// ([`export_redacted_paths`]).
@@ -764,11 +765,16 @@ pub(crate) fn classify_plugin_config(
     // schema rule, not the key-name heuristic, decides them.
     let mut ordinary = BTreeSet::new();
     let mut short_credential_named = BTreeSet::new();
+    let request_variables = request_variable_paths(plugin_name, config);
     for rule in rules_for(plugin_name) {
         if matches!(rule.kind, RuleKind::Value) {
             let mut values = BTreeSet::new();
             apply_rule(config, rule.path, rule.kind, &root, &mut values);
             for path in values {
+                if request_variables.contains(&path) {
+                    ordinary.insert(path);
+                    continue;
+                }
                 match value_at(config, &path) {
                     Some(Value::String(text)) if text.len() < MIN_SCRUB_LENGTH => {
                         if !text.is_empty() && value_name_looks_like_credential(config, &path) {
@@ -1234,6 +1240,63 @@ fn transformer_rule_shape(
         _ => return None,
     };
     Some((syntax, rename))
+}
+
+/// `request_transformer` rule values that are one request variable and nothing
+/// else (`$(client_ip)`). Edge fills the variable in per request, so the
+/// configured string names a source and holds no secret.
+///
+/// Matched only on a header or query `add` or `update` rule that passes the
+/// gateway's shape checks ([`transformer_rule_shape`]): Edge compiles
+/// templates nowhere else, a body value included. A value with any text beside
+/// the variable (`Bearer $(client_ip)`, the escaped `$$(client_ip)`) stays an
+/// operator value, because that text may be a credential.
+fn request_variable_paths(plugin_name: &str, config: &Value) -> BTreeSet<Vec<ConfigPathComponent>> {
+    let mut found = BTreeSet::new();
+    if plugin_name != "request_transformer" {
+        return found;
+    }
+    for (index, rule) in rule_objects(config.get("rules")) {
+        let templated = matches!(
+            transformer_rule_shape(plugin_name, rule),
+            Some((NameSyntax::Header | NameSyntax::Query, false))
+        );
+        if templated && rule_text(rule, "value").is_some_and(is_request_variable) {
+            found.insert(vec![
+                ConfigPathComponent::Key("rules".to_string()),
+                ConfigPathComponent::Index(index),
+                ConfigPathComponent::Key("value".to_string()),
+            ]);
+        }
+    }
+    found
+}
+
+/// Whether `text` is exactly one of the request variables Edge documents for
+/// `request_transformer` values: `$(consumer.username)`, `$(client_ip)`,
+/// `$(request_id)`, `$(header.<name>)` or `$(query.<name>)`. A source name must
+/// read as a name ([`is_rule_name`]) and must not look like a credential's;
+/// Edge refuses those as sources.
+fn is_request_variable(text: &str) -> bool {
+    let Some(variable) = text
+        .strip_prefix("$(")
+        .and_then(|rest| rest.strip_suffix(')'))
+        // Edge ends a variable at the first `)`.
+        .filter(|variable| !variable.contains(')'))
+    else {
+        return false;
+    };
+    let source = |name: &str, syntax| {
+        !name.is_empty() && is_rule_name(name, syntax) && !name_looks_like_credential(name)
+    };
+    match variable {
+        "consumer.username" | "client_ip" | "request_id" => true,
+        _ => match variable.split_once('.') {
+            Some(("header", name)) => source(name, NameSyntax::Header),
+            Some(("query", name)) => source(name, NameSyntax::Query),
+            _ => false,
+        },
+    }
 }
 
 /// Whether a `mesh_route_dispatch` request or response transform has the shape
@@ -2016,6 +2079,75 @@ mod tests {
             assert!(!may_hold_url_userinfo(&long));
         }
         assert!(may_hold_url_userinfo(&format!("{}@", "/".repeat(1 << 20))));
+    }
+
+    /// A value that is one documented request variable is not a secret; one
+    /// that only contains a variable still is.
+    #[test]
+    fn a_request_variable_is_not_a_secret_but_text_around_one_is() {
+        let classify = |plugin_name: &str, target: &str, value: &str| {
+            let config = serde_json::json!({"rules": [
+                {"operation": "update", "target": target, "key": "authorization", "value": value}
+            ]});
+            let classified = classify_plugin_config(plugin_name, &config);
+            assert!(classified.unbrokered.is_empty(), "{value}");
+            assert!(classified.short_credential_named.is_empty(), "{value}");
+            // Edge fingerprints the site whatever it holds.
+            assert!(
+                export_redacted_path_strings(plugin_name, &config).contains("rules.[0].value"),
+                "{value}"
+            );
+            !classified.sensitive.is_empty()
+        };
+        for value in [
+            "$(consumer.username)",
+            "$(client_ip)",
+            "$(request_id)",
+            "$(header.x-tenant)",
+            "$(query.tenant id)",
+        ] {
+            for target in ["header", "query"] {
+                assert!(!classify("request_transformer", target, value), "{value}");
+            }
+            // Edge compiles variables in header and query values of this
+            // plugin only.
+            assert!(classify("request_transformer", "body", value), "{value}");
+        }
+        for value in [
+            "Bearer $(client_ip)",
+            "$(client_ip)hunter2-hunter2",
+            "hunter2-$(client_ip)",
+            "$(client_ip)$(request_id)",
+            " $(client_ip)",
+            "$(client_ip) ",
+            "$$(client_ip)",
+            "$(client_ip",
+            "$(CLIENT_IP)",
+            "$(client_ip )",
+            "$(hunter2-hunter2)",
+            "$(consumer.password)",
+            "$(header.)",
+            "$(header.has space)",
+            "$(header.authorization)",
+            "$(header.x-api-key)",
+            "$(query.access_token)",
+            "$(query.a)hunter2(b)",
+            "$(query.https://u:hunter2@example.test/)",
+            "$(query.Bearer abcdefghijkl)",
+        ] {
+            assert!(classify("request_transformer", "header", value), "{value}");
+        }
+        // A rule the gateway refuses, and a plugin without variables.
+        let malformed = serde_json::json!({"rules": [
+            {"operation": "update", "target": "header", "key": "x-a", "value": "$(client_ip)", "note": "x"}
+        ]});
+        let sensitive = classify_plugin_config("request_transformer", &malformed).sensitive;
+        assert_eq!(dotted(sensitive), ["rules.[0].value"]);
+        let mesh = serde_json::json!({"rules": [{"request_transform": [
+            {"operation": "add", "target": "header", "key": "x-a", "value": "$(client_ip)"}
+        ]}]});
+        let sensitive = classify_plugin_config("mesh_route_dispatch", &mesh).sensitive;
+        assert_eq!(dotted(sensitive), ["rules.[0].request_transform.[0].value"]);
     }
 
     /// #801: transformer and mesh route-transform rule names are names,
