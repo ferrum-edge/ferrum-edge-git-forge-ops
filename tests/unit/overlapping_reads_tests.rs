@@ -256,13 +256,15 @@ fn refusal() -> (u16, String) {
 
 #[tokio::test]
 async fn after_a_rate_limit_every_read_of_the_run_is_sent_alone() {
-    // The whole window arrives, `ns-01` is refused first, and the rest of the
-    // window is answered after that.
+    // The whole window arrives, `ns-00` is refused first, and the rest of the
+    // window is answered after that. The refused read has to be the first one:
+    // nothing is accepted before its retry is answered, so the client cannot
+    // take up another namespace before it has read the refusal.
     let stub = Stub::with_retries(
         1,
-        |key, seen| seen.started.len() >= WINDOW && (key == "ns-01" || seen.has_answered("ns-01")),
+        |key, seen| seen.started.len() >= WINDOW && (key == "ns-00" || seen.has_answered("ns-00")),
         |key, seen| match key {
-            "ns-01" if seen.starts("ns-01") == 1 => refusal(),
+            "ns-00" if seen.starts("ns-00") == 1 => refusal(),
             key if key.starts_with("ns-") => backup_of(key),
             key => (200, stored(key).to_string()),
         },
@@ -275,10 +277,10 @@ async fn after_a_rate_limit_every_read_of_the_run_is_sent_alone() {
         let seen = stub.seen();
         assert_eq!(seen.peak, WINDOW);
         for namespace in &namespaces {
-            let expected = if namespace == "ns-01" { 2 } else { 1 };
+            let expected = if namespace == "ns-00" { 2 } else { 1 };
             assert_eq!(seen.starts(namespace), expected, "{namespace}");
         }
-        assert_eq!(seen.started[WINDOW..], ["ns-01", "ns-04", "ns-05"]);
+        assert_eq!(seen.started[WINDOW..], ["ns-00", "ns-04", "ns-05"]);
         assert!(seen.alone_from(WINDOW), "{:?}", seen.arrivals);
     }
 
