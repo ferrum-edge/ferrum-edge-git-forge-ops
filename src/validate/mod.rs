@@ -1,10 +1,12 @@
 mod client_key_standin;
 mod compatibility;
+pub mod output_files;
 pub mod pem_standin;
 pub mod reporter;
 pub mod runner;
 pub mod standin;
 
+pub use output_files::{output_file_findings, OutputFileFinding};
 pub use pem_standin::{validation_private_key_standin, PEM_STANDIN_MARKER};
 pub use reporter::{format_result, format_results, workflow_annotation, OutputFormat};
 pub use runner::{

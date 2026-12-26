@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process;
 
 use clap::Parser;
@@ -352,6 +352,47 @@ fn attach_validate_scope(
             }
             output
         }
+    }
+}
+
+/// Add [`validate::output_file_findings`] to a `validate` report. Without a
+/// finding the report is unchanged.
+fn attach_output_files(
+    formatted: String,
+    output_format: validate::OutputFormat,
+    findings: &[validate::OutputFileFinding],
+) -> String {
+    if findings.is_empty() {
+        return formatted;
+    }
+    match output_format {
+        validate::OutputFormat::Json => {
+            let Ok(serde_json::Value::Object(mut report)) = serde_json::from_str(&formatted) else {
+                return formatted;
+            };
+            let findings = findings
+                .iter()
+                .map(|finding| {
+                    serde_json::json!({
+                        "severity": finding.severity.as_str(),
+                        "message": finding.message,
+                    })
+                })
+                .collect();
+            report.insert("output_files".to_string(), findings);
+            serde_json::to_string_pretty(&report).unwrap_or(formatted)
+        }
+        validate::OutputFormat::Text => findings
+            .iter()
+            .map(|finding| format!("[{}] {}\n", finding.severity.as_str(), finding.message))
+            .chain([formatted])
+            .collect(),
+        validate::OutputFormat::GithubAnnotations => [formatted]
+            .into_iter()
+            .chain(findings.iter().map(|finding| {
+                validate::workflow_annotation(finding.severity.as_str(), &finding.message)
+            }))
+            .collect(),
     }
 }
 
@@ -1381,10 +1422,29 @@ fn cmd_validate(
     explicit_env: Option<&str>,
     allow_empty_namespace: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (env_config, resolved, _repo) = resolve_runtime(explicit_env)?;
+    let (env_config, resolved, repo) = resolve_runtime(explicit_env)?;
     preflight_deployment_inputs(&env_config)?;
     let assembled = load_and_assemble_all(&resolved, &env_config)?;
     preflight_probe_bindings(&env_config, &resolved, &assembled.gateway)?;
+    let output_files = validate::output_file_findings(
+        Path::new("."),
+        &resolved.name,
+        config::env::gateway_mode_is_set().then_some(&env_config.gateway_mode),
+        &repo
+            .as_ref()
+            .map(RepoConfig::environment_names)
+            .unwrap_or_default(),
+        |environment| {
+            if environment == resolved.name {
+                return assembled.mesh.is_some();
+            }
+            // An environment that does not assemble fails its own `validate`.
+            resolve_env(repo.as_ref(), &env_config, Some(environment))
+                .map_err(Into::into)
+                .and_then(|other| load_and_assemble_all(&other, &env_config))
+                .is_ok_and(|other| other.mesh.is_some())
+        },
+    )?;
     let mut gateway_config = assembled.gateway;
     let namespace_scope = assembled.namespace_scope;
     enforce_exclusive_scope(&resolved, &gateway_config)?;
@@ -1419,6 +1479,14 @@ fn cmd_validate(
         result.success = false;
         result.exit_code = config::EMPTY_NAMESPACE_EXIT_CODE;
     }
+    if result.success
+        && output_files
+            .iter()
+            .any(|finding| finding.severity.blocks_apply())
+    {
+        result.success = false;
+        result.exit_code = 1;
+    }
 
     let formatted = attach_validate_scope(
         validate::format_results(&result, mesh_result.as_ref(), output_format),
@@ -1427,6 +1495,7 @@ fn cmd_validate(
         desired_finding.as_ref(),
         None,
     );
+    let formatted = attach_output_files(formatted, output_format, &output_files);
     out!("{}", formatted);
 
     // A failure in either document is a failure overall: both get published,

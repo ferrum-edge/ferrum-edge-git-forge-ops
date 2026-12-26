@@ -857,6 +857,12 @@ fn exact_non_blank_env(var: &str) -> Option<String> {
     env::var(var).ok().filter(|v| !v.trim().is_empty())
 }
 
+/// Whether `FERRUM_GATEWAY_MODE` is set, so that [`EnvConfig::gateway_mode`]
+/// is what the operator chose and not only the default.
+pub fn gateway_mode_is_set() -> bool {
+    normalized_env("FERRUM_GATEWAY_MODE").is_some()
+}
+
 fn normalized_env(var: &str) -> Option<String> {
     non_empty_env(var).map(|value| value.to_ascii_lowercase())
 }

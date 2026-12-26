@@ -642,6 +642,9 @@ gateway resources.
   whether a mesh document is published. `yield` runs when the state push was
   rejected: the document already on the branch stays, and the ledger is still
   pushed. The shared path is staged only after a successful `restore`.
+  `validate` applies the same rule before the merge
+  (`validate::output_files::output_file_findings`), reading a mode it was not
+  told from the committed documents and ledgers. Keep the two in step.
 
 **Publication reconciles.** `apply::reconcile_mesh_file` is total over
 `Option<&MeshConfigSpec>`. Removing the last fragment **retracts** the
