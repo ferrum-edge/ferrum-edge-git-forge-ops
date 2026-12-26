@@ -97,9 +97,12 @@ omitted are refused.
 `attempts` retry only an attempt that got no answer (could not connect, or
 timed out). A wrong status ends a check at once: once verification starts, a
 route that answers wrongly is wrong, not late. On a control plane / data plane
-deployment the data plane picks a new route up on its next poll (30 s by
-default) and answers `404` until then, so a check sent straight after `apply`
-can fail although the write was stored and there is no drift.
+deployment the data plane answers `404` for a new route until the control plane
+has sent it, so a check sent straight after `apply` can fail although the write
+was stored and there is no drift. Since Ferrum Edge 1.3.0 a control plane sends
+its own admin writes soon after the commit, usually within a second. It still
+waits for its next poll (30 s by default) when the config store is a standalone
+MongoDB, or when another control-plane replica took the write.
 
 Declare a `readiness` probe per environment for that delay:
 
@@ -120,7 +123,7 @@ environments:
 | `path` | required | Must start with `/`. Pick a route this revision adds or changes. |
 | `headers` | none | `literal:` values only, never a `slot:`; the same reserved headers as a check are refused. |
 | `expect_status` | required | Status that means "serving". `401` from a route behind authentication proves the route exists without a credential. |
-| `within_secs` | required | 1 to 600. Set it above the control plane's poll interval. |
+| `within_secs` | required | 1 to 600. Set it above the control plane's poll interval, because some writes still wait for the poll. |
 | `interval_ms` | `1000` | Pause between polls, 100 to 30000. |
 | `timeout_secs` | `5` | Per poll, 1 to 60. |
 

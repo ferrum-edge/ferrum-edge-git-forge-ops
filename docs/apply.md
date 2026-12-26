@@ -124,7 +124,16 @@ Never retried:
   resource-id grammar (an ASCII letter or digit, then letters, digits, `.`,
   `_` or `-`; at most 254 characters). With `(id unavailable)`, or an id
   outside that grammar, only the type is named; any other `restore_errors`
-  text names nothing. Restore errors otherwise withhold everything the gateway
+  text names nothing. A `400` means the gateway's own checks refused the
+  payload before it deleted anything, so the namespace is unchanged. The
+  repository's resources passed `ferrum-edge validate` before the request, so
+  look for the cause in what that check does not see: a gateway of another
+  release, or the live rows that API specs own, which `full_replace` sends back
+  unchanged. Ferrum Edge 1.4.0 refuses, for example, a `proxy`-scoped plugin on
+  a proxy that does not support it, such as `tcp_connection_throttle` on a UDP
+  proxy. To see the gateway's reasons, run `ferrum-edge validate --backup` on a
+  `GET /backup` export of the namespace, with the gateway's release and
+  settings. Restore errors otherwise withhold everything the gateway
   sent (its message, the at-risk spec names, the rollback details) and keep
   only GitForgeOps' own remedy.
 - **Request timeouts.** The outcome is unknown; the next run re-diffs.
@@ -297,6 +306,10 @@ and telemetry plugins are not guards.
 - **An earlier failure stops the writes that relied on it.** Disabling an old
   guard is not sent when the write of its replacement failed.
 
+Since Ferrum Edge 1.3.0, a control plane can send each of these writes to its
+data planes about a second after the commit. The order of the writes is what
+keeps routes guarded there; the time between them does not matter.
+
 To make such a change with incremental apply, declare the replacement under a
 new plugin config id, attach it to the proxies, and remove the old config in the
 same change. Apply creates the replacement, attaches it, and deletes the old
@@ -418,7 +431,7 @@ capability refuses the operation that needs it. Ordinary diff, plan, review and
 viewer drift reads retain their current endpoints and explain these runtime
 requirements. The conditional API owner contract was published at Edge
 `c764084b3b51c3f7ffde268c039688d35e49c553`. The paired gateway is published
-v1.2.0, with exact binary and image pins in the
+v1.4.0, with exact binary and image pins in the
 [release baseline](../release/baseline.json). The release gate requires
 GitForgeOps enforcement qualification against those bytes; each published
 [GitHub Release](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases)
@@ -452,13 +465,25 @@ requests send the target's authority as `Host`),
 [v1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/ff9cd8e0fc4a1456505d378d922773e9b3fbdb13/docs/upgrade_guide.md#upgrading-to-111)
 (no database migration; ConfigSync build identity `1.1.1+configsync.r10`;
 native HTTP/3 backends get one `Host` header with the target's authority
-unless it is preserved; `serde_json` security update), and
+unless it is preserved; `serde_json` security update),
 [v1.2.0](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/upgrade_guide.md#upgrading-to-120)
 (no database migration; ConfigSync build identity `1.2.0+configsync.r12`;
 `backend_path` and target `path` values with `?`, `#` or whitespace are
 refused; configured regular expressions have size limits; `jwks_auth` refuses
 OpenID Connect ID tokens unless a provider sets `allow_id_tokens: true`; adds
-four passive-health fields and the PagerDuty and Opsgenie alert channels).
+four passive-health fields and the PagerDuty and Opsgenie alert channels),
+[v1.2.1](https://github.com/ferrum-edge/ferrum-edge/blob/51db83be5d135b3d0351914a5555d52622a98865/docs/upgrade_guide.md#upgrading-to-121)
+(no database migration; ConfigSync build identity `1.2.1+configsync.r12`; time
+limits for connecting to a silent mesh control plane or SPIRE agent),
+[v1.3.0](https://github.com/ferrum-edge/ferrum-edge/blob/51db83be5d135b3d0351914a5555d52622a98865/docs/upgrade_guide.md#upgrading-to-130)
+(no database migration; ConfigSync build identity `1.3.0+configsync.r12`; a
+control plane broadcasts an admin write soon after the commit; `POST /batch`
+can answer `409` until a stored invalid `udp_rate_limiting` attachment is
+repaired; adds `cache_verified_tokens` and `redis_local_copy_max_bytes`), and
+[v1.4.0](https://github.com/ferrum-edge/ferrum-edge/blob/51db83be5d135b3d0351914a5555d52622a98865/docs/upgrade_guide.md#upgrading-to-140)
+(no database migration; ConfigSync build identity `1.4.0+configsync.r12`;
+`/restore` refuses a `proxy`-scoped plugin on a proxy that does not support it;
+MySQL refuses values that are too long for their column).
 
 **Proxies and their plugins.** Ferrum Edge rewrites a proxy's association list
 itself when a scoped plugin is created, retargeted or removed. A proxy this

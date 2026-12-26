@@ -47,7 +47,7 @@ repository shape.
 
 ## Development status
 
-Release baseline: [v1.2.0](release/README.md). Published releases live on
+Release baseline: [v1.4.0](release/README.md). Published releases live on
 [GitHub Releases](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases):
 
 - Each published GitHub Release is created automatically by `release.yml` on
@@ -438,7 +438,7 @@ fragments are covered in [Writing resources](docs/resources.md).
 shared vocabularies, JSON schemas and fixtures. GitForgeOps consumes its plugin catalog,
 plugin-config sensitivity vocabulary, `provisioned-by` vocabulary and resource fixtures, and
 publishes its `gitforgeops-resource` schema.
-These files are pinned to `contracts-edge-1.2.0` in
+These files are pinned to `contracts-edge-1.4.0` in
 [`contracts/ferrum-contracts/PIN`](contracts/ferrum-contracts/PIN) and vendored under
 `contracts/ferrum-contracts/`.
 See the [contracts guide](docs/contracts.md) for the pin and conformance checks.
@@ -1197,7 +1197,7 @@ through reviewed Dependabot PRs. The runtime never runs `apt-get`;
 
 | Trigger | Tags |
 |---|---|
-| tag `v1.2.0` | `:1.2.0`, `:1.2`, `:v1.2.0`, `:latest` |
+| tag `v1.4.0` | `:1.4.0`, `:1.4`, `:v1.4.0`, `:latest` |
 
 `:latest` comes from `docker/metadata-action`'s default for a release tag.
 There is no `:main` image: publication runs only on `v*` tags after verifying
@@ -1317,15 +1317,54 @@ Moving the pin is one reviewed change: append the new line, then set
 gateway stage and the contracts pin to the new release
 (`check_release_baseline.py` refuses a partial move).
 
-**Edge 1.2.0 upgrade notes (from 1.x gateways).** GitForgeOps v1.2.0 pins
-Ferrum Edge v1.2.0. Edge 1.2.0 keeps the frozen `V001` core schema and adds no
-migrations, so a 1.0.1, 1.1.0 or 1.1.1 database is used as is. The build
-identity is now `1.2.0+configsync.r12` and CP and DP must match it exactly:
-take a `GET /backup` export, upgrade every CP and then every DP in one window,
-and run the same 1.2.0 build on every CP and DP gateway in a test or
-acceptance setup. Before you move the pin, run `gitforgeops validate` with the
-new binary, and `ferrum-edge validate --backup` on the export of every
-namespace. These changes can affect a repository that validated before:
+**Edge 1.4.0 upgrade notes (from 1.x gateways).** GitForgeOps v1.4.0 pins
+Ferrum Edge v1.4.0. The previous pairing was Edge v1.2.0, so Edge 1.2.1, 1.3.0
+and 1.4.0 arrive together. None of them changes the frozen `V001` core schema
+or adds a migration, so a database of any 1.x release from 1.0.1 on is used as
+is. The build identity is now `1.4.0+configsync.r12` and CP and DP must match it
+exactly: take a `GET /backup` export, upgrade every CP and then every DP in one
+window, and run the same 1.4.0 build on every CP and DP gateway in a test or
+acceptance setup. Upgrade native mesh nodes in that window too: 1.4.0 refuses a
+mesh peer of another minor version. Before you move the pin, run
+`gitforgeops validate` with the new binary, and `ferrum-edge validate --backup`
+on the export of every namespace. These changes can affect a repository or its
+gateway:
+
+- `POST /restore` refuses a `proxy`-scoped plugin on a proxy that does not
+  support it, for example `tcp_connection_throttle` on a UDP proxy.
+  `gitforgeops validate` already refuses such a resource, because GitForgeOps
+  writes the attachment into the document it checks. Rows that an API spec owns
+  are not in that document; `validate --backup` checks them. See
+  [Retries](docs/apply.md#retries).
+- A namespace that already stores such an attachment for
+  `tcp_connection_throttle` or `udp_rate_limiting` can answer `POST /batch`
+  with `409` until the attachment is repaired.
+- A control plane sends an admin write to its data planes about a second after
+  the commit, no longer at the next poll. Each request of an incremental apply
+  can therefore go live on its own. GitForgeOps sends a new proxy together with
+  its new scoped plugins, and [Guarded routes](docs/apply.md#guarded-routes)
+  covers the rest.
+- On a MySQL server without strict mode, a value that is too long for its column
+  is refused. Before, the server cut it.
+- Traffic can behave differently: a backend response cut short by
+  `RST_STREAM(NO_ERROR)`, or an HTTP/3 one that does not match its
+  `Content-Length`, now fails; `openapi_validator` checks uploaded files by
+  their metadata; `ai_semantic_cache` entries in Redis are not used again.
+- `jwks_auth` keeps the verified claims of repeated tokens in memory, for at
+  most 15 minutes after the last signature check. They can hold personal data.
+  `cache_verified_tokens: false` turns this off.
+- Custom plugins must be rebuilt, and one that writes out every field of
+  `BackendTlsConfig` needs a change.
+
+Edge 1.3.0 adds two plugin settings, `cache_verified_tokens` of `jwks_auth` and
+`redis_local_copy_max_bytes` of `ai_semantic_cache`. Plugin `config` is passed
+through as written, so GitForgeOps needs no change for them. Edge 1.2.x refuses
+both, so merge them only after the gateway runs 1.4.0. See the
+[v1.4.0](https://github.com/ferrum-edge/ferrum-edge/blob/51db83be5d135b3d0351914a5555d52622a98865/docs/upgrade_guide.md#upgrading-to-140), [v1.3.0](https://github.com/ferrum-edge/ferrum-edge/blob/51db83be5d135b3d0351914a5555d52622a98865/docs/upgrade_guide.md#upgrading-to-130)
+and [v1.2.1](https://github.com/ferrum-edge/ferrum-edge/blob/51db83be5d135b3d0351914a5555d52622a98865/docs/upgrade_guide.md#upgrading-to-121)
+upgrade guides for the full list.
+
+**Coming from Edge 1.1.x or older,** also check what Edge 1.2.0 changed:
 
 - A proxy `backend_path` or an upstream target `path` with `?`, `#` or any
   whitespace is refused. A row the gateway already stores keeps serving, but
@@ -1351,25 +1390,25 @@ Edge 1.2.0 adds four passive-health fields, which GitForgeOps models:
 `min_health_percent`, `consecutive_gateway_errors`,
 `consecutive_local_origin_failures` and `split_external_local_origin_errors`.
 Edge 1.1.x refuses these fields and `allow_id_tokens`, so merge them only after
-the gateway runs 1.2.0.
+the gateway runs 1.2.0 or later.
 It also adds PagerDuty and Opsgenie channels to `proxy_alerts`; `import`
 brokers their `routing_key`, `api_key` and `api_url`. See the
-[v1.2.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/upgrade_guide.md#upgrading-to-120)
+[v1.2.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/51db83be5d135b3d0351914a5555d52622a98865/docs/upgrade_guide.md#upgrading-to-120)
 for the full list, and, from 1.1.0 or 1.0.1, the
-[v1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/upgrade_guide.md#upgrading-to-111)
+[v1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/51db83be5d135b3d0351914a5555d52622a98865/docs/upgrade_guide.md#upgrading-to-111)
 and
-[v1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/upgrade_guide.md#upgrading-to-110)
+[v1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/51db83be5d135b3d0351914a5555d52622a98865/docs/upgrade_guide.md#upgrading-to-110)
 sections before rollout.
 
 **Edge 1.x upgrade notes (from 0.9.x gateways).** Since v1.0.1, GitForgeOps no
 longer models the removed passive-health `gateway_error_codes` field, and
 verifies every nested Proxy/Upstream key it emits against the pinned Edge
 release's `openapi.yaml`. `split_external_local_origin_errors`, which 0.9.x
-stored without applying it, is back in 1.2.0 and takes effect there.
-An existing 0.9.x gateway goes straight to 1.2.0 through Edge's 1.0.0
-procedure, reading every `1.0.1` in it as `1.2.0`. When upgrading:
+stored without applying it, is back since 1.2.0 and takes effect there.
+An existing 0.9.x gateway goes straight to 1.4.0 through Edge's 1.0.0
+procedure, reading every `1.0.1` in it as `1.4.0`. When upgrading:
 
-- Run lifecycle jobs against a fresh 1.2.0 database, on every backend. The
+- Run lifecycle jobs against a fresh 1.4.0 database, on every backend. The
   bundled suite creates a throwaway SQLite file per run, but a gateway kept for
   acceptance (and any `LIFECYCLE_DB_URL`) must be rebuilt. On PostgreSQL, MySQL
   and SQLite, 1.x refuses a database created by a 0.9.x release on
@@ -1389,10 +1428,10 @@ procedure, reading every `1.0.1` in it as `1.2.0`. When upgrading:
   `FERRUM_NAMESPACE=<ns> ferrum-edge validate -m database --backup <file>`
   (or `-m cp` for a control plane), using the destination deployment's
   environment settings and target `FERRUM_NAMESPACE` (see Edge's
-  [backup and restore guide](https://github.com/ferrum-edge/ferrum-edge/blob/409d89d65fa3df52f014e669d43735337dbd9865/docs/admin_backup_restore.md#checking-a-backup-offline--ferrum-edge-validate---backup)).
-- Edge 1.2.0 speaks ConfigSync revision 12 (`1.2.0+configsync.r12`) and refuses
+  [backup and restore guide](https://github.com/ferrum-edge/ferrum-edge/blob/51db83be5d135b3d0351914a5555d52622a98865/docs/admin_backup_restore.md#checking-a-backup-offline--ferrum-edge-validate---backup)).
+- Edge 1.4.0 speaks ConfigSync revision 12 (`1.4.0+configsync.r12`) and refuses
   any peer with another build identity, so CP and DP gateways in any test or
-  acceptance setup must run the same 1.2.0 build.
+  acceptance setup must run the same 1.4.0 build.
 
 `validator-pin-canary.yml` runs every weekday. When the pinned build no longer
 installs, the pinned binary rejects

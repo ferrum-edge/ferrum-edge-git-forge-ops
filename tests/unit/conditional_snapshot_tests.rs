@@ -1572,11 +1572,16 @@ async fn restore_uncertain_admission_fence_and_bad_seal_responses_are_never_repl
 
 #[tokio::test]
 async fn restore_refusals_keep_the_tools_own_remedy_and_withhold_the_gateways_text() {
-    // #689: every restore error is withheld, but the four failures with a
+    // #689: every restore error is withheld, but the five failures with a
     // known next step keep GitForgeOps' fixed remedy. Nothing the gateway
     // sent (its message, the at-risk spec names, the rollback details) is
     // shown, and none of them is replayed.
-    let cases: [(u16, Value, &str); 4] = [
+    let cases: [(u16, Value, &str); 5] = [
+        (
+            400,
+            json!({"error": SECRET, "validation_errors": ["spec-private-name"]}),
+            "ferrum-edge validate --backup",
+        ),
         (
             409,
             json!({"error": SECRET, "api_specs_at_risk": ["spec-private-name"],
@@ -1611,7 +1616,8 @@ async fn restore_refusals_keep_the_tools_own_remedy_and_withhold_the_gateways_te
             .unwrap_err();
         assert_eq!(requests.lock().unwrap().len(), 1, "{status}");
         match (status, &error) {
-            (409, gitforgeops::error::Error::ApiSpecsAtRisk(_))
+            (400, gitforgeops::error::Error::ApiError { status: 400, .. })
+            | (409, gitforgeops::error::Error::ApiSpecsAtRisk(_))
             | (500, gitforgeops::error::Error::RestoreNeedsManualRecovery(_))
             | (500, gitforgeops::error::Error::RestoreDataIntegrity(_))
             | (413, gitforgeops::error::Error::ApiError { status: 413, .. }) => {}

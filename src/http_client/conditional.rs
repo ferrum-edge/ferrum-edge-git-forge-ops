@@ -744,12 +744,12 @@ pub(super) fn withhold_error(error: Error) -> Error {
 }
 
 /// [`withhold_error`] for `POST /restore`. The gateway's text is withheld the
-/// same way, but the four restore failures with a known next step keep
+/// same way, but the five restore failures with a known next step keep
 /// GitForgeOps' own fixed remedy, which carries nothing from the response:
 /// API specs at risk (`--confirm-api-spec-deletion`), an incomplete rollback
 /// ("Do NOT re-run apply"), a data-integrity abort (prior configuration
 /// intact; repair the stored row, named when Edge identifies it in its checked
-/// form) and a body over the restore limit.
+/// form), a payload Edge's own checks refuse and a body over the restore limit.
 pub(super) fn withhold_restore_error(error: Error) -> Error {
     const WITHHELD: &str = "response details withheld";
     match error {
@@ -772,6 +772,10 @@ pub(super) fn withhold_restore_error(error: Error) -> Error {
         Error::ApiError { status: 413, .. } => Error::ApiError {
             status: 413,
             message: format!("{WITHHELD} — {}", super::RESTORE_BODY_LIMIT_ADVICE),
+        },
+        Error::ApiError { status: 400, .. } => Error::ApiError {
+            status: 400,
+            message: format!("{WITHHELD}; {}", super::RESTORE_PAYLOAD_REFUSED_ADVICE),
         },
         other => withhold_error(other),
     }

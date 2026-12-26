@@ -2351,7 +2351,7 @@ fn rollback_left_prior_state(rollback: Option<&str>) -> bool {
     )
 }
 
-// GitForgeOps' own next step for the four `/restore` failures that have one.
+// GitForgeOps' own next step for the five `/restore` failures that have one.
 // `post_restore` withholds the gateway's text but keeps these
 // (`conditional::withhold_restore_error`). None carries response data except
 // the data-integrity remedy's row identity, which is shown only in Edge's
@@ -2501,6 +2501,16 @@ fn restore_data_integrity_remedy(row: RestoreIntegrityRow<'_>) -> String {
     };
     format!("{RESTORE_DATA_INTEGRITY_INTACT} {row} {RESTORE_DATA_INTEGRITY_REPAIR}")
 }
+
+/// A `400`. Edge answers it only from the checks it runs before it deletes
+/// anything (ferrum-edge `src/admin/restore_admission.rs` and the target
+/// checks after it), so the namespace is unchanged. The declared rows were
+/// validated before the request; the live spec-owned rows it carries were not.
+const RESTORE_PAYLOAD_REFUSED_ADVICE: &str = "the gateway refused the payload before deleting \
+     anything, so the namespace is unchanged. Run `gitforgeops validate` with the Ferrum Edge \
+     release the gateway runs: it checks the resources this repository declares. The payload also \
+     carries the live rows that API specs own; to check those, run `ferrum-edge validate --backup` \
+     on a `GET /backup` export of the namespace.";
 
 const RESTORE_BODY_LIMIT_ADVICE: &str = "payload exceeds the gateway's restore body limit \
      (FERRUM_ADMIN_RESTORE_MAX_BODY_SIZE_MIB, default 100 MiB). Split the namespace or switch to \
