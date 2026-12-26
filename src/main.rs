@@ -1479,15 +1479,6 @@ fn cmd_validate(
         result.success = false;
         result.exit_code = config::EMPTY_NAMESPACE_EXIT_CODE;
     }
-    if result.success
-        && output_files
-            .iter()
-            .any(|finding| finding.severity.blocks_apply())
-    {
-        result.success = false;
-        result.exit_code = 1;
-    }
-
     let formatted = attach_validate_scope(
         validate::format_results(&result, mesh_result.as_ref(), output_format),
         output_format,
@@ -1512,6 +1503,13 @@ fn cmd_validate(
         if !mesh_result.success {
             process::exit(mesh_result.exit_code);
         }
+    }
+    // Not a verdict on either document, so their results stay as reported.
+    if output_files
+        .iter()
+        .any(|finding| finding.severity.blocks_apply())
+    {
+        process::exit(1);
     }
 
     Ok(())

@@ -235,10 +235,9 @@ environment writes it first owns it: `apply-on-merge.yml` fails an apply that
 would replace the other's document, and leaves that document as it was. Rename
 one of the two. If one of them uses API mode, or the first publishes no mesh
 policy, they do not collide. The workflow warns, naming both, while it cannot
-tell yet. `gitforgeops validate` says the same on the pull request, from the
-documents and ledgers committed so far: it fails when the change would make one
-environment replace the other's document, and warns while the committed files do
-not show whether both environments use file mode.
+tell yet. `gitforgeops validate` warns about such a pair on the pull request,
+unless the files committed so far rule a collision out. It cannot see there
+which mode an environment uses, so it does not fail.
 
 Never put a URL, secret name or credential in this file.
 

@@ -58,61 +58,68 @@ fn reported(
 }
 
 #[test]
-fn the_pair_is_refused_when_an_apply_would_replace_the_others_document() {
+fn only_an_apply_that_would_be_refused_now_is_an_error() {
     let applied = ledger(None);
     let published = ledger(Some(SHARED));
-    // On a pull request, where no mode is known, from what is committed.
-    let both = [
-        ("assembled/staging.yaml", GATEWAY),
-        (SHARED, GATEWAY),
-        (".state/staging.json", applied.as_str()),
-    ];
-    assert_eq!(reported("staging", None, true, &both), [Severity::Error]);
     // `staging` dropped its mesh policy, but its ledger claims the file, so
     // the apply would retract the document there.
-    let claimed = [
-        ("assembled/staging.yaml", GATEWAY),
-        (SHARED, GATEWAY),
-        (".state/staging.json", published.as_str()),
-    ];
-    assert_eq!(
-        reported("staging", None, false, &claimed),
-        [Severity::Error]
-    );
-    // In the apply job, which knows the mode.
-    let file = Some(GatewayMode::File);
-    assert_eq!(
-        reported("staging", file.clone(), true, &[(SHARED, GATEWAY)]),
-        [Severity::Error]
-    );
-    assert_eq!(
-        reported("staging-mesh", file, false, &[(SHARED, MESH)]),
-        [Severity::Error]
-    );
+    let claimed = [(SHARED, GATEWAY), (".state/staging.json", &published)];
+    let held = [(SHARED, GATEWAY), (".state/staging.json", &applied)];
+    let mesh_held = [(SHARED, MESH), (".state/staging-mesh.json", &applied)];
+    for (environment, mesh, files) in [
+        ("staging", true, &held),
+        ("staging", false, &claimed),
+        ("staging-mesh", false, &mesh_held),
+    ] {
+        assert_eq!(
+            reported(environment, Some(GatewayMode::File), mesh, files),
+            [Severity::Error],
+            "{environment}"
+        );
+    }
 }
 
 #[test]
-fn the_pair_is_a_warning_while_the_modes_are_unknown() {
-    for environment in ["staging", "staging-mesh"] {
+fn committed_files_alone_are_never_an_error() {
+    let applied = ledger(None);
+    let applied = applied.as_str();
+    let both_applied = [
+        ("assembled/staging.yaml", GATEWAY),
+        (SHARED, GATEWAY),
+        (".state/staging.json", applied),
+        (".state/staging-mesh.json", applied),
+    ];
+    // Both were applied in file mode at once and the mesh document won, or
+    // `staging-mesh` moved to API mode: a ledger beside the other's document
+    // does not say which.
+    let mesh_won = [
+        ("assembled/staging.yaml", GATEWAY),
+        (SHARED, MESH),
+        (".state/staging.json", applied),
+        (".state/staging-mesh.json", applied),
+    ];
+    for (environment, files) in [
+        ("staging", &[][..]),
+        ("staging-mesh", &[]),
+        ("staging", &[(SHARED, GATEWAY)]),
+        ("staging-mesh", &[(SHARED, MESH)]),
+        ("staging", &both_applied),
+        ("staging-mesh", &mesh_won),
+    ] {
         assert_eq!(
-            reported(environment, None, true, &[]),
+            reported(environment, None, true, files),
             [Severity::Warning],
-            "{environment}"
+            "{environment}: {files:?}"
         );
+    }
+    // Told file mode, but nothing holds the file yet.
+    for environment in ["staging", "staging-mesh"] {
         assert_eq!(
             reported(environment, Some(GatewayMode::File), true, &[]),
             [Severity::Warning],
             "{environment}"
         );
     }
-    assert_eq!(
-        reported("staging", None, true, &[(SHARED, GATEWAY)]),
-        [Severity::Warning]
-    );
-    assert_eq!(
-        reported("staging-mesh", None, true, &[(SHARED, MESH)]),
-        [Severity::Warning]
-    );
 }
 
 #[test]
@@ -153,7 +160,6 @@ fn a_pair_that_cannot_collide_is_not_reported() {
         ),
         ("own file", "staging", None, true, &mesh_owned),
         ("own file", "staging-mesh", None, true, &file),
-        ("API beside a mesh", "staging-mesh", None, true, &mesh_owned),
         ("not in a pair", "production", None, true, &file),
     ] {
         assert_eq!(
@@ -161,6 +167,26 @@ fn a_pair_that_cannot_collide_is_not_reported() {
             [],
             "{case}: {environment}"
         );
+    }
+}
+
+#[test]
+fn nothing_is_read_for_an_environment_in_api_mode() {
+    let dir = TempDir::new().unwrap();
+    // A directory in the file's place, and a ledger that does not parse.
+    std::fs::create_dir_all(dir.path().join(SHARED)).unwrap();
+    write(dir.path(), &[(".state/staging.json", "{")]);
+    let declared = ["staging", "staging-mesh"].map(str::to_string);
+    for environment in &declared {
+        let findings = output_file_findings(
+            dir.path(),
+            environment,
+            Some(&GatewayMode::Api),
+            &declared,
+            |_| panic!("the mode already answers"),
+        )
+        .unwrap();
+        assert_eq!(findings, [], "{environment}");
     }
 }
 
@@ -241,9 +267,18 @@ mod cli {
     }
 
     #[test]
-    fn a_pull_request_that_adds_the_mesh_policy_fails_validate() {
+    fn a_collision_fails_validate_only_where_file_mode_is_told() {
         let dir = checkout(&[("resources/ferrum/mesh/core.yaml", FRAGMENT)]);
+        // A pull-request job, which sees no mode.
         let output = validate(dir.path(), "staging", "github-annotations", None);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert!(
+            stdout.contains("::warning ::Environments 'staging' and 'staging-mesh' share"),
+            "{stdout}"
+        );
+
+        let output = validate(dir.path(), "staging", "github-annotations", Some("file"));
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert!(
@@ -251,20 +286,33 @@ mod cli {
             "{stdout}"
         );
 
-        let output = validate(dir.path(), "staging", "json", None);
+        // The validators passed and still say so.
+        let output = validate(dir.path(), "staging", "json", Some("file"));
         assert_eq!(output.status.code(), Some(1), "{output:?}");
-        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(report["success"], false, "{report}");
-        assert_eq!(report["output_files"][0]["severity"], "error", "{report}");
+        let mut report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let findings = report.as_object_mut().unwrap().remove("output_files");
+        assert_eq!(findings.unwrap()[0]["severity"], "error");
+        let output = validate(dir.path(), "staging", "json", Some("api"));
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let alone: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(alone["success"], true, "{alone}");
+        assert_eq!(report, alone);
+
+        let text = |mode| {
+            let output = validate(dir.path(), "staging", "text", Some(mode));
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let (file, api) = (text("file"), text("api"));
+        assert!(!api.contains("assembled/"), "{api}");
+        let without: Vec<_> = file
+            .lines()
+            .filter(|line| !line.starts_with("[error] assembled/"))
+            .collect();
+        assert_eq!(without.len() + 1, file.lines().count(), "{file}");
+        assert_eq!(without, api.lines().collect::<Vec<_>>());
 
         // The other environment owns the file and is not reported.
         let output = validate(dir.path(), "staging-mesh", "text", None);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        assert!(!stdout.contains("assembled/"), "{stdout}");
-
-        // Told that `staging` is in API mode, which publishes no file.
-        let output = validate(dir.path(), "staging", "text", Some("api"));
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         assert!(!stdout.contains("assembled/"), "{stdout}");

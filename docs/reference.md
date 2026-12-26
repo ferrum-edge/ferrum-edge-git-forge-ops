@@ -108,21 +108,24 @@ apply to the export.
 
 The workflows publish the mesh document of `<env>` and the gateway document of
 an environment named `<env>-mesh` to the same `assembled/<env>-mesh.yaml`.
-`validate` reports such a declared pair by the rule `apply-on-merge.yml`
-applies:
+`apply-on-merge.yml` refuses an apply that would replace the other environment's
+document. `validate` reports such a declared pair earlier:
 
-- an **error** (exit `1`) when the file holds the other environment's document
-  and both environments are in file mode;
-- a **warning** while it is not known whether both are;
-- nothing when the validated environment already owns the file, when either is
-  in API mode, or when `<env>` neither declares nor has published mesh policy.
+- an **error** (exit `1`) when `FERRUM_GATEWAY_MODE=file` is set and the file
+  holds the other environment's document. That apply would be refused now;
+- a **warning** when that may happen but the environment's mode is not given, as
+  in a pull-request job, or when the file does not exist yet. Committed files
+  alone never cause an error, because they may be left over from an earlier
+  mode;
+- nothing when `FERRUM_GATEWAY_MODE=api` is set, when `<env>` neither declares
+  nor has published mesh policy, when either environment has a
+  `.state/<env>.json` but no file at `assembled/<env>.yaml` (it was applied in
+  API mode), or when the validated environment already holds the file (the other
+  one's `validate` reports it).
 
-The validated environment's mode is `FERRUM_GATEWAY_MODE` when that is set. A
-pull-request job does not see it; there, as for the other environment, a
-committed gateway document at `assembled/<env>.yaml` means file mode, and a
-`.state/<env>.json` without one means API mode. `--format json` adds
-`output_files`, a list of `{severity, message}`, only when there is something to
-report.
+`--format json` adds `output_files`, a list of `{severity, message}`, only when
+there is something to report. An error there makes the command exit `1` but
+leaves `success` and the validators' own results as they were.
 
 ### `plan` blockers
 
