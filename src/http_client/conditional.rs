@@ -763,7 +763,7 @@ pub(super) fn withhold_restore_error(error: Error) -> Error {
             super::RESTORE_MANUAL_RECOVERY_REMEDY
         )),
         // `map_api_error` builds this remedy from GitForgeOps' own text and
-        // the row identity `restore_integrity_row` accepted (Edge's static
+        // the row identity `restore_abort_row` accepted (Edge's static
         // type label and an id in its resource-id grammar), never from the
         // gateway's free text, so it is kept whole.
         Error::RestoreDataIntegrity(remedy) => {
