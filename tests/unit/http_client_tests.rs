@@ -972,6 +972,37 @@ fn edge_database_unavailable_refusal_is_replayed_and_stops_every_mutation_kind()
     ));
 }
 
+/// Read one request, headers and body.
+fn read_whole_request(stream: &mut std::net::TcpStream) {
+    let mut bytes = Vec::new();
+    let mut byte = [0_u8];
+    while !bytes.ends_with(b"\r\n\r\n") {
+        stream.read_exact(&mut byte).unwrap();
+        bytes.push(byte[0]);
+    }
+    let length = String::from_utf8_lossy(&bytes)
+        .lines()
+        .find_map(|line| {
+            line.to_ascii_lowercase()
+                .strip_prefix("content-length: ")
+                .and_then(|length| length.parse::<usize>().ok())
+        })
+        .unwrap_or(0);
+    let mut request_body = vec![0_u8; length];
+    stream.read_exact(&mut request_body).unwrap();
+}
+
+fn answer_with_immediate_retry(stream: &mut std::net::TcpStream, status: u16, body: &[u8]) {
+    write!(
+        stream,
+        "HTTP/1.1 {status} STUB\r\ncontent-type: application/json\r\nconnection: close\r\n\
+         retry-after: 0\r\ncontent-length: {}\r\n\r\n",
+        body.len()
+    )
+    .unwrap();
+    stream.write_all(body).unwrap();
+}
+
 /// Answer exactly one request, then stop listening before replying, so every
 /// later attempt fails to connect and sends nothing.
 fn serve_one_then_refuse(status: u16, body: &'static [u8]) -> String {
@@ -979,33 +1010,65 @@ fn serve_one_then_refuse(status: u16, body: &'static [u8]) -> String {
     let addr = listener.local_addr().unwrap();
     std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        let mut bytes = Vec::new();
-        let mut byte = [0_u8];
-        while !bytes.ends_with(b"\r\n\r\n") {
-            stream.read_exact(&mut byte).unwrap();
-            bytes.push(byte[0]);
-        }
-        let length = String::from_utf8_lossy(&bytes)
-            .lines()
-            .find_map(|line| {
-                line.to_ascii_lowercase()
-                    .strip_prefix("content-length: ")
-                    .and_then(|length| length.parse::<usize>().ok())
-            })
-            .unwrap_or(0);
-        let mut request_body = vec![0_u8; length];
-        stream.read_exact(&mut request_body).unwrap();
+        read_whole_request(&mut stream);
         drop(listener);
-        write!(
-            stream,
-            "HTTP/1.1 {status} STUB\r\ncontent-type: application/json\r\nconnection: close\r\n\
-             retry-after: 0\r\ncontent-length: {}\r\n\r\n",
-            body.len()
-        )
-        .unwrap();
-        stream.write_all(body).unwrap();
+        answer_with_immediate_retry(&mut stream, status, body);
     });
     format!("http://{addr}")
+}
+
+/// Answer the first request, then read the second and close the connection
+/// without an answer.
+fn serve_one_then_hang_up(status: u16, body: &'static [u8]) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        read_whole_request(&mut stream);
+        answer_with_immediate_retry(&mut stream, status, body);
+        let (mut stream, _) = listener.accept().unwrap();
+        read_whole_request(&mut stream);
+    });
+    format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn a_restore_refused_for_a_busy_namespace_stays_refused_only_while_nothing_is_sent() {
+    async fn restore(url: String) -> gitforgeops::error::Error {
+        let mut env = base_env();
+        env.gateway_url = Some(url);
+        env.gateway_request_timeout_secs = 5;
+        env.gateway_max_retries = 2;
+        let client = AdminClient::new_scoped(&env, TEST_NAMESPACES).unwrap();
+        client
+            .post_restore(
+                &GatewayConfig::default(),
+                "team-alpha",
+                &super::conditional_fixtures::planned_extras(
+                    &GatewayConfig::default(),
+                    "team-alpha",
+                    BackupExtras::default(),
+                ),
+                false,
+            )
+            .await
+            .unwrap_err()
+    }
+
+    // Retries that cannot connect send nothing, so the refusal still stands.
+    match restore(serve_one_then_refuse(503, NAMESPACE_BUSY.as_bytes())).await {
+        gitforgeops::error::Error::RestoreNamespaceBusy(message) => {
+            assert!(message.contains("nothing was written"), "{message}");
+        }
+        other => panic!("expected RestoreNamespaceBusy, got {other:?}"),
+    }
+
+    // A retry that was sent and got no answer may have replaced the namespace.
+    let error = restore(serve_one_then_hang_up(503, NAMESPACE_BUSY.as_bytes())).await;
+    assert!(
+        matches!(error, gitforgeops::error::Error::AmbiguousMutation(_)),
+        "{error:?}"
+    );
 }
 
 #[tokio::test]

@@ -2355,8 +2355,9 @@ pub const BUSY_NAMESPACE_ERROR: &str = "Namespace mutation is temporarily unavai
 /// whose outcome is unknown left it locked. Edge (checked from 0.9.21 on) sends
 /// it only before the restore deletes or replaces anything.
 ///
-/// Edge waits up to 120 seconds for another writer's lease first, longer than
-/// the default `FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS`. After that wait, Edge up to
+/// Edge first waits for other writes in its own process, without a limit, and
+/// then up to 120 seconds for another writer's lease. That is longer than the
+/// default `FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS`. After that wait, Edge up to
 /// 1.5.0 answers with `failure_class: connectivity` instead
 /// ([`is_precommit_connectivity_refusal`]).
 ///

@@ -92,11 +92,12 @@ Retried:
   earlier operation with an unknown outcome can also leave the namespace locked;
   that needs the recovery described in Edge's `docs/admin_backup_restore.md`.
 
-  Edge waits up to 120 seconds for another writer before it answers. With the
-  default `FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS` of `60`, the request times out
-  first, which proves nothing: the run stops as `AmbiguousMutation` and the
-  restore is not sent again. Set the timeout above 120 seconds, for example
-  `150`, to get Edge's answer.
+  Edge waits for another writer before it answers: first for writes in its own
+  process, without a limit, then up to 120 seconds for the namespace's lease in
+  the database. With the default `FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS` of `60`,
+  the request usually times out first, which proves nothing: the run stops as
+  `AmbiguousMutation` and the restore is not sent again. To get Edge's answer,
+  set the timeout well above 120 seconds, for example `180`.
 
 Never retried:
 
