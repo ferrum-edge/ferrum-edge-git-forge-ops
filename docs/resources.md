@@ -416,7 +416,9 @@ All fragments merge into **one** document:
   Entries with different keys concatenate. An entry repeated identically in
   several fragments is kept once. Two different entries with one key are an
   error that names both fragments, so declare each service or workload in one
-  fragment.
+  fragment. An entry that lacks a key field, such as a service without
+  `namespace` or a workload without `spiffe_id`, is not compared: every copy is
+  kept, and differences are not reported.
 - Every other list field (`peer_authentications`,
   `virtual_service_http_routes`, ...) concatenates.
 - Singleton fields (`istio_root_namespace`, `trust_bundles`, `multi_cluster`,
