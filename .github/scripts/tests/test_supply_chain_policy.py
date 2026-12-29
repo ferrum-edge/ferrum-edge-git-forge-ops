@@ -8585,6 +8585,101 @@ class Issue562PinnedFormTests(unittest.TestCase):
             self.assertEqual(refusal is not None, refused, refusal)
 
 
+class OptionalSettingBindingTests(unittest.TestCase):
+    """A setting reaches a CI run only when the step that needs it binds it."""
+
+    UNKNOWN_FIELDS = {"FERRUM_ALLOW_UNKNOWN_FIELDS"}
+    GATEWAY = {
+        "FERRUM_GATEWAY_CONNECT_TIMEOUT_SECS",
+        "FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS",
+        "FERRUM_GATEWAY_MAX_RETRIES",
+    }
+    GITHUB = {
+        "FERRUM_GITHUB_CONNECT_TIMEOUT_SECS",
+        "FERRUM_GITHUB_REQUEST_TIMEOUT_SECS",
+    }
+    # What each subcommand reads: every one loads the resource tree; `diff`
+    # calls only the gateway, `export` only GitHub (the recipient's SSH keys).
+    READS = {
+        "validate": UNKNOWN_FIELDS,
+        "verify": UNKNOWN_FIELDS,
+        "diff": UNKNOWN_FIELDS | GATEWAY,
+        "export": UNKNOWN_FIELDS | GITHUB,
+        "apply": UNKNOWN_FIELDS | GATEWAY | GITHUB,
+        "review": UNKNOWN_FIELDS | GATEWAY | GITHUB,
+        "rotate": UNKNOWN_FIELDS | GATEWAY | GITHUB,
+    }
+    # Not a name quoted in backticks, as a report's text writes it.
+    COMMAND = re.compile(r"(?<![\w`])gitforgeops (" + "|".join(READS) + r")\b")
+
+    def test_every_step_that_runs_the_cli_binds_the_settings_it_reads(self):
+        checked = set()
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            # Its jobs are pinned by the checker that is already on `main`, so
+            # its binding lands separately (see the next test).
+            if path.name == "validate-pr.yml":
+                continue
+            for job, body in check_supply_chain.workflow_jobs(path.read_text(encoding="utf-8")):
+                for step in re.split(r"(?m)^      - ", body)[1:]:
+                    code = "\n".join(
+                        line for line in step.split("\n") if not line.lstrip().startswith("#")
+                    )
+                    command = self.COMMAND.search(code)
+                    if command is None:
+                        continue
+                    needed = self.READS[command.group(1)]
+                    if "steps.deployment-mode.outputs.mode == 'file'" in code:
+                        needed = needed - self.GATEWAY
+                    bound = {
+                        name
+                        for name in self.READS["apply"]
+                        if f"          {name}: ${{{{ vars.{name} }}}}\n" in f"{code}\n"
+                    }
+                    with self.subTest(workflow=path.name, job=job, step=step.split("\n")[0]):
+                        self.assertEqual(bound, needed)
+                    checked.add((path.name, command.group(1)))
+        self.assertEqual(
+            checked,
+            {
+                ("apply-on-merge.yml", "validate"),
+                ("apply-on-merge.yml", "apply"),
+                ("apply-on-merge.yml", "verify"),
+                ("drift-check.yml", "diff"),
+                ("edge-main-drift.yml", "validate"),
+                ("materialize-file.yml", "export"),
+                ("rotate.yml", "rotate"),
+                ("trusted-pr-review.yml", "validate"),
+                ("trusted-pr-review.yml", "review"),
+            },
+        )
+
+    def test_the_pinned_validation_job_may_bind_the_unknown_fields_setting(self):
+        validate = (ROOT / ".github/workflows/validate-pr.yml").read_text(encoding="utf-8")
+        judge = check_supply_chain.required_static_validation_violations
+        self.assertEqual(judge(validate), [])
+
+        anchor = "          FERRUM_ENV: ${{ matrix.environment }}\n"
+        binding = "".join(
+            f"{line}\n" for line in check_supply_chain.VALIDATE_PR_UNKNOWN_FIELDS_BINDING
+        )
+        plain = validate.replace(binding, "")
+        self.assertEqual(plain.count(anchor), 2)
+        self.assertEqual(judge(plain), [])
+        self.assertEqual(judge(plain.replace(anchor, anchor + binding)), [])
+        for refused in (
+            # One of the two steps only, a literal, and another setting.
+            plain.replace(anchor, anchor + binding, 1),
+            plain.replace(
+                anchor, anchor + binding.replace("${{ vars.FERRUM_ALLOW_UNKNOWN_FIELDS }}", '"true"')
+            ),
+            plain.replace(
+                anchor, anchor + binding.replace("FERRUM_ALLOW_UNKNOWN_FIELDS", "FERRUM_OVERLAY")
+            ),
+        ):
+            self.assertNotEqual(refused, plain)
+            self.assertTrue(judge(refused), refused)
+
+
 class JobBudgetAndIsolationTests(unittest.TestCase):
     """#562: bounded jobs, per-step ledger budgets and isolated workflow Python."""
 

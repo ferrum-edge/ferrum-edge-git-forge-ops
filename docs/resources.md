@@ -204,8 +204,12 @@ A gateway release that adds a field is unusable until GitForgeOps models it.
 `FERRUM_ALLOW_UNKNOWN_FIELDS=true` unblocks that for **top-level** `spec`
 fields on `Proxy`, `Upstream`, `Consumer` and `PluginConfig`: they are kept
 verbatim through overlays, `export`, `diff` and `apply`, and each affected file
-gets a `Warning:` on stderr. Limits:
+gets a `Warning:` on stderr. In CI, set it as a variable of the GitHub
+Environment; see
+[GitHub Actions variables](reference.md#github-actions-variables). Limits:
 
+- **The pull request check does not read it.** `validate-pr.yml` still fails on
+  an unknown field, whatever the variable says.
 - **Nested unknown fields stay fatal** with or without the flag.
 - **The flag is for version skew.** Upgrade GitForgeOps when a release catches
   up.

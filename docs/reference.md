@@ -386,6 +386,22 @@ environment, never to the repository or organization. See [GitHub launch control
 | `GITFORGEOPS_RELEASE_ENABLED` | unset | Set to `true` to let `release.yml` publish from a repository other than upstream. Its Docker Hub credentials are then secrets of the `release` environment, never repository secrets, and the settings audit checks that. |
 | `DOCKERHUB_IMAGE` | `ferrumedge/ferrum-edge-git-forge-ops` | Docker Hub target for `release.yml`. |
 
+The bundled workflows also pass these optional settings to the CLI. Set them as
+variables of the GitHub Environment, or of the repository to cover every
+environment. An unset variable keeps the default from
+[Environment variables](#environment-variables).
+
+| Variable | Read by |
+|---|---|
+| `FERRUM_ALLOW_UNKNOWN_FIELDS` | apply, drift check, trusted PR review, `rotate.yml`, `materialize-file.yml`, and `edge-main-drift.yml` (repository variable only, because it binds no GitHub Environment) |
+| `FERRUM_GATEWAY_CONNECT_TIMEOUT_SECS`, `FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS`, `FERRUM_GATEWAY_MAX_RETRIES` | api-mode apply, drift check, trusted PR review, `rotate.yml` |
+| `FERRUM_GITHUB_CONNECT_TIMEOUT_SECS`, `FERRUM_GITHUB_REQUEST_TIMEOUT_SECS` | apply, trusted PR review, `rotate.yml`, `materialize-file.yml` |
+
+With `monitoring.unattended: true` the drift check binds `<env>-monitor`, so a
+variable of `<env>` does not reach it: set the variable there too. The
+required pull request check (`validate-pr.yml`) passes none of them, so a pull
+request that needs `FERRUM_ALLOW_UNKNOWN_FIELDS` fails that check.
+
 ## Gateway write requirements
 
 API writes need conditional-write support from the gateway: a strong `ETag`

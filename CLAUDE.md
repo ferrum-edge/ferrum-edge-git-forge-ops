@@ -2236,6 +2236,12 @@ Variables, defaults and meanings are documented in
 
 - Absent or blank values use defaults; any present invalid enum, boolean or
   integer fails before loading resources or credentials.
+- A GitHub variable or secret reaches the CLI only when the workflow step binds
+  it. `FERRUM_ALLOW_UNKNOWN_FIELDS`, the gateway timeouts and retries and the
+  GitHub timeouts are bound from `vars.*` in each step that reads them
+  (`OptionalSettingBindingTests`). `validate-pr.yml` binds none yet: the checker
+  accepts the `FERRUM_ALLOW_UNKNOWN_FIELDS` binding there
+  (`VALIDATE_PR_BOUND_JOBS`), so it can land once that checker is on `main`.
 - `FERRUM_GATEWAY_URL` schemes other than `https://` (or `http://` with
   `FERRUM_ALLOW_INSECURE_HTTP=true`) and embedded `user:password@` are refused
   in `load_env_config`, before any client exists.

@@ -60,8 +60,10 @@ environment is selected.
 ## Retries
 
 Every Admin API call retries up to `FERRUM_GATEWAY_MAX_RETRIES` times
-(default 3; `0` disables). The response body is read first, because the
-gateway's error body can override the status code.
+(default 3; `0` disables; in CI, a
+[variable](reference.md#github-actions-variables) of the GitHub Environment).
+The response body is read first, because the gateway's error body can override
+the status code.
 
 Retried:
 
@@ -616,7 +618,9 @@ with a separate operator credential that carries no `ns` claim. See
 
 Raise the request timeout for a very large `/backup` or a slow `/restore`, and
 the connect timeout for a slow load balancer. No timeout makes a response over
-64 MiB readable; see [Scale](#scale).
+64 MiB readable; see [Scale](#scale). In CI, set these as variables of the
+GitHub Environment; see
+[GitHub Actions variables](reference.md#github-actions-variables).
 
 ## Scale
 
