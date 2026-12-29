@@ -610,7 +610,10 @@ Also reported by `plan`:
 - a Proxy whose `listen_path`, `hosts`, effective `backend_scheme`,
   `upstream_subset`, `listen_port`, `frontend_tls` or `passthrough` changes;
 - an authentication plugin config that is deleted, disabled, or given a
-  different `plugin_name`;
+  different `plugin_name`, or whose new settings let a request through without
+  an identity (`jwks_auth` with `allow_missing_token: true`, or
+  `soap_ws_security` with no enabled `username_token`, `x509_signature` or
+  `saml` check);
 - a surviving proxy (declared or not) that stops running an authenticator it
   runs live (`proxy <ns>/<id> loses authenticator <plugin_name>`), counting
   only authenticators its listener runs. An authenticator with a `trigger`
