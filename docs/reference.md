@@ -58,7 +58,7 @@ gitforgeops rotate   --consumer ID --credential PATH [--namespace NS] [--recipie
 | Command | Codes |
 |---|---|
 | all | `0` success (including `--help` and `--version`), `1` error or blocking finding, including a usage error such as an unknown flag or subcommand |
-| `apply` without `--auto-approve` | `0` when it only prints a [preview](#apply-preview), whatever the preview lists |
+| `apply` without `--auto-approve` | `0` when it only prints a [preview](#apply-preview), whatever the preview lists; `1` when it fails before the preview is complete |
 | `diff --exit-on-drift` | `0` in sync, `2` drift, `6` no alerted drift but fingerprinted secrets unverified with no baseline supplied (viewer credential), `1` the check could not complete |
 | `verify` | `0` all checks passed, `4` a check failed, `5` no checks declared (skipped), `1` could not run |
 | `doctor` | `0` nothing blocking, `3` something blocking, `1` the diagnosis itself failed |
@@ -110,10 +110,10 @@ apply to the export.
 `apply` never asks a question. Without `--auto-approve`:
 
 - **api mode** prints the changes, adoptions, refused namespaces and credential
-  slots an apply would handle. It changes no resource, allocates no credential
-  and exits `0`, even when the preview lists a refused namespace or says that
-  apply would stop before any write. A pipeline that must deploy has to pass the
-  flag;
+  slots an apply would handle. It changes no resource and allocates no
+  credential. A complete preview exits `0`, even when it lists a refused
+  namespace or says that apply would stop before any write. A pipeline that must
+  deploy has to pass the flag;
 - **file mode** writes the files, because there is no live gateway to compare
   with. Only when a credential slot needs allocation does it print a preview,
   write nothing and exit `0`.

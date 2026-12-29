@@ -18,7 +18,8 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   still ends with "No changes to apply.", after a list of the resources that an
   API spec owns, if there are any. A file-mode preview ends with "Nothing was
   written". What `apply` does and its exit codes are unchanged: without the flag,
-  api mode only prints a preview and exits `0`.
+  api mode only prints a preview. It exits `0` when the preview is complete and
+  `1` when it fails before that, for example on a cached gateway view.
 - The agent launchers exit `2` when the worktree adds or changes agent
   configuration (`.agents/`, `.claude/`, `.codex/`, `.mcp.json`, `GEMINI.md`,
   `AGENTS.override.md`, `CLAUDE.local.md` and similar), or when they cannot
