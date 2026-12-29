@@ -534,8 +534,8 @@ repositories. Three exceptions: `settings-audit` (§5), `<env>-monitor` while
 publishing is enabled (§2), because it holds the registry credentials. The
 settings audit lists every environment through `GET /repos/{repo}/environments`
 and holds each one to the rules below, so one forgotten unprotected environment
-keeps the audit red. An unused environment is also a place to store credentials that no
-workflow guard covers.
+keeps the audit red. An unused environment is also a place to store credentials
+that no workflow guard covers.
 
 `settings-audit` is exempt from the reviewer and self-review rules only,
 because it deploys nothing. A reviewer there would park every scheduled audit

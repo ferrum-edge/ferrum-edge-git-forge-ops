@@ -901,8 +901,9 @@ the default branch only, and gateway read material only (no state-writer key,
 provisioner token or credential bundles). The settings audit,
 `check_supply_chain.py` and the config loader each enforce that. Once an
 opted-in environment and its `-monitor` environment both exist on GitHub, the
-audit also requires a successful drift run in the last 48 hours. If you opt out again, delete the `production-monitor`
-environment, or the audit fails because it has no reviewer.
+audit also requires a successful drift run in the last 48 hours. If you opt out
+again, delete the `production-monitor` environment, or the audit fails because
+it has no reviewer.
 
 **Credential scope:** the bundled drift check binds only the viewer-capped
 key, and `<env>-monitor` must not hold `FERRUM_ADMIN_JWT_SECRET`; see
