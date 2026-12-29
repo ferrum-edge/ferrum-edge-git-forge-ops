@@ -212,9 +212,9 @@ gateway: an omitted action defaults to the plugin `mode`, then
 `rule_overrides.<id>.action` and `rule_modes.<id>` replace it; a rule that ends
 up `disabled`, or above `paranoia_level` without `rule_modes.<id>: enforce`,
 does not count. Optional `min_paranoia_level` (the gateway accepts 1–4,
-default 1). The [security audit](#security-audit) blocks `apply` on a `mode`
-other than `enforce` and on a WAF without an enforcing rule, whether or not this
-rule is enabled and whatever its severity.
+default 1). The [security audit](#security-audit) blocks `apply` on a WAF whose
+effective `mode` is not `enforce` or that has no enforcing rule, whether or not
+this rule is enabled and whatever its severity.
 
 ### `require_ai_guardrails`
 
@@ -255,10 +255,11 @@ entry, or an entry with neither a window plus `max_requests` nor
 the gateway no longer accepts.
 
 It also flags `ai_rate_limiter` with `on_unmetered_response: charge_estimate`,
-because a response without usage metadata is then charged an estimate, not
-measured usage. `reject` refuses such a response instead. Only a written value
-is flagged: a config that omits the key passes, although the gateway's default
-is also `charge_estimate`.
+because the budget then accepts an estimate where a response has no usage
+metadata. With `reject` the gateway answers `502` instead, but only while it can
+still replace the response: a stream that has started passes, and a batch request
+keeps its estimate. Only a written value is flagged: a config that omits the key
+passes, although the gateway's default is also `charge_estimate`.
 
 ### `plugin_name_is_known`
 
@@ -293,10 +294,10 @@ These checks are errors:
 | Plugin config, enabled or not | A secret in `config`, or a `header`, `query` or `cookie` value in `trigger`, is a literal. |
 | Plugin config, enabled or not | `scope: proxy_group` is set together with `proxy_id`. |
 | Plugin config, enabled or not | `plugin_name` is retired (`oauth2_auth`, `semantic_ai_firewall`) or reserved (`__mesh_bpf_metrics`). |
-| Upstream | `service_discovery.consul.token` is a literal, or `service_discovery.consul.address` contains `user:password@`. |
+| Upstream | `service_discovery.consul.token` is a literal, or `service_discovery.consul.address` contains URL userinfo, such as `user@` or `user:password@`. |
 | Proxy, Upstream, plugin config | A TLS private key is written inline. A file path or a placeholder in the key field passes. |
 | Proxy | `plugins` lists a `global` config, a `scope: proxy` config that names another proxy or none, or, in exclusive ownership, a config this repository does not declare in that namespace. |
-| `waf` | `mode` is set to anything but `enforce`, or no rule enforces. |
+| `waf` | The effective `mode` is not `enforce`, or no rule enforces. |
 | `openapi_validator` | `enforcement_mode` is `log_only` or `disabled`. |
 | `cors` | `allowed_origins` contains `"*"`, or a match object whose `exact` is or contains `"*"`. |
 | `ldap_auth` | `allow_plaintext: true`. |
@@ -310,11 +311,11 @@ These checks are warnings and never block:
 
 | Resource | Warns when |
 |---|---|
-| Proxy | No authenticator runs on every request it serves, or an authenticator on it has a `trigger` (`info` when `conditional_auth_exemptions` covers the proxy). |
+| Proxy | No authenticator refuses every request without an identity, for example because there is none or `jwks_auth` sets `allow_missing_token: true`; or an authenticator on it has a `trigger` (`info` when `conditional_auth_exemptions` covers the proxy). |
 | Proxy, Upstream | `backend_tls_verify_server_cert: false` (on a proxy, only with a TLS backend scheme). |
 | Proxy | `stream_proxy_protocol: true` or `passthrough: true`. |
 | Proxy | In shared ownership, `plugins` lists a config this repository does not declare in that namespace. |
-| Plugin config, enabled or not | `plugin_name` is not a built-in. |
+| Plugin config, enabled or not | `plugin_name` is unknown: neither built-in, retired nor reserved. |
 | Plugin config, enabled or not | A credential-named header or query value is too short to broker (under 8 bytes). |
 | Authenticator | It has a `trigger`. |
 | `waf` | `on_body_too_large: skip`. |

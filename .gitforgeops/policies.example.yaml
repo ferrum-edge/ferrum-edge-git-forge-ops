@@ -168,10 +168,11 @@ policies:
   # window+max_requests and no requests_per_*), `ai_rate_limiter` (missing
   # `token_limit`), and `redis_failure_policy: local_fallback` on either.
   # `on_unmetered_response: charge_estimate` on an `ai_rate_limiter` is
-  # reported too: a response without usage metadata is then charged an
-  # estimate, not measured usage. `reject` refuses such a response instead.
-  # Only a written value is reported: a config that omits the key passes,
-  # although the gateway's default is also `charge_estimate`.
+  # reported too: the budget then accepts an estimate where a response has no
+  # usage metadata. With `reject` the gateway answers 502 instead where it
+  # still can: a stream that has started passes, and a batch request keeps its
+  # estimate. Only a written value is reported: a config that omits the key
+  # passes, although the gateway's default is also `charge_estimate`.
   #
   # Also detects the removed top-level budget fields
   # (requests_per_second/minute/hour, window_seconds, max_requests,
