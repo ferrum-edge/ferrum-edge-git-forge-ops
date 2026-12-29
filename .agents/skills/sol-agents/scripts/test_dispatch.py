@@ -29,6 +29,11 @@ class DispatchTests(unittest.TestCase):
              "commit", "--quiet", "--allow-empty", "-m", "Initialize fixture"],
             check=True,
         )
+        # The launcher compares the worktree with the default branch.
+        subprocess.run(
+            ["git", "-C", str(primary), "update-ref", "refs/remotes/origin/main", "HEAD"],
+            check=True,
+        )
         self.worktree = self.root / "worker with spaces"
         subprocess.run(
             ["git", "-C", str(primary), "worktree", "add", "--quiet", "--detach",
@@ -69,6 +74,8 @@ class DispatchTests(unittest.TestCase):
                         args = payload["args"]
                         self.assertEqual(args[0], "exec")
                         self.assertEqual(args[args.index("--model") + 1], model)
+                        self.assertIn("--ignore-user-config", args)
+                        self.assertIn("--ignore-rules", args)
                         configs = [args[i + 1] for i, value in enumerate(args)
                                    if value == "--config"]
                         self.assertIn(f'model_reasoning_effort="{effort}"', configs)

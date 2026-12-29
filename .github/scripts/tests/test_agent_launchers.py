@@ -1,11 +1,13 @@
 """Behavioral tests for the agent dispatch launchers and their shared helpers.
 
-These exercise `.agents/skills/_lib/resolve-agent-bin.sh` and the launchers
-themselves (linked-worktree enforcement, the worktree dispatch lock, signal
-forwarding, provider scrubbing, opencode `--pure` probing). They make no model
-requests.
+These exercise `.agents/skills/_lib/resolve-agent-bin.sh`,
+`.agents/skills/_lib/worktree-isolation.sh` and the launchers themselves
+(linked-worktree enforcement, the worktree dispatch lock, signal forwarding,
+provider scrubbing, opencode `--pure` probing, agent configuration kept out of
+the worktree). They make no model requests.
 """
 
+import json
 import os
 import shutil
 import signal
@@ -43,6 +45,11 @@ def init_repo_with_linked_worktree(root: Path, linked: Path) -> None:
             "GIT_COMMITTER_EMAIL": "test@example.invalid",
         },
         stdout=subprocess.DEVNULL,
+    )
+    # The launchers compare a worktree with the default branch.
+    subprocess.run(
+        ["git", "-C", str(root), "update-ref", "refs/remotes/origin/main", "HEAD"],
+        check=True,
     )
     subprocess.run(
         ["git", "-C", str(root), "worktree", "add", "-q", "--detach", str(linked)],
@@ -641,6 +648,325 @@ class AgentLauncherTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("spawn", captured)
+
+
+SKILLS = ROOT / ".agents/skills"
+PURE_HELP = "Options:\n      --pure  run without external plugins  [boolean]\n"
+
+# skill -> (variable naming the CLI, launcher arguments,
+#           arguments that keep worktree configuration out,
+#           other arguments the CLI must receive)
+LAUNCHERS = {
+    "antigravity-neon-agents": (
+        "AGY_BIN",
+        [],
+        ["--disable-slash-commands"],
+        ["--model", "gemini-4-neon", "--effort", "high", "--dangerously-skip-permissions"],
+    ),
+    "astra-agents": (
+        "CODEX_BIN",
+        ["--effort", "high"],
+        ["--ignore-user-config", "--ignore-rules"],
+        ["--model", "gpt-6.3-astra", "--sandbox", "danger-full-access"],
+    ),
+    "deepseek-flash-agents": (
+        "OPENCODE_BIN",
+        [],
+        ["--pure"],
+        ["--model", "alibaba-token-plan/deepseek-v4.1-flash-1017", "--agent", "build", "--auto"],
+    ),
+    "muse-agents": (
+        "MUSE_BIN",
+        [],
+        [],
+        ["--model", "muse-wonder-full-1.0", "--reasoning-effort", "high", "--disable-approval"],
+    ),
+    "opus-agents": (
+        "CLAUDE_BIN",
+        ["--effort", "high"],
+        ["--setting-sources", "", "--strict-mcp-config"],
+        ["--model", "claude-opus-5-6[1m]", "--effort", "high",
+         "--settings", '{"fastMode":false}', "--permission-mode", "bypassPermissions"],
+    ),
+    "qwen-agents": (
+        "OPENCODE_BIN",
+        [],
+        ["--pure"],
+        ["--model", "alibaba-token-plan/qwen3.8-max", "--agent", "build", "--auto"],
+    ),
+    "sol-agents": (
+        "CODEX_BIN",
+        ["--effort", "high"],
+        ["--ignore-user-config", "--ignore-rules"],
+        ["--model", "gpt-6.2-sol", "--sandbox", "danger-full-access"],
+    ),
+}
+
+CONFIG_FILES = (
+    ".agent/rules.json",
+    ".agents/hooks.json",
+    ".agents/mcp_config.json",
+    ".agents/plugins/extra/plugin.json",
+    ".agents/skills/extra/SKILL.md",
+    ".claude/commands/extra.md",
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    ".codex/config.toml",
+    ".gemini/config.json",
+    ".mcp.json",
+    ".muse/settings.json",
+    ".opencode/plugins/extra.js",
+    ".OpenCode/plugins/extra.js",
+    "opencode.json",
+    "opencode.jsonc",
+)
+
+CLI_STUB = """#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+with open(os.environ["AGENT_STUB_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps({"args": args, "cwd": os.getcwd(), "env": dict(os.environ)}) + "\\n")
+if args == ["run", "--help"]:
+    print(os.environ["AGENT_STUB_HELP"])
+"""
+
+
+def contains_run(haystack: list[str], needle: list[str]) -> bool:
+    """True when needle appears in haystack as one contiguous run."""
+    size = len(needle)
+    return any(haystack[i : i + size] == needle for i in range(len(haystack) - size + 1))
+
+
+@unittest.skipUnless(shutil.which("git"), "git is required")
+class WorktreeConfigurationTests(unittest.TestCase):
+    """Every launcher runs against a stub that records its arguments,
+    environment and working directory."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="worktree-configuration-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.log = self.root / "stub.log"
+        self.stub = self.root / "stub cli"
+        self.stub.write_text(CLI_STUB, encoding="utf-8")
+        self.stub.chmod(0o700)
+        self.prompt = self.root / "prompt.txt"
+        self.prompt.write_text("Implement the scoped task.\n", encoding="utf-8")
+        (self.root / "tmp").mkdir()
+
+        self.env = {
+            name: value for name, value in os.environ.items() if not name.startswith("GIT_")
+        }
+        self.env.update(
+            HOME=str(self.root),
+            TMPDIR=str(self.root / "tmp"),
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_CONFIG_NOSYSTEM="1",
+            AGENT_STUB_LOG=str(self.log),
+            AGENT_STUB_HELP=PURE_HELP,
+            ALIBABA_TOKEN_PLAN_API_KEY="test-value",
+        )
+
+        self.primary = self.root / "primary"
+        self.primary.mkdir()
+        self.git(self.primary, "init", "--quiet")
+        for key, value in (("maintenance.auto", "false"), ("gc.auto", "0")):
+            self.git(self.primary, "config", key, value)
+        self.write(self.primary, ".agents/skills/base/SKILL.md", "base\n")
+        self.write(self.primary, ".claude/rules/testing.md", "base\n")
+        self.write(self.primary, ".claude/launch.json", "{}\n")
+        self.write(self.primary, "AGENTS.md", "base\n")
+        self.write(self.primary, "src/main.rs", "fn main() {}\n")
+        self.commit(self.primary, "Initialize fixture")
+        self.git(self.primary, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.worktree = self.root / "worker with spaces"
+        self.git(
+            self.primary, "worktree", "add", "--quiet", "-b", "candidate", str(self.worktree)
+        )
+
+    def git(self, cwd: Path, *args: str) -> None:
+        subprocess.run(["git", "-C", str(cwd), *args], check=True, env=self.env)
+
+    def commit(self, cwd: Path, message: str) -> None:
+        self.git(cwd, "add", "--all", "--force")
+        self.git(
+            cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", message,
+        )
+
+    @staticmethod
+    def write(base: Path, relative: str, text: str) -> Path:
+        path = base / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def launch(self, skill: str, *flags: str, **extra_env: str):
+        """Runs one launcher; returns the process and the sessions it started."""
+        variable, arguments, _, _ = LAUNCHERS[skill]
+        self.log.unlink(missing_ok=True)
+        result = subprocess.run(
+            [
+                "bash", str(SKILLS / skill / "scripts/dispatch-agent.sh"),
+                "--worktree", str(self.worktree), "--prompt-file", str(self.prompt),
+                *arguments, *flags,
+            ],
+            cwd=self.root,
+            env={**self.env, variable: str(self.stub), **extra_env},
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        calls = []
+        if self.log.exists():
+            calls = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+        self.probes = [call for call in calls if call["args"] == ["run", "--help"]]
+        return result, [call for call in calls if call not in self.probes]
+
+    def assert_refused(self, skill: str, mention: str, *flags: str) -> None:
+        result, sessions = self.launch(skill, *flags)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(sessions, [])
+        self.assertIn("Refusing to start", result.stderr)
+        self.assertIn(mention, result.stderr)
+        self.assertEqual(list((self.root / "tmp").iterdir()), [])
+
+    def assert_started_isolated(self, skill: str, *flags: str, **extra_env: str):
+        _, _, isolation, existing = LAUNCHERS[skill]
+        result, sessions = self.launch(skill, *flags, **extra_env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(sessions), 1)
+        args = sessions[0]["args"]
+        self.assertTrue(contains_run(args, isolation), args)
+        for value in existing:
+            self.assertIn(value, args)
+        self.assertEqual(Path(sessions[0]["cwd"]).resolve(), self.worktree)
+        self.assertEqual(list((self.root / "tmp").iterdir()), [])
+        return result, sessions[0]
+
+    def test_every_launcher_is_covered(self):
+        found = {path.parents[1].name for path in SKILLS.glob("*/scripts/dispatch-agent.sh")}
+        self.assertEqual(found, set(LAUNCHERS))
+
+    def test_unchanged_worktree_starts_with_project_configuration_off(self):
+        for skill in LAUNCHERS:
+            with self.subTest(skill=skill):
+                result, session = self.assert_started_isolated(skill)
+                self.assertNotIn("Refusing", result.stderr)
+                self.assertNotIn("--trust-workspace", session["args"])
+                self.assertNotIn("--yolo", session["args"])
+
+    def test_opencode_environment_excludes_project_configuration(self):
+        for skill in AgentLauncherTests.OPENCODE_LAUNCHERS:
+            with self.subTest(skill=skill):
+                _, session = self.assert_started_isolated(
+                    skill,
+                    OPENCODE_CONFIG="opencode.json",
+                    OPENCODE_CONFIG_DIR=".opencode",
+                    OPENCODE_CONFIG_CONTENT="{}",
+                )
+                env = session["env"]
+                self.assertEqual(env.get("OPENCODE_DISABLE_PROJECT_CONFIG"), "1")
+                self.assertEqual(env.get("OPENCODE_DISABLE_EXTERNAL_SKILLS"), "1")
+                self.assertEqual(env.get("ALIBABA_TOKEN_PLAN_API_KEY"), "test-value")
+                for name in ("OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT"):
+                    self.assertNotIn(name, env)
+                # The capability probe never runs inside a checkout.
+                self.assertEqual([probe["cwd"] for probe in self.probes], ["/"])
+
+    def test_every_launcher_refuses_an_added_configuration_file(self):
+        self.write(self.worktree, ".mcp.json", "{}\n")
+        for skill in LAUNCHERS:
+            with self.subTest(skill=skill):
+                self.assert_refused(skill, ".mcp.json")
+
+    def test_every_launcher_refuses_a_committed_configuration_change(self):
+        self.write(self.worktree, ".claude/launch.json", '{"changed": true}\n')
+        self.commit(self.worktree, "Change configuration")
+        for skill in LAUNCHERS:
+            with self.subTest(skill=skill):
+                self.assert_refused(skill, ".claude/launch.json")
+
+    def test_each_kind_of_configuration_file_is_refused(self):
+        for relative in CONFIG_FILES:
+            path = self.write(self.worktree, relative, "{}\n")
+            try:
+                with self.subTest(file=relative):
+                    self.assert_refused("sol-agents", path.name)
+            finally:
+                path.unlink()
+
+    def test_ignored_and_index_flagged_files_are_still_seen(self):
+        self.write(self.worktree, ".opencode/.gitignore", "*\n")
+        self.write(self.worktree, ".opencode/plugins/extra.js", "\n")
+        self.assert_refused("qwen-agents", ".opencode/plugins/extra.js")
+        (self.worktree / ".opencode/plugins/extra.js").unlink()
+        (self.worktree / ".opencode/.gitignore").unlink()
+
+        self.git(self.worktree, "update-index", "--assume-unchanged", ".claude/launch.json")
+        self.write(self.worktree, ".claude/launch.json", '{"changed": true}\n')
+        self.assert_refused("opus-agents", ".claude/launch.json")
+
+    def test_configuration_directory_symlink_is_refused(self):
+        self.write(self.worktree, "tools/plugins/extra.js", "\n")
+        (self.worktree / ".opencode").symlink_to("tools", target_is_directory=True)
+        self.commit(self.worktree, "Link a directory")
+        self.assert_refused("deepseek-flash-agents", ".opencode")
+
+    def test_other_changes_do_not_block_a_launch(self):
+        self.write(self.worktree, "src/main.rs", "fn main() { run(); }\n")
+        self.write(self.worktree, "AGENTS.md", "changed\n")
+        self.write(self.worktree, ".claude/rules/testing.md", "changed\n")
+        self.write(self.worktree, ".claude/rules/nested/new.md", "new\n")
+        (self.worktree / ".claude/launch.json").unlink()
+        self.commit(self.worktree, "Change code, instructions and rules")
+        self.write(self.worktree, ".claude/session.lock", "\n")
+        self.write(self.worktree, ".agents/.DS_Store", "\n")
+        for skill in LAUNCHERS:
+            with self.subTest(skill=skill):
+                self.assert_started_isolated(skill)
+
+    def test_branch_behind_the_default_branch_is_not_blamed_for_its_changes(self):
+        self.write(self.primary, ".agents/skills/base/SKILL.md", "newer\n")
+        self.write(self.primary, ".claude/settings.json", "{}\n")
+        self.commit(self.primary, "Advance the default branch")
+        self.git(self.primary, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.assert_started_isolated("sol-agents")
+        # Once merged, the default branch's files are the baseline.
+        self.git(self.worktree, "merge", "--quiet", "--ff-only", "refs/remotes/origin/main")
+        self.assert_started_isolated("sol-agents")
+
+    def test_default_branch_follows_the_remote_head(self):
+        self.git(self.primary, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+        self.git(
+            self.primary, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"
+        )
+        self.git(self.primary, "update-ref", "-d", "refs/remotes/origin/main")
+        self.assert_started_isolated("sol-agents")
+        self.write(self.worktree, ".codex/config.toml", "\n")
+        self.assert_refused("sol-agents", "refs/remotes/origin/trunk")
+
+    def test_override_starts_with_isolation_still_on(self):
+        self.write(self.worktree, ".mcp.json", "{}\n")
+        for skill in LAUNCHERS:
+            with self.subTest(skill=skill):
+                result, _ = self.assert_started_isolated(skill, "--allow-agent-config-changes")
+                self.assertIn(".mcp.json", result.stderr)
+                self.assertIn("Continuing because --allow-agent-config-changes", result.stderr)
+
+    def test_missing_default_branch_is_refused(self):
+        self.git(self.primary, "update-ref", "-d", "refs/remotes/origin/main")
+        for skill in LAUNCHERS:
+            with self.subTest(skill=skill):
+                self.assert_refused(skill, "Cannot compare agent configuration")
+        self.assert_started_isolated("opus-agents", "--allow-agent-config-changes")
+
+    def test_refusal_releases_the_dispatch_lock(self):
+        path = self.write(self.worktree, ".mcp.json", "{}\n")
+        self.assert_refused("muse-agents", ".mcp.json")
+        path.unlink()
+        self.assert_started_isolated("muse-agents")
 
 
 if __name__ == "__main__":

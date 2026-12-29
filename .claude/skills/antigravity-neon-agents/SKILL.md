@@ -60,6 +60,10 @@ Non-negotiables:
   mandatory gates.
 - The launcher streams NDJSON: the `init` event names the resolved `model`, and the final `result`
   event carries `status` and the `conversation_id` (`agy --conversation <id>` reopens the run).
+- The launcher exits 2 when the worktree adds or changes agent configuration (`.agents/`,
+  `.claude/`, `.mcp.json` and similar) compared with `origin/main`. Read the listed files, and pass
+  `--allow-agent-config-changes` only for a branch you wrote yourself or have fully reviewed; see
+  "Keep worktree configuration out" in `.agents/skills/antigravity-neon-agents/SKILL.md`.
 - Run each dispatch as a **background / long-lived task**; prefer one task per agent.
 - **Parallel cap: 7** unless the user sets a lower limit.
 

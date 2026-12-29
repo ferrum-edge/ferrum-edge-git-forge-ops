@@ -16,16 +16,17 @@ Claude CLI workers. Do not spawn nested workers. The orchestrator selected this 
 
 ## Reconstruct state before editing
 
-1. Confirm you are in the exact absolute worktree from the dispatch prompt (Muse starts there as
-   an untrusted workspace). Then run `pwd`, `git rev-parse --show-toplevel`,
-   `git status --short --branch`, `git log --oneline -8`, and `git log @{u}..HEAD` when an
-   upstream exists.
+1. Confirm you are in the exact absolute worktree from the dispatch prompt. Then run `pwd`,
+   `git rev-parse --show-toplevel`, `git status --short --branch`, `git log --oneline -8`, and
+   `git log @{u}..HEAD` when an upstream exists.
 2. Verify the expected branch and current head SHA from the dispatch prompt. If the head moved,
    inspect why and report the mismatch before changing anything.
 3. Inspect uncommitted work on its merits. Preserve and finish valid work; do not discard it merely
    because the previous worker stopped.
 4. Fetch `origin` and check the PR's mergeability. A conflict is evidence, not authorization.
    Merge or rebase `main` only when the dispatch prompt explicitly authorizes that operation.
+5. Open the files that `agent-brief.md` names under "Reconstruct the task". The launcher does not
+   load project instructions into this session.
 
 ## Reconstruct assigned GitHub state
 
