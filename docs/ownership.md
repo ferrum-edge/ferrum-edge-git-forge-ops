@@ -425,15 +425,15 @@ Two sections are always left out of the body:
 ### What stops a `full_replace`
 
 Apply reads and checks every namespace before the first restore. Two problems
-block only their own namespace. The others are still replaced, and the run exits
+block only their own namespace; the others are still replaced, and the run exits
 non-zero:
 
 - a repository/spec id collision, as under **Never modified** above;
 - a [live field this build does not model](resources.md#apply-refuses-to-drop-live-only-fields).
 
 Any other failure in this step stops the whole run, and no namespace is changed.
-Examples are a cached backup, an unknown top-level backup section, and an
-incomplete spec graph (a spec with no tagged rows, a tagged row whose spec is
-missing, a cross-namespace row). The section and the graph are not checked in a
-namespace that a collision already blocks, and the graph is not checked with
-`--confirm-api-spec-deletion`, which drops it.
+Examples are a backup that is cached, has an unknown top-level section or holds
+a row of another namespace, even in a namespace with a collision. An incomplete
+spec graph (a spec with no tagged rows, a tagged row whose spec is missing) stops
+the run only where apply has to carry the graph: not in a namespace that a
+collision blocks, and not with `--confirm-api-spec-deletion`.
