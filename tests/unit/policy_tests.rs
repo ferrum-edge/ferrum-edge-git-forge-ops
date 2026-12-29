@@ -4951,6 +4951,24 @@ fn rate_limit_completeness_covers_ai_rate_limiter_and_redis_fallback() {
     assert!(evaluate_policies(&ok, &rate_limit_policies()).is_empty());
 }
 
+#[test]
+fn rate_limit_completeness_flags_a_written_charge_estimate() {
+    let with_action = |action: &str| {
+        rate_limit_config(
+            "ai_rate_limiter",
+            serde_json::json!({"token_limit": 10_000, "on_unmetered_response": action}),
+        )
+    };
+
+    let findings = evaluate_policies(&with_action("charge_estimate"), &rate_limit_policies());
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0]
+        .message
+        .contains("on_unmetered_response: charge_estimate"));
+
+    assert!(evaluate_policies(&with_action("reject"), &rate_limit_policies()).is_empty());
+}
+
 // ---------------------------------------------------------------------------
 // plugin_name_is_known
 // ---------------------------------------------------------------------------

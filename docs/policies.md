@@ -252,6 +252,12 @@ entry, or an entry with neither a window plus `max_requests` nor
 `redis_failure_policy: local_fallback` on either; and top-level budget fields
 the gateway no longer accepts.
 
+It also flags `ai_rate_limiter` with `on_unmetered_response: charge_estimate`,
+because a response without usage metadata is then charged an estimate, not
+measured usage. `reject` refuses such a response instead. Only a written value
+is flagged: a config that omits the key passes, although the gateway's default
+is also `charge_estimate`.
+
 ### `plugin_name_is_known`
 
 Checks `plugin_name` against the gateway's 82 built-ins plus
