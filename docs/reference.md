@@ -221,9 +221,10 @@ Set these per deployment environment (Settings → Environments, or
 The JWT claim settings are optional to set, but when set they must match the
 gateway exactly, or every admin call returns `401`. A blank secret means
 "default", not "empty". The secret, issuer and audience are used byte for byte
-(no trimming). `apply-on-merge.yml`, `rotate.yml`, `drift-check.yml` and
-`trusted-pr-review.yml` bind all four claim settings; `materialize-file.yml`
-binds none, because it never calls the Admin API.
+(no trimming). `apply-on-merge.yml`, `rotate.yml` and `trusted-pr-review.yml`
+bind all four claim settings. `drift-check.yml` binds the issuer, audience and
+TTL but not the role, because its viewer tokens always carry the role `viewer`.
+`materialize-file.yml` binds none, because it never calls the Admin API.
 
 Minted tokens also carry an `ns` claim listing the namespaces the run touches.
 It is omitted only when a run resolves no namespace. Through Ferrum Edge
