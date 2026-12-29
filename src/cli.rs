@@ -119,10 +119,12 @@ pub enum Commands {
     },
     Apply {
         /// Apply the changes. In api mode, apply without this flag only prints
-        /// a preview, changes nothing and exits 0, whatever the preview lists.
-        /// In file mode, apply writes the files without it, unless a
-        /// credential slot needs allocation: then it only prints a preview.
-        /// Apply never prompts.
+        /// a preview: it changes no resource, allocates no credential and
+        /// exits 0, whatever the preview lists. In file mode, apply writes the
+        /// files without it, unless a credential slot needs allocation: then
+        /// it only prints a preview. Every apply, a preview included, first
+        /// removes an old file at FERRUM_CREDS_JSON_OUTPUT_FILE. Apply never
+        /// prompts.
         #[arg(long)]
         auto_approve: bool,
         /// Allow apply even when the plan would delete more than

@@ -817,6 +817,41 @@ fn every_documented_exit_code_is_returned_by_the_command_that_documents_it() {
     assert_eq!(reached, (0..=6).collect::<BTreeSet<i32>>());
 }
 
+/// The one thing a preview does remove, as `apply --help` says: an old handoff
+/// must not pass for the credentials of a later run.
+#[test]
+fn an_apply_preview_removes_the_credential_handoff_of_an_earlier_run() {
+    let scratch = TempDir::new().expect("scratch tempdir");
+    let validator = executable(scratch.path(), "validator-accepts", VALIDATOR_ACCEPTS);
+    let handoff = scratch.path().join("applied.json");
+    std::fs::write(&handoff, "{}").expect("write handoff");
+    let repo = TempDir::new().expect("repository tempdir");
+    write_tree(repo.path(), Tree::Proxy);
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gitforgeops"));
+    command
+        .arg("apply")
+        .current_dir(repo.path())
+        .env_clear()
+        .env("HOME", scratch.path())
+        .env("LLVM_PROFILE_FILE", scratch.path().join("%m_%p.profraw"))
+        .env("FERRUM_EDGE_BINARY_PATH", &validator)
+        .env("FERRUM_CREDS_JSON_OUTPUT_FILE", &handoff)
+        .envs(live_env(Live::Backup {
+            port: 9999,
+            cached: false,
+        }));
+    if let Ok(path) = std::env::var("PATH") {
+        command.env("PATH", path);
+    }
+    let output = command.output().expect("run gitforgeops");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(stdout.contains("Nothing was applied."), "{stdout}");
+    assert!(!handoff.exists());
+}
+
 /// The documented table names these numbers; the constants are what `main`
 /// exits with. A renumbered constant must fail here, not only in the matrix.
 #[test]

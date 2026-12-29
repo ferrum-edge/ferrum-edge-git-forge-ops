@@ -193,6 +193,10 @@ fn apply_help_says_what_happens_without_auto_approve() {
         help.contains("In api mode, apply without this flag only prints a preview"),
         "{help}"
     );
+    assert!(
+        help.contains("first removes an old file at FERRUM_CREDS_JSON_OUTPUT_FILE"),
+        "{help}"
+    );
 }
 
 #[test]
