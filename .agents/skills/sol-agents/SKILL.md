@@ -78,7 +78,9 @@ one of these files, which an agent CLI can load at startup: anything under `.age
 Fetch `origin` first so that the comparison is current, and run the launcher from your own checkout,
 never the copy in the worker's worktree. When it refuses, read the listed files. Pass
 `--allow-agent-config-changes` only for a branch you wrote yourself or have fully reviewed, such as
-your own change to these skills. With the flag, the launcher still lists the files and then starts.
+your own change to these skills. With the flag, the launcher still lists the files and then starts;
+when it cannot compare the worktree, for example without a common commit, it warns and starts
+without a list.
 
 ## Select effort deliberately
 
