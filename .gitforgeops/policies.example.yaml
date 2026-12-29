@@ -3,7 +3,8 @@
 # Rename to `.gitforgeops/policies.yaml` to enable. All rules default to
 # `enabled: false`, so the policy framework is opt-in. When a rule fires at
 # `severity: error`, it blocks `gitforgeops apply` until the violation is
-# fixed or overridden.
+# fixed or overridden. A rule without `severity` uses `warning`, which does
+# not block `apply`.
 #
 # `plugin_name` values below are the gateway's real built-in names. There are
 # 82 of them and the gateway matches them exactly — `jwt`, `oauth2` and `oidc`

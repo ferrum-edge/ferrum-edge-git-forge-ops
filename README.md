@@ -572,7 +572,7 @@ Full rules: [State file trust model](docs/ownership.md#state-file-trust-model).
 ## Policy framework: `.gitforgeops/policies.yaml`
 
 Optional, opt-in rules checked on every PR. `severity: error` blocks `apply`;
-`warning` and `info` only report.
+`warning` (the default when a rule sets no `severity`) and `info` only report.
 An absent file disables every rule; a present one must be a plain file:
 symlinks, non-regular files and files over 1 MiB are refused before parsing.
 

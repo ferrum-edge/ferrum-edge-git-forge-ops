@@ -5179,6 +5179,26 @@ fn shipped_policy_example_parses_and_keeps_every_rule_opt_in() {
 }
 
 #[test]
+fn a_rule_without_a_severity_warns_and_does_not_block() {
+    // `docs/policies.md` and the example file state this default.
+    let policy = load_policy_yaml(
+        "version: 1\npolicies:\n  proxy_timeout_bands:\n    enabled: true\n    read_timeout_ms: { max: 10000 }\n",
+    )
+    .unwrap()
+    .unwrap();
+    let cfg = GatewayConfig {
+        proxies: vec![proxy("slow", BackendScheme::Https, 30000, true)],
+        ..Default::default()
+    };
+
+    let findings = evaluate_policies(&cfg, &policy);
+
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].severity, Severity::Warning);
+    assert!(!findings[0].is_blocking());
+}
+
+#[test]
 fn allowed_proxy_plugins_checks_effective_namespace_globals() {
     let mut other_proxy = proxy("other", BackendScheme::Https, 30_000, true);
     other_proxy.namespace = "other".into();

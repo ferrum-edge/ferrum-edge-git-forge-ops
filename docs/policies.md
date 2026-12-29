@@ -36,6 +36,8 @@ overrides:
 - `error` **blocks `apply`** (and makes `plan` exit non-zero) until the
   violation is fixed or overridden.
 - `warning` and `info` appear in PR review; apply proceeds.
+- A rule without `severity` uses `warning`, so it does not block `apply`. Set
+  `severity: error` on every rule that must.
 - Each violation names the rule, the resource, the current value and a fix.
 - An enabled `backend_scheme`, `allowed_proxy_plugins` or
   `require_ai_guardrails` rule with an empty or blank list is a blocking
