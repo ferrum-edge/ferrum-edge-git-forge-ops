@@ -67,9 +67,9 @@ and names each in its evidence output:
 - the [successful-run coverage](#gateway-monitoring-coverage-is-audited-not-assumed)
   of unattended drift monitoring (§5).
 
-Everything else stays enforced, including every environment that *is* listed:
-it still gets the environment protection audit and, for an `<env>-monitor`
-environment, the secret-name audit.
+Everything else stays enforced, including the environment protection audit of
+every environment that *is* listed. An `<env>-monitor` environment gets no
+reviewer waiver on a template, because the audit reads no opt-in there.
 A deployment repository must leave the variable unset. The bootstrap script
 sets it back to `false` if it finds it set there.
 
@@ -529,8 +529,8 @@ review.
 
 **Delete every GitHub Environment that `.gitforgeops/config.yaml` does not
 declare**, including the `default` environment GitHub creates on some
-repositories. Two exceptions: `settings-audit` (§5) and any `<env>-monitor`
-environment created for unattended drift monitoring (§3.1). The settings audit
+repositories. Two exceptions: `settings-audit` (§5) and `<env>-monitor` while
+`<env>` sets `monitoring.unattended: true` (§3.1). The settings audit
 lists every environment through `GET /repos/{repo}/environments` and holds each
 one to the rules below, so one forgotten unprotected environment keeps the
 audit red. An unused environment is also a place to store credentials that no
@@ -635,7 +635,8 @@ read material a comparison needs.
 because no human stands in front of it:
 
 - `audit_settings.py` waives the reviewer rule only for `<env>-monitor` where
-  `<env>` is itself a listed environment, and only while it holds none of
+  `<env>` is itself a listed environment and sets `monitoring.unattended: true`
+  in `.gitforgeops/config.yaml`, and only while it holds none of
   `GITFORGEOPS_STATE_APP_PRIVATE_KEY`, `FERRUM_GH_PROVISIONER_TOKEN`,
   `SETTINGS_AUDIT_TOKEN`, `FERRUM_ADMIN_JWT_SECRET` or `FERRUM_CREDS_BUNDLE[_N]`.
   It requires the viewer key name `FERRUM_ADMIN_JWT_VIEWER_SECRET`, checks secret
@@ -664,6 +665,12 @@ namespace restrictions still apply. The workflow does not pass
 baselines. A comparison with no drift but unverified secrets exits `6` and is
 reported as `In sync, secrets unverified`: a warning, never "in sync", and not
 a failure. Explicit CLI acceptance retains its documented limits.
+
+**Turning it off.** When you remove `monitoring.unattended: true`, delete the
+`<env>-monitor` GitHub Environment as well. The bootstrap script does not delete
+it, and without the opt-in the settings audit holds it to the rules of a
+deployment environment, so the audit fails because it has no reviewer. The
+nightly check then binds `<env>` again and needs the viewer key there.
 
 **Provisioning.** A repository administrator provisions the gateway's viewer
 key as `FERRUM_ADMIN_JWT_VIEWER_SECRET` in every environment the drift matrix
@@ -1231,8 +1238,8 @@ when it is older than `--monitoring-max-age-hours` (default 48: two nightly
 periods, enough slack for one missed run). An unreadable run history fails
 closed.
 
-This check applies only once at least one `<env>-monitor` environment exists.
-Until then the audit reports:
+This check applies only once at least one `<env>-monitor` environment exists
+whose `<env>` sets `monitoring.unattended: true`. Until then the audit reports:
 
 ```
 PASS: drift monitoring is approval-gated: no environment declares

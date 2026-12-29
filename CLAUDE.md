@@ -830,7 +830,10 @@ Fences on the reviewer-free environment:
   `GITFORGEOPS_STATE_APP_PRIVATE_KEY`, `FERRUM_GH_PROVISIONER_TOKEN`,
   `SETTINGS_AUDIT_TOKEN`, `FERRUM_ADMIN_JWT_SECRET` or `FERRUM_CREDS_BUNDLE[_N]`
   (names only, never values), requires `FERRUM_ADMIN_JWT_VIEWER_SECRET`,
-  and requires its base environment to exist.
+  and requires its base environment to exist. The reviewer waiver, this fence
+  and the coverage check below apply only while the base sets
+  `monitoring.unattended: true`; without it `<env>-monitor` is audited as a
+  deployment environment (`is_monitoring_environment`).
 - `check_supply_chain.py` rejects a
   `drift-check.yml` that binds any of those, lacks the exact step-local viewer
   key and issuer/audience/TTL bindings, holds a write permission, omits the
