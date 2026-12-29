@@ -406,8 +406,13 @@ different service.
 
 All fragments merge into **one** document:
 
-- List fields (`workloads`, `services`, `peer_authentications`,
-  `virtual_service_http_routes`, ...) concatenate.
+- `workloads` are keyed by `spiffe_id` and `services` by `(name, namespace)`.
+  Entries with different keys concatenate. An entry repeated identically in
+  several fragments is kept once. Two different entries with one key are an
+  error that names both fragments, so declare each service or workload in one
+  fragment.
+- Every other list field (`peer_authentications`,
+  `virtual_service_http_routes`, ...) concatenates.
 - Singleton fields (`istio_root_namespace`, `trust_bundles`, `multi_cluster`,
   `outbound_traffic_policy`) may be set by one fragment, or by several that
   agree. A conflict is an error.
