@@ -78,6 +78,8 @@ Commands, global flags and the per-command exit codes are documented once in
   refusals are 1, not 2. `review` stays 0 on offline apply blockers unless
   `--fail-on-blockers` / `GITFORGEOPS_REVIEW_FAIL_ON_BLOCKERS=true`; `plan`
   exits 1 on them, on invalid backup namespaces and on live ownership conflicts.
+  `apply` without `--auto-approve` exits 0 after its preview (always in api
+  mode; in file mode only while a slot needs allocation, otherwise it writes).
 - `tests/unit/exit_code_matrix_tests.rs` pins the exit codes per command
   against the real binary. Usage errors exit 1, never clap's default 2, so a
   mistyped `diff --exit-on-drift` flag cannot read as drift.
@@ -403,7 +405,10 @@ deletes in reverse).
   read is not sent (counted as already gone).
 - **Pure-add namespace** → transactional `POST /batch` (create-only,
   all-or-nothing, chunked under the 1 MiB `BATCH_MAX_BODY_BYTES` cap), falling
-  back to per-resource creates on 501.
+  back to per-resource creates on 501. A namespace that adds a Consumer with a
+  plaintext `basicauth` password uses per-resource creates instead
+  (`batch_has_plaintext_basicauth`): the password binding needs that write's
+  `updated_at`, and a batch answers only with counts.
 - New proxies and their new scoped plugins need one create transaction by
   default, even in mixed namespaces. A create group whose proxy depends on a
   PluginConfig whose write already failed is withheld and reported by name
@@ -481,8 +486,11 @@ namespace payload is built before the first mutation.
   preserves concurrent updates.
 - `--confirm-api-spec-deletion` is the only way to drop the spec graph. Trust
   bundles always survive.
-- Refused before mutation: a spec graph that cannot be proven complete, a
-  repo/spec ID conflict, cached data, or an unfamiliar top-level backup section.
+- Refused before any namespace is changed: a backup that fails validation
+  (cached data, an unfamiliar top-level section, a foreign-namespace row), or a
+  spec graph that must be carried but cannot be proven complete. A repo/spec ID
+  conflict or an unmodeled live field blocks its own namespace only; the graph
+  of a conflicting namespace is not checked.
 - The original `GET /backup?conditional=true` supplies every row, four exact
   row-token maps and a namespace token from one primary transaction. Restore
   carries that original namespace `If-Match`, including empty namespaces and
@@ -823,7 +831,10 @@ Fences on the reviewer-free environment:
   `GITFORGEOPS_STATE_APP_PRIVATE_KEY`, `FERRUM_GH_PROVISIONER_TOKEN`,
   `SETTINGS_AUDIT_TOKEN`, `FERRUM_ADMIN_JWT_SECRET` or `FERRUM_CREDS_BUNDLE[_N]`
   (names only, never values), requires `FERRUM_ADMIN_JWT_VIEWER_SECRET`,
-  and requires its base environment to exist.
+  and requires its base environment to exist. The reviewer waiver, this fence
+  and the coverage check below apply only while the base sets
+  `monitoring.unattended: true`; without it `<env>-monitor` is audited as a
+  deployment environment (`is_monitoring_environment`).
 - `check_supply_chain.py` rejects a
   `drift-check.yml` that binds any of those, lacks the exact step-local viewer
   key and issuer/audience/TTL bindings, holds a write permission, omits the
@@ -1068,9 +1079,10 @@ mode, or exit 5 because `SmokeConfig::declared_checks` finds nothing for the
 env) does not. The verify step maps exit 5 to a green step with
 `result=skipped`; a green step without `result=passed` records `failure`.
 
-`apply` with `FERRUM_CREDS_JSON_OUTPUT_FILE` clears that path first and writes
-`per_shard` there only on completion (`secrets::write_bundle_handoff`: wrapper
-shape, 0600, temp + fsync + rename, regular files only, never the input path).
+`apply` with `FERRUM_CREDS_JSON_OUTPUT_FILE` clears that path as soon as
+the environment is resolved, and writes `per_shard` there only on completion
+(`secrets::write_bundle_handoff`: wrapper shape, 0600, temp + fsync + rename,
+regular files only, never the input path).
 The verify step points `FERRUM_CREDS_JSON_FILE` at it and fails if it is
 missing, so a slot allocated by the same apply resolves.
 
@@ -1646,7 +1658,7 @@ misconfigured?" without provisioning anything.
    (`GithubContext::from_lookup`).
 
 Scopes are trust boundaries: `local` (no credential), `github`
-(administration-read token), `gateway` (that environment's deployment
+(settings-audit read token), `gateway` (that environment's deployment
 credentials, reads only). Default `local,github`; gateway is opt-in. Credentials
 are reported by presence only (`Check::secret_presence` says presence is not
 correctness). A 401 remediation prints the four JWT claim settings to compare.
@@ -2104,10 +2116,11 @@ Invariants:
 - Every local read/write (`read_local`/`write_local`/`remove_local`) walks one
   component at a time with `O_NOFOLLOW` relative to the parent directory
   descriptor. A symlink or special file at or above a managed path (or at
-  `baseline.json`) fails the run before any write. Non-normalized paths and
-  non-regular upstream entries (mode `120000`, gitlinks) are refused. Writes are
-  temp-file + rename, so a hard-linked destination is replaced, not written
-  through.
+  `baseline.json`) fails the run before any write, except that
+  `detect-baseline` counts a symlinked managed file as a difference.
+  Non-normalized paths and non-regular upstream entries (mode `120000`,
+  gitlinks) are refused. Writes are temp-file + rename, so a hard-linked
+  destination is replaced, not written through.
 - The upstream copy is a bare repo fetched with `+refs/heads/*:refs/heads/*` plus
   tags, with `gc.auto=0`, `maintenance.auto=false`, `core.fsmonitor=false`.
 - `POST_ADOPTION_CHECKS` is printed by `apply` and asserted against
@@ -2226,6 +2239,12 @@ Variables, defaults and meanings are documented in
 
 - Absent or blank values use defaults; any present invalid enum, boolean or
   integer fails before loading resources or credentials.
+- A GitHub variable or secret reaches the CLI only when the workflow step binds
+  it. `FERRUM_ALLOW_UNKNOWN_FIELDS`, the gateway timeouts and retries and the
+  GitHub timeouts are bound from `vars.*` in each step that reads them
+  (`OptionalSettingBindingTests`). `validate-pr.yml` binds none yet: the checker
+  accepts the `FERRUM_ALLOW_UNKNOWN_FIELDS` binding there
+  (`VALIDATE_PR_BOUND_JOBS`), so it can land once that checker is on `main`.
 - `FERRUM_GATEWAY_URL` schemes other than `https://` (or `http://` with
   `FERRUM_ALLOW_INSECURE_HTTP=true`) and embedded `user:password@` are refused
   in `load_env_config`, before any client exists.

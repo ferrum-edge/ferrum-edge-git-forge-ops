@@ -22,7 +22,10 @@
 # `ferrum-edge validate -m mesh` on the document instead.
 #
 # Merge rules across fragments:
-#   * list fields (workloads, services, peer_authentications, ...) concatenate
+#   * workloads are keyed by `spiffe_id` and services by `(name, namespace)`:
+#     identical repeats are kept once, and two different entries with one key
+#     are an error; entries that lack a key field are all kept, unchecked
+#   * every other list field (peer_authentications, ...) concatenates
 #   * singleton fields (istio_root_namespace, trust_bundles, multi_cluster,
 #     outbound_traffic_policy) must be set by at most one fragment, or by
 #     several fragments agreeing on the same value

@@ -105,11 +105,11 @@ The `provisioned-by` label the suite stamps (`ferrum-nexus`, `ferrum-foundry`,
 …) is attribution, not ownership, so it does not exempt a row from pruning.
 GitForgeOps does show it. When a `DELETE` would remove a row whose live
 `provisioned-by` label names a tool other than GitForgeOps, `diff`, `plan` and
-the interactive apply preview append `[provisioned-by: <tool>]` to that line
-and print a warning that counts the rows per tool. PR review adds the label to
-each such row it shows in the Changes table (the table lists at most 100
-changes, and size trimming can drop more) and the warning, which counts every
-such deletion, to the environment banner. In
+the [apply preview](reference.md#apply-preview) append
+`[provisioned-by: <tool>]` to that line and print a warning that counts the rows
+per tool. PR review adds the label to each such row it shows in the Changes
+table (the table lists at most 100 changes, and size trimming can drop more) and
+the warning, which counts every such deletion, to the environment banner. In
 `--format json`, `diff` and `plan` report the same warning as
 `foreign_provisioned_deletion_notice` and the per-tool counts as
 `foreign_provisioned_deletions`, an array of
@@ -420,8 +420,20 @@ Two sections are always left out of the body:
   section makes the gateway answer 409 if live specs exist.
 - **`gateway_trust_bundles`.** An absent section leaves trust as it is.
 
-`--confirm-api-spec-deletion` is the only way to drop the spec graph. An
-incomplete graph (a spec with no tagged rows, a tagged row whose spec is
-missing, a cross-namespace row), a cached backup, a repository/spec id
-collision, or an unknown top-level backup section fails before any namespace is
-changed.
+`--confirm-api-spec-deletion` is the only way to drop the spec graph.
+
+### What stops a `full_replace`
+
+Apply reads and checks every namespace before the first restore. Two problems
+block only their own namespace; the others are still replaced, and the run exits
+non-zero:
+
+- a repository/spec id collision, as under **Never modified** above;
+- a [live field this build does not model](resources.md#apply-refuses-to-drop-live-only-fields).
+
+Any other failure in this step stops the whole run, and no namespace is changed.
+Examples are a backup that is cached, has an unknown top-level section or holds
+a row of another namespace, even in a namespace with a collision. An incomplete
+spec graph (a spec with no tagged rows, a tagged row whose spec is missing) stops
+the run only where apply has to carry the graph: not in a namespace that a
+collision blocks, and not with `--confirm-api-spec-deletion`.

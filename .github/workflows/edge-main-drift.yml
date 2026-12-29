@@ -204,6 +204,9 @@ jobs:
         continue-on-error: true
         env:
           FERRUM_EDGE_BINARY_PATH: ${{ steps.edge.outputs.binary }}
+          # No GitHub Environment is bound here, so only a repository or
+          # organization variable reaches this step.
+          FERRUM_ALLOW_UNKNOWN_FIELDS: ${{ vars.FERRUM_ALLOW_UNKNOWN_FIELDS }}
         run: |
           set -euo pipefail
           envs=$(gitforgeops envs --format json | jq -c .)

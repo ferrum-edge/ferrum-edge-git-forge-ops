@@ -268,6 +268,8 @@ isolate_opencode_provider() {
   unset OPENCODE_API_KEY
   unset OPENCODE_AUTH_CONTENT
   export OPENCODE_DISABLE_PROJECT_CONFIG=1
+  # No skills from the worktree's .claude or .agents directories either.
+  export OPENCODE_DISABLE_EXTERNAL_SKILLS=1
 }
 
 # require_opencode_run_pure <opencode-bin>
@@ -316,15 +318,16 @@ OPENCODE_PROBE_TIMEOUT_TENTHS=100
 
 # run_opencode_probe <command> [args...]
 # Runs a short probe the way run_dispatch_child runs a worker (own process
-# group, no stdin, no lock descriptor), capturing its output in
-# opencode_probe_output. A probe still running at the deadline is killed with
-# its whole process group and reported as status 124.
+# group, no stdin, no lock descriptor), but from / so that it never starts in a
+# checkout, capturing its output in opencode_probe_output. A probe still running
+# at the deadline is killed with its whole process group and reported as status
+# 124.
 run_opencode_probe() {
   local probe ticks=0 status
   remove_opencode_probe_output
   opencode_probe_output=$(mktemp "${TMPDIR:-/tmp}/gitforgeops-opencode-probe.XXXXXX") || return 2
   set -m
-  "$@" > "$opencode_probe_output" 2>&1 < /dev/null 9>&- &
+  (cd / && exec "$@") > "$opencode_probe_output" 2>&1 < /dev/null 9>&- &
   probe=$!
   set +m
   dispatch_child=$probe

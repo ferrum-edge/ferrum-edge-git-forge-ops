@@ -53,9 +53,15 @@ Non-negotiables:
   `com.conductor.app` is refused — Conductor's bundle lags the standalone release.
 - The launcher clears inherited API-key, token, base-URL, Bedrock, Vertex, and model overrides,
   and runs `claude -p --model 'claude-opus-5-6[1m]' --effort <effort> --setting-sources ''
-  --permission-mode bypassPermissions`. Ignoring settings also stops automatic loading of
-  `CLAUDE.md` and `.claude/rules` in the worker, so the briefs tell it to read them explicitly.
+  --strict-mcp-config --permission-mode bypassPermissions`. Ignoring settings also stops automatic
+  loading of `CLAUDE.md` and `.claude/rules` in the worker, so the briefs tell it to read them
+  explicitly.
   Worktree isolation prevents git collisions; it is not a host sandbox.
+- The launcher exits 2 when the worktree adds or changes agent configuration (`.agents/`,
+  `.claude/`, `.mcp.json` and similar) compared with the commit where it left the default branch.
+  Read the listed files, and pass `--allow-agent-config-changes` only for a branch you wrote
+  yourself or have fully reviewed; see "Keep worktree configuration out" in
+  `.agents/skills/opus-agents/SKILL.md`.
 - Run each dispatch as a **background task** (`run_in_background`); prefer one task per agent.
   Never use `killall claude` or `pkill claude`; the user may have unrelated Claude sessions.
 - **Parallel cap: 7** unless the user sets a lower limit.

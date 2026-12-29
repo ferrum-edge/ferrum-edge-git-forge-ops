@@ -100,11 +100,13 @@ the privileged boundary.
 
 ## Overlays
 
-Overlay object fields deep-merge onto the resource with the same `kind` and
-`spec.id`. Arrays replace by default, so an environment can narrow lists such
-as `allowed_methods`, `hosts`, `allowed_ws_origins` or `acl_groups`. The
-exceptions merge by item identity; a same-named array on any other kind
-(for example an unknown passthrough field) replaces like every other array:
+Overlay object fields deep-merge onto the resource with the same `kind`,
+namespace and `spec.id`. A mesh fragment has no `spec.id`: it matches by its
+top-level `id`, or else its file stem, in the same namespace directory. Arrays
+replace by default, so an environment can narrow lists such as
+`allowed_methods`, `hosts`, `allowed_ws_origins` or `acl_groups`. The exceptions
+merge by item identity; a same-named array on any other kind (for example an
+unknown passthrough field) replaces like every other array:
 
 | List | Merged by |
 |---|---|
@@ -117,6 +119,15 @@ An overlay that names the other variant replaces the base's backoff (including
 the default `fixed: {delay_ms: 100}` of a base that sets only other retry
 fields); one that names the base's own variant deep-merges into it, so it can
 change a single delay. Naming both variants is an error.
+
+An overlay only patches. A file that matches no resource under `resources/`
+(same kind, namespace and id) is an error, so an overlay cannot add a resource.
+Mesh fragments follow the same rule. Every resource under `resources/` belongs
+to each environment that covers its namespace. To give a resource to one
+environment only, put it in a namespace of its own, and set `namespace_filter`
+in `.gitforgeops/config.yaml` so that no other environment covers that
+namespace. A `PluginConfig` can also stay in the shared namespace with
+`enabled: false`, and one overlay can set `enabled: true`.
 
 ## Plugin configs and proxy associations
 
@@ -194,8 +205,12 @@ A gateway release that adds a field is unusable until GitForgeOps models it.
 `FERRUM_ALLOW_UNKNOWN_FIELDS=true` unblocks that for **top-level** `spec`
 fields on `Proxy`, `Upstream`, `Consumer` and `PluginConfig`: they are kept
 verbatim through overlays, `export`, `diff` and `apply`, and each affected file
-gets a `Warning:` on stderr. Limits:
+gets a `Warning:` on stderr. In CI, set it as a variable of the GitHub
+Environment; see
+[GitHub Actions variables](reference.md#github-actions-variables). Limits:
 
+- **The pull request check does not read it.** `validate-pr.yml` still fails on
+  an unknown field, whatever the variable says.
 - **Nested unknown fields stay fatal** with or without the flag.
 - **The flag is for version skew.** Upgrade GitForgeOps when a release catches
   up.
@@ -239,8 +254,9 @@ Rows that count are incremental updates, pending-create ownership assertions,
 shared-mode adoption claims, and every row of a `full_replace` body. A row that
 already matches and needs no claim is not written, so it does not block.
 Refused namespaces get no credential allocation; other namespaces still
-reconcile and the run exits non-zero. The interactive preview lists each
-refused namespace with its reason.
+reconcile and the run exits non-zero. The
+[apply preview](reference.md#apply-preview) lists each refused namespace with
+its reason.
 
 Fix it by upgrading GitForgeOps, removing the field on the gateway, or, for a
 top-level field, declaring it under `FERRUM_ALLOW_UNKNOWN_FIELDS=true`. Do not
@@ -396,8 +412,15 @@ different service.
 
 All fragments merge into **one** document:
 
-- List fields (`workloads`, `services`, `peer_authentications`,
-  `virtual_service_http_routes`, ...) concatenate.
+- `workloads` are keyed by `spiffe_id` and `services` by `(name, namespace)`.
+  Entries with different keys concatenate. An entry repeated identically in
+  several fragments is kept once. Two different entries with one key are an
+  error that names both fragments, so declare each service or workload in one
+  fragment. An entry that lacks a key field, such as a service without
+  `namespace` or a workload without `spiffe_id`, is not compared: every copy is
+  kept, and differences are not reported.
+- Every other list field (`peer_authentications`,
+  `virtual_service_http_routes`, ...) concatenates.
 - Singleton fields (`istio_root_namespace`, `trust_bundles`, `multi_cluster`,
   `outbound_traffic_policy`) may be set by one fragment, or by several that
   agree. A conflict is an error.

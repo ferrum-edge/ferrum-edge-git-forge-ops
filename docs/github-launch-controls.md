@@ -67,9 +67,9 @@ and names each in its evidence output:
 - the [successful-run coverage](#gateway-monitoring-coverage-is-audited-not-assumed)
   of unattended drift monitoring (§5).
 
-Everything else stays enforced, including every environment that *is* listed:
-it still gets the environment protection audit and, for an `<env>-monitor`
-environment, the secret-name audit.
+Everything else stays enforced, including the environment protection audit of
+every environment that *is* listed. An `<env>-monitor` environment gets no
+reviewer waiver on a template, because the audit reads no opt-in there.
 A deployment repository must leave the variable unset. The bootstrap script
 sets it back to `false` if it finds it set there.
 
@@ -284,12 +284,9 @@ unless the organization ruleset in section 2a lists it) to
 [section 4](#4-restrict-github-actions)). It landed in three steps:
 
 1. **Expand (merged).** `supply-chain-policy.yml` is on `main`.
-   `bootstrap_repo_settings.py` writes both contexts. `audit_settings.py`
-   still requires `security-supply-chain-policy` and reports a missing
-   `trusted-supply-chain-policy` as a `WARN`, not a failure. It does fail
-   while `state-guard-reject-state-edits` is not bound to the GitHub Actions
-   app. The release gate requires a reported `trusted-supply-chain-policy`
-   result to pass.
+   Until step 3 merged, `bootstrap_repo_settings.py` wrote both contexts, and
+   `audit_settings.py` only warned about a missing
+   `trusted-supply-chain-policy`.
 2. **Ruleset switch (operator).** Add `trusted-supply-chain-policy` to the
    `main` ruleset and bind the required contexts to GitHub Actions, as
    described below.
@@ -350,14 +347,12 @@ Take step 2 after step 1 has merged, as an administrator:
              | .parameters.required_status_checks[] | "\(.context) \(.integration_id)"'
    ```
 
-   Then dispatch `GitHub Settings Audit` from `main`. The
-   `trusted-supply-chain-policy` warning must be gone. The audit fails if
-   `state-guard-reject-state-edits`, or `trusted-supply-chain-policy` once
-   required, is required from any source other
-   than GitHub Actions, and warns for each other context that is not yet
-   bound. The scheduled audit therefore goes
-   red as soon as step 1 merges, until this step binds
-   `state-guard-reject-state-edits`.
+   Then dispatch `GitHub Settings Audit` from `main`. The audit fails if one
+   of the five contexts is missing, or if `state-guard-reject-state-edits` or
+   `trusted-supply-chain-policy` is required from any source other than GitHub
+   Actions, and warns for each other context that is not yet bound. The
+   scheduled audit therefore stays red until this step adds
+   `trusted-supply-chain-policy` and binds both.
 5. Pull requests whose branch predates the merge do not carry
    `supply-chain-policy.yml`, so the new check **fails** on them ("must remain
    a regular file"). Re-running it does not help: update the branch from
@@ -534,12 +529,14 @@ review.
 
 **Delete every GitHub Environment that `.gitforgeops/config.yaml` does not
 declare**, including the `default` environment GitHub creates on some
-repositories. Two exceptions: `settings-audit` (§5) and any `<env>-monitor`
-environment created for unattended drift monitoring (§3.1). The settings audit
-lists every environment through `GET /repos/{repo}/environments` and holds each
-one to the rules below, so one forgotten unprotected environment keeps the
-audit red. An unused environment is also a place to store credentials that no
-workflow guard covers.
+repositories. Three exceptions: `settings-audit` (§5), `<env>-monitor` while
+`<env>` sets `monitoring.unattended: true` (§3.1), and `release` while release
+publishing is enabled (§2), because it holds the registry credentials. Before
+you create that configuration file, also keep the environments you named with
+`--environment`. The settings audit lists every environment through
+`GET /repos/{repo}/environments` and holds each one to the rules below, so one
+forgotten unprotected environment keeps the audit red. An unused environment is
+also a place to store credentials that no workflow guard covers.
 
 `settings-audit` is exempt from the reviewer and self-review rules only,
 because it deploys nothing. A reviewer there would park every scheduled audit
@@ -640,7 +637,8 @@ read material a comparison needs.
 because no human stands in front of it:
 
 - `audit_settings.py` waives the reviewer rule only for `<env>-monitor` where
-  `<env>` is itself a listed environment, and only while it holds none of
+  `<env>` is itself a listed environment and sets `monitoring.unattended: true`
+  in `.gitforgeops/config.yaml`, and only while it holds none of
   `GITFORGEOPS_STATE_APP_PRIVATE_KEY`, `FERRUM_GH_PROVISIONER_TOKEN`,
   `SETTINGS_AUDIT_TOKEN`, `FERRUM_ADMIN_JWT_SECRET` or `FERRUM_CREDS_BUNDLE[_N]`.
   It requires the viewer key name `FERRUM_ADMIN_JWT_VIEWER_SECRET`, checks secret
@@ -669,6 +667,12 @@ namespace restrictions still apply. The workflow does not pass
 baselines. A comparison with no drift but unverified secrets exits `6` and is
 reported as `In sync, secrets unverified`: a warning, never "in sync", and not
 a failure. Explicit CLI acceptance retains its documented limits.
+
+**Turning it off.** When you remove `monitoring.unattended: true`, delete the
+`<env>-monitor` GitHub Environment as well. The bootstrap script does not delete
+it, and without the opt-in the settings audit holds it to the rules of a
+deployment environment, so the audit fails because it has no reviewer. The
+nightly check then binds `<env>` again and needs the viewer key there.
 
 **Provisioning.** A repository administrator provisions the gateway's viewer
 key as `FERRUM_ADMIN_JWT_VIEWER_SECRET` in every environment the drift matrix
@@ -715,7 +719,10 @@ embedded `user:password@` credentials are always refused.
 Two development-only switches exist. **Both are refused under `GITHUB_ACTIONS`
 unless the gateway host is loopback** (`localhost`, `127.0.0.0/8`, `::1`):
 
-- `FERRUM_ALLOW_INSECURE_HTTP=true` allows a cleartext `http://` gateway.
+- `FERRUM_ALLOW_INSECURE_HTTP=true` allows a cleartext `http://` gateway, but
+  only at a literal loopback IP (`127.0.0.0/8`, `::1`). The admin client
+  refuses `http://localhost` and every remote `http://` host, in Actions and
+  elsewhere; see [Transport security](reference.md#transport-security).
 - `FERRUM_TLS_NO_VERIFY=true` keeps TLS but accepts any certificate, so an
   interceptor looks the same as the gateway.
 
@@ -989,12 +996,10 @@ What the checker enforces for this check:
   protected-branch checker run under `python3 -I`, so it is the opt-in's only
   legitimate user, and it sets it on its candidate checkout: without it every
   fork pull request fails that required check at checkout. The checker admits the
-  input only on those two candidate checkouts, with exactly the reviewed
-  `repository`, `ref`, `path` and `persist-credentials: false`
-  (`unsafe_pr_checkout_violations`), in every workflow and local action. It
-  landed checker-first: the checker learned the opt-in, then a second pull
-  request added it to both workflows, and the pinned shape of
-  `supply-chain-policy.yml` now requires it.
+  input only on that one candidate checkout, with exactly the reviewed
+  `repository`, `ref`, `path` and `persist-credentials: false`, and refuses it
+  in every other workflow and local action (`unsafe_pr_checkout_violations`).
+  The pinned shape of `supply-chain-policy.yml` requires it there.
 - **The tree it reads.** Before reading anything, it walks the whole candidate
   without following links. It follows each relative link target component by
   component from the link's directory, and refuses any symlink that is
@@ -1156,16 +1161,25 @@ protection is what stops a gateway JWT secret from reaching a commit at all.
 To set them by hand, use Settings → Advanced Security and Settings → Code
 security.
 
+The script does not turn on **code scanning**, which `code-scanning.yml` reports
+to. It is free on public repositories; a private or internal one needs a GitHub
+Code Security license
+([GitHub plan requirements](../README.md#github-plan-requirements)).
+
 ## 5. Enable settings-drift monitoring
 
 Create a GitHub Environment named **`settings-audit`** with a custom deployment
 branch policy that admits only the exact default branch (`main`), not the
 "protected branches" option (§3), and **no required reviewer**. Create a
-fine-grained PAT or read-only GitHub App token with **Administration: read**
-(plus **Secrets: read** and **Environments: read** where release publishing is
-enabled: the first lists repository and organization secret names, the second
-the `release` environment's secret names), and store it as a secret *of that
-environment*:
+fine-grained PAT or read-only GitHub App token with these permissions, and store
+it as a secret *of that environment*:
+
+| Permission | When | What the audit reads with it |
+| --- | --- | --- |
+| **Administration: read** | always | the repository's Actions permissions |
+| **Environments: read** | always | the secret names of `settings-audit`, of each audited `<env>-monitor` environment and, where release publishing is enabled, of `release` |
+| **Actions: read** | on a private or internal repository | the environments, their reviewers and branch policies, and the runs of `drift-check.yml`; GitHub serves these on a public repository without the permission |
+| **Secrets: read** | where release publishing is enabled | repository and organization secret names |
 
 ```bash
 gh secret set SETTINGS_AUDIT_TOKEN --repo owner/repo --env settings-audit
@@ -1208,14 +1222,11 @@ preflight refuses it as a dispatch input.
   `DOCKERHUB_*` and `CARGO_REGISTRY_TOKEN` secrets (and, upstream, does hold
   `CARGO_REGISTRY_TOKEN`), and that no such secret is a repository or
   organization secret (section 2). A secret listing that cannot be read in
-  full fails the audit. Listing secret names needs
-  **Secrets: read** (repository and organization secrets) and
-  **Environments: read** (the `release` environment's secrets) on the audit
-  token there; values are never read;
+  full fails the audit. Listing repository and organization secret names needs
+  **Secrets: read** on the audit token there; values are never read;
 - every environment's reviewer, self-review and branch policy (exactly the
   default branch, plus `v*` tags for `release`);
-- gateway monitoring coverage, once any environment opts into unattended drift
-  monitoring (below).
+- gateway monitoring coverage, where it applies (below).
 
 It runs weekly and on `workflow_dispatch`. GitHub silently disables scheduled
 workflows after 60 days without repository activity, and a stopped audit looks
@@ -1236,8 +1247,8 @@ when it is older than `--monitoring-max-age-hours` (default 48: two nightly
 periods, enough slack for one missed run). An unreadable run history fails
 closed.
 
-This check applies only once at least one `<env>-monitor` environment exists.
-Until then the audit reports:
+This check applies only once some `<env>` sets `monitoring.unattended: true` and
+both `<env>` and `<env>-monitor` exist on GitHub. Until then the audit reports:
 
 ```
 PASS: drift monitoring is approval-gated: no environment declares
@@ -1249,10 +1260,11 @@ That line states what is *not* covered; it is not a green tick for monitoring.
 
 ### Running the audit locally
 
-You can run the same audit without exposing the token to Actions:
+You can run the same audit without exposing the token to Actions. The token
+needs the [same permissions](#5-enable-settings-drift-monitoring):
 
 ```bash
-GH_TOKEN=<administration-read-token> python3 .github/scripts/audit_settings.py \
+GH_TOKEN=<settings-audit-token> python3 .github/scripts/audit_settings.py \
   --repo owner/repo \
   --branch main \
   --state-writer-app-id 123456 \
@@ -1265,9 +1277,9 @@ GH_TOKEN=<administration-read-token> python3 .github/scripts/audit_settings.py \
 
 `--required-check` may be omitted; those five contexts are the default.
 `--branch` may be omitted too: the audit then reads the repository's default
-branch from its metadata, the same value `settings-audit.yml` passes. Until
-the [ruleset switch](#switching-the-supply-chain-policy-check), a ruleset
-without `trusted-supply-chain-policy` is reported as a `WARN`, not a failure.
+branch from its metadata, the same value `settings-audit.yml` passes. A `main`
+ruleset that lacks `trusted-supply-chain-policy` fails the audit; see
+[the ruleset switch](#switching-the-supply-chain-policy-check).
 On a template repository, pass `--template-repo` instead of
 `--state-writer-app-id` (one of the two is required).
 

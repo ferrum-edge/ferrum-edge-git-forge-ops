@@ -278,6 +278,17 @@ fn cases() -> Vec<Case> {
         )
         .live(drifted),
         Case::new(
+            "apply without --auto-approve only previews",
+            &["apply"],
+            0,
+            Stdout,
+            &[
+                "MODIFY Proxy app",
+                "Nothing was applied. Use --auto-approve to apply.",
+            ],
+        )
+        .live(drifted),
+        Case::new(
             "doctor --scope local on a ready tree",
             &["doctor", "--scope", "local"],
             0,
@@ -804,6 +815,66 @@ fn every_documented_exit_code_is_returned_by_the_command_that_documents_it() {
     assert!(failures.is_empty(), "{}", failures.join("\n=====\n"));
     // Every row of the documented table has at least one witness.
     assert_eq!(reached, (0..=6).collect::<BTreeSet<i32>>());
+}
+
+/// Runs an `apply` preview with `extra` settings while the credential handoff of
+/// an earlier run exists. Returns the output and whether the handoff is left.
+fn preview_with_an_old_handoff(extra: &[(&str, &str)]) -> (std::process::Output, bool) {
+    let scratch = TempDir::new().expect("scratch tempdir");
+    let validator = executable(scratch.path(), "validator-accepts", VALIDATOR_ACCEPTS);
+    let handoff = scratch.path().join("applied.json");
+    std::fs::write(&handoff, "{}").expect("write handoff");
+    let repo = TempDir::new().expect("repository tempdir");
+    write_tree(repo.path(), Tree::Proxy);
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gitforgeops"));
+    command
+        .arg("apply")
+        .current_dir(repo.path())
+        .env_clear()
+        .env("HOME", scratch.path())
+        .env("LLVM_PROFILE_FILE", scratch.path().join("%m_%p.profraw"))
+        .env("FERRUM_EDGE_BINARY_PATH", &validator)
+        .env("FERRUM_CREDS_JSON_OUTPUT_FILE", &handoff)
+        .envs(live_env(Live::Backup {
+            port: 9999,
+            cached: false,
+        }))
+        .envs(extra.iter().copied());
+    if let Ok(path) = std::env::var("PATH") {
+        command.env("PATH", path);
+    }
+    let output = command.output().expect("run gitforgeops");
+    (output, handoff.exists())
+}
+
+/// The one thing a preview does remove, as `apply --help` says: an old handoff
+/// must not pass for the credentials of a later run.
+#[test]
+fn an_apply_preview_removes_the_credential_handoff_of_an_earlier_run() {
+    let (output, handoff_left) = preview_with_an_old_handoff(&[]);
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(stdout.contains("Nothing was applied."), "{stdout}");
+    assert!(!handoff_left);
+}
+
+/// The documented boundary: the handoff goes as soon as the environment is
+/// resolved, so only an error before that leaves it.
+#[test]
+fn only_an_error_before_the_environment_is_resolved_leaves_the_old_handoff() {
+    for (name, value, left) in [
+        ("FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS", "0", true),
+        ("GITFORGEOPS_ACTOR", " ", false),
+    ] {
+        let (output, handoff_left) = preview_with_an_old_handoff(&[(name, value)]);
+
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
+        assert!(stderr.contains(name), "{name}: {stderr}");
+        assert_eq!(handoff_left, left, "{name}: {stderr}");
+    }
 }
 
 /// The documented table names these numbers; the constants are what `main`

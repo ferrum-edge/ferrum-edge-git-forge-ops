@@ -38,6 +38,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from audit_settings import (  # noqa: E402  (the path bootstrap above must run first)
     ALLOWED_ACTION_PATTERNS,
+    AUDIT_TOKEN_PERMISSIONS,
     CRATES_IO_SECRET,
     DEFAULT_CONFIG_PATH,
     ENVIRONMENT_NAME_PATTERN,
@@ -94,7 +95,7 @@ OVERRIDE_LABELS = (
 # environment, whose branch policy admits only the protected default branch.
 AUDIT_TOKEN_SECRET = (
     "SETTINGS_AUDIT_TOKEN",
-    "fine-grained PAT or App token with Administration: read",
+    f"fine-grained PAT or App token with {AUDIT_TOKEN_PERMISSIONS}",
 )
 # Registry push credentials for `release.yml`'s docker job. Secrets of the
 # `release` environment, never of the repository or organization: those are
@@ -119,8 +120,10 @@ ENVIRONMENT_SECRETS = (
         "FERRUM_GH_PROVISIONER_TOKEN",
         "required only for the credential broker (allocate/rotate)",
     ),
-    # Optional to configure, mandatory to match: every admin-API workflow binds
-    # these four, and an unset secret means "use the default", not "empty".
+    # Optional to configure, mandatory to match: every workflow that signs with
+    # the admin key binds these four, and an unset secret means "use the
+    # default", not "empty". `drift-check.yml` signs with the viewer key, whose
+    # role is always `viewer`, so it binds the other three.
     (
         "FERRUM_ADMIN_JWT_ISSUER",
         "optional; default ferrum-edge, must equal the gateway's issuer",
@@ -1481,8 +1484,7 @@ def secret_remainder(
             "environment's policy keeps the push token on the default branch and "
             "release tags. Delete any DOCKERHUB_* repository secret (gh secret "
             f"delete NAME --repo {repo}) and rotate a token that was ever one. "
-            "The settings audit token also needs Secrets: read and Environments: "
-            "read to check this."
+            "The settings audit token also needs Secrets: read to check this."
         )
     if template_repo:
         lines.append(

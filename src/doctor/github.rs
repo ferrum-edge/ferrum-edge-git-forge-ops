@@ -18,6 +18,11 @@ use super::{Check, Scope, Status};
 
 const AUDITOR: &str = ".github/scripts/audit_settings.py";
 const BUNDLED_AUDITOR: &str = include_str!("../../.github/scripts/audit_settings.py");
+/// Every permission the audit token can need, for a missing and for a refused
+/// token. The same text as `AUDIT_TOKEN_PERMISSIONS` in the auditor.
+const TOKEN_PERMISSIONS: &str = "Administration: read and Environments: read for this \
+     repository, plus Actions: read when it is private or internal and Secrets: read where \
+     release.yml publishes (the upstream repository, or GITFORGEOPS_RELEASE_ENABLED=true)";
 /// The only parent variables the auditor inherits besides `GH_TOKEN`: what
 /// `python3` and `gh` need to be found and to reach GitHub. Gateway, broker and
 /// credential-bundle secrets, and anything else in doctor's environment, stay
@@ -143,11 +148,11 @@ pub fn run(root: &Path, context: &GithubContext) -> Vec<Check> {
              protections, App bypass, labels, required checks and secret-name \
              metadata were not inspected",
         )
-        .remedy(
-            "Export GH_TOKEN=$(gh auth token) (or a fine-grained token with \
-             Administration: read) and re-run. This is reported as unknown rather \
-             than passed on purpose.",
-        )];
+        .remedy(format!(
+            "Export GH_TOKEN=$(gh auth token), or a fine-grained token with \
+                 {TOKEN_PERMISSIONS}, and re-run. This is reported as unknown rather \
+                 than passed on purpose."
+        ))];
     }
 
     if !context.template_repo && context.state_writer_app_id.is_none() {
@@ -284,21 +289,21 @@ pub fn audit_checks(success: bool, stdout: &str, stderr: &str) -> Vec<Check> {
         // The auditor exits non-zero for two different reasons, and
         // collapsing them is the mistake this whole scope is built to
         // avoid. Violations are a finding about the repository; an
-        // API error, a token without Administration: read, or a
+        // API error, a token without a needed permission, or a
         // missing App id means the audit *did not happen*. Reporting
         // the second as a failed control would be inventing a result,
         // and reporting it as a pass would be worse.
         let reason = failure_line(stderr);
         let remedy = if reason.is_some_and(looks_like_token_failure) {
-            "This is not a finding about the repository — the audit did not \
-             run. Check that GH_TOKEN carries Administration: read for this \
-             repository, plus Secrets: read and Environments: read where \
-             release.yml publishes (the upstream repository, or \
-             GITFORGEOPS_RELEASE_ENABLED=true), then re-run."
+            format!(
+                "This is not a finding about the repository — the audit did not \
+                 run. Check that GH_TOKEN carries {TOKEN_PERMISSIONS}, then re-run."
+            )
         } else {
             "This is not a finding about the repository — the audit did not \
              run. The auditor's own message is above; fix that input or the \
              local Python environment, then re-run."
+                .to_string()
         };
         Check::new(
             "settings-audit",

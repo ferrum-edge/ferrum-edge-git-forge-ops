@@ -36,6 +36,10 @@ overrides:
 - `error` **blocks `apply`** (and makes `plan` exit non-zero) until the
   violation is fixed or overridden.
 - `warning` and `info` appear in PR review; apply proceeds.
+- A rule without `severity` uses `warning`, so its violations do not block
+  `apply`. Set `severity: error` on every rule whose violations must.
+- A finding of kind `PolicyConfig` names the rule, not a resource. It does not
+  use the configured severity and can block `apply`.
 - Each violation names the rule, the resource, the current value and a fix.
 - An enabled `backend_scheme`, `allowed_proxy_plugins` or
   `require_ai_guardrails` rule with an empty or blank list is a blocking
@@ -210,7 +214,9 @@ gateway: an omitted action defaults to the plugin `mode`, then
 `rule_overrides.<id>.action` and `rule_modes.<id>` replace it; a rule that ends
 up `disabled`, or above `paranoia_level` without `rule_modes.<id>: enforce`,
 does not count. Optional `min_paranoia_level` (the gateway accepts 1–4,
-default 1). The security audit runs the same check.
+default 1). The [security audit](#security-audit) blocks `apply` on a WAF whose
+effective `mode` is not `enforce` or that has no enforcing rule, whether or not
+this rule is enabled and whatever its severity.
 
 ### `require_ai_guardrails`
 
@@ -238,7 +244,7 @@ guardrail as not enforcing when its `config` has any of:
   `unknown_shape_action: allow`, `tools."*".action: allow` or `dry_run`, or
   `approval.fail_on_error: warn` or `allow`.
 
-The security audit reports the first three groups as errors on
+The [security audit](#security-audit) reports the first three groups as errors on
 `ai_prompt_shield`, `ai_semantic_firewall` and `ai_tool_governor`, whether or
 not this rule is enabled.
 
@@ -249,6 +255,12 @@ entry, or an entry with neither a window plus `max_requests` nor
 `requests_per_*`; `ai_rate_limiter` with no `token_limit`;
 `redis_failure_policy: local_fallback` on either; and top-level budget fields
 the gateway no longer accepts.
+
+It also flags `ai_rate_limiter` with `on_unmetered_response: charge_estimate`,
+because the budget can then rest on an estimate instead of reported usage.
+Edge's [`ai_rate_limiter` reference](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/plugins/ai_rate_limiter.md)
+says what each value does. Only a written value is flagged: a config that omits
+the key passes, although the gateway's default is also `charge_estimate`.
 
 ### `plugin_name_is_known`
 
@@ -263,6 +275,61 @@ is disabled. `jwt`, `oauth2` and `oidc` are not plugin names;
 Retired names (`oauth2_auth`, `semantic_ai_firewall`) and reserved names
 (`__mesh_bpf_metrics`) are always rejected at `error` by the security audit,
 even when this rule or the plugin is disabled, and no allowlist admits them.
+
+## Security audit
+
+`plan`, `review` and `apply` also run a security audit. It needs no
+`policies.yaml`, and no policy setting turns a blocking check off. An `error`
+finding **blocks `apply`** and makes `plan` exit non-zero. The only ways forward
+are to change the setting or to
+[override it on the PR](../README.md#overriding-a-blocking-finding).
+`export --materialize` refuses the same errors, and `rotate` refuses those of
+the Consumer it publishes; neither accepts an override. `validate` does not run
+the audit.
+
+These checks are errors:
+
+| Resource | Blocks when |
+|---|---|
+| Consumer | A secret in `credentials` is a literal instead of a `${gh-env-secret:...}` placeholder, or the credential type is not a built-in one. |
+| Plugin config, enabled or not | A secret in `config`, or a nonempty `header`, `query` or `cookie` value in `trigger`, is a literal. |
+| Plugin config, enabled or not | `scope: proxy_group` is set together with `proxy_id`. |
+| Plugin config, enabled or not | `plugin_name` is retired (`oauth2_auth`, `semantic_ai_firewall`) or reserved (`__mesh_bpf_metrics`). |
+| Upstream | `service_discovery.consul.token` is a literal, or `service_discovery.consul.address` contains URL userinfo, such as `user@` or `user:password@`. |
+| Proxy, Upstream, plugin config | A TLS private key is written inline. A file path or a placeholder in the key field passes. |
+| Proxy | `plugins` lists a `global` config, a `scope: proxy` config that names another proxy or none, or, in exclusive ownership, a config this repository does not declare in that namespace. |
+| `waf` | The effective `mode` is not `enforce`, or no rule enforces. |
+| `openapi_validator` | `enforcement_mode` is `log_only` or `disabled`. |
+| `cors` | `allowed_origins` contains `"*"`, or a match object whose `exact` is or contains `"*"`. |
+| `ldap_auth` | `allow_plaintext: true`. |
+| `oidc_relying_party` | `session.secure: false`. |
+| `ai_prompt_shield`, `ai_semantic_firewall`, `ai_tool_governor` | The settings keep the plugin from refusing any request: the first three groups under [`require_ai_guardrails`](#require_ai_guardrails). |
+
+The rows that name a plugin apply to each enabled config, attached to a proxy
+or not.
+
+These checks are warnings and never block:
+
+| Resource | Warns when |
+|---|---|
+| Proxy | On a protocol it serves, no authenticator refuses every request without an identity, for example because there is none or `jwks_auth` sets `allow_missing_token: true`; or its listener cannot establish an identity (`passthrough: true`, or a TCP or UDP proxy without `frontend_tls: true`). |
+| Proxy | An authenticator that would otherwise refuse requests without an identity there has a `trigger`. |
+| Proxy, Upstream | `backend_tls_verify_server_cert: false` (on a proxy, only with a TLS backend scheme). |
+| Proxy | `stream_proxy_protocol: true` or `passthrough: true`. |
+| Proxy | In shared ownership, `plugins` lists a config this repository does not declare in that namespace. |
+| Plugin config, enabled or not | `plugin_name` is unknown: neither built-in, retired nor reserved. |
+| Built-in plugin, enabled or not | A nonempty [operator-chosen value](credential-broker.md#slot-names) with a credential-like name is under 8 bytes, too short to broker. |
+| Built-in authenticator | It is enabled and has a `trigger`, attached to a proxy or not. |
+| `waf` | `on_body_too_large: skip`. |
+| `cors` | `allow_credentials: true` together with a `"*"` origin. |
+| Any built-in plugin | `redis_failure_policy: local_fallback`. |
+| Any built-in plugin | `fail_on_uninspectable_body: false`. |
+
+The rows for `waf`, `cors` and any built-in plugin apply to each enabled
+config, attached to a proxy or not.
+
+The first two rows are `info` where a
+[conditional-auth exemption](#require_auth_plugin) applies.
 
 ## Override details
 

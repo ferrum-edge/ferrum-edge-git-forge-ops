@@ -1,4 +1,4 @@
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 use gitforgeops::cli::{Cli, Commands, EnvsFormat, ReportFormat, ValidateFormat};
 
 #[test]
@@ -177,6 +177,26 @@ fn cli_accepts_global_env_before_or_after_subcommand() {
 
     let after = Cli::try_parse_from(["gitforgeops", "validate", "--env", "staging"]).unwrap();
     assert_eq!(after.env.as_deref(), Some("staging"));
+}
+
+#[test]
+fn apply_help_says_what_happens_without_auto_approve() {
+    let mut command = Cli::command();
+    let help = command
+        .find_subcommand_mut("apply")
+        .unwrap()
+        .render_long_help()
+        .to_string();
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    assert!(
+        help.contains("In api mode, apply without this flag only prints a preview"),
+        "{help}"
+    );
+    assert!(
+        help.contains("removes an old file at FERRUM_CREDS_JSON_OUTPUT_FILE"),
+        "{help}"
+    );
 }
 
 #[test]

@@ -203,6 +203,10 @@ jobs:
           # written in the clear alongside the encrypted blob rather than
           # inside it. Kept under out/ so both land in the same upload.
           FERRUM_MESH_FILE_OUTPUT_PATH: out/assembled-${{ inputs.environment }}-mesh.yaml
+          # Optional settings; see the Apply step of apply-on-merge.yml.
+          FERRUM_ALLOW_UNKNOWN_FIELDS: ${{ vars.FERRUM_ALLOW_UNKNOWN_FIELDS }}
+          FERRUM_GITHUB_CONNECT_TIMEOUT_SECS: ${{ vars.FERRUM_GITHUB_CONNECT_TIMEOUT_SECS }}
+          FERRUM_GITHUB_REQUEST_TIMEOUT_SECS: ${{ vars.FERRUM_GITHUB_REQUEST_TIMEOUT_SECS }}
         run: |
           set -euo pipefail
           mkdir -p out

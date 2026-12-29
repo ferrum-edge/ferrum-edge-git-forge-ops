@@ -118,6 +118,14 @@ pub enum Commands {
         format: ReportFormat,
     },
     Apply {
+        /// Apply the changes. In api mode, apply without this flag only prints
+        /// a preview: it changes no resource and allocates no credential. A
+        /// complete preview exits 0, whatever it lists. In file mode, apply
+        /// writes the files without it, unless a credential slot needs
+        /// allocation: then it only prints a preview. As soon as the
+        /// environment is resolved, every apply, a preview included, removes
+        /// an old file at FERRUM_CREDS_JSON_OUTPUT_FILE, even if a later check
+        /// fails. Apply never prompts.
         #[arg(long)]
         auto_approve: bool,
         /// Allow apply even when the plan would delete more than
@@ -218,8 +226,9 @@ pub enum Commands {
     ///
     /// Provisions nothing, applies nothing, rotates nothing, and prints no
     /// secret value. Checks are grouped by trust boundary — `local` needs no
-    /// credential, `github` needs an administration-read token, `gateway`
-    /// needs the environment's own credentials and issues reads only.
+    /// credential, `github` needs a token with the read permissions listed in
+    /// docs/github-launch-controls.md section 5, `gateway` needs the
+    /// environment's own credentials and issues reads only.
     Doctor {
         #[arg(long, value_enum, default_value_t = ReportFormat::Text)]
         format: ReportFormat,

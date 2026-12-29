@@ -49,7 +49,7 @@ error the input is left unchanged.
 | `validate` | Shared load check, then resolution; the validator scrubber receives the resolved snapshot and its report. |
 | `plan` / `diff` | Shared load check and resolution precede live comparison. Plan validation receives resolution provenance. |
 | `review` | Shared load check precedes resolution, validation, gateway reads and comment delivery. Review validation receives resolution provenance. |
-| API `apply`, including interactive preview | Shared load check precedes security/override evaluation, bundle/state work, validator execution and allocation. Validation receives resolution provenance. |
+| API `apply`, including its [preview](reference.md#apply-preview) | Shared load check precedes security/override evaluation, bundle/state work, validator execution and allocation. Validation receives resolution provenance. |
 | File `apply`, including allocation preview | Shared load check precedes the read-only report and all publication/allocation. Validation sees the unresolved publication document. |
 | `rotate` | Desired resources load before bundle/state work. The published Consumer row then passes apply's literal-credential check, which exempts literal identities and refuses literal secrets, before the bundle is read. The lenient report also refuses identity placeholders, including in sibling consumers, before provisioning or delivery. |
 | Plain `export` | Shared load check runs even though export preserves placeholders and does not resolve secrets. |

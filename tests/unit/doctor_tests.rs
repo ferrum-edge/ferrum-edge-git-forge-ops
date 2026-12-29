@@ -723,6 +723,16 @@ fn github_checks_without_a_token_are_unknown_rather_than_passed() {
     let check = find(&checks, "settings-audit");
     assert_eq!(check.status, Status::Unknown);
     assert!(check.detail.contains("Administration: read"));
+    // Followed as written, the remedy yields a token no later read is refused.
+    let remedy = check.remediation.as_deref().expect("remediation");
+    for permission in [
+        "Administration: read",
+        "Environments: read",
+        "Actions: read when it is private or internal",
+        "Secrets: read where release.yml publishes",
+    ] {
+        assert!(remedy.contains(permission), "{permission}: {remedy}");
+    }
     // An unknown check does not block, so the repository still reads as
     // ready...
     let mut report = Report::default();
@@ -977,6 +987,30 @@ fn a_release_secret_permission_failure_names_the_extra_token_permissions() {
     let remedy = check.remediation.as_deref().expect("remediation");
     assert!(remedy.contains("Secrets: read"), "{check:?}");
     assert!(remedy.contains("Environments: read"), "{check:?}");
+}
+
+#[test]
+fn a_refused_environment_read_names_the_permissions_every_audit_needs() {
+    // Environments: read is not tied to release publishing: every audit lists
+    // the `settings-audit` environment's secret names.
+    let checks = doctor::github::audit_checks(
+        false,
+        "",
+        "settings audit failed closed: GitHub API request failed for \
+         repos/acme/repo/environments?per_page=100: \
+         gh: Resource not accessible by personal access token (HTTP 403)\n",
+    );
+    let check = find(&checks, "settings-audit");
+    assert_eq!(check.status, Status::Unknown, "{check:?}");
+    let remedy = check.remediation.as_deref().expect("remediation");
+    assert!(
+        remedy.contains("Administration: read and Environments: read for this repository"),
+        "{check:?}"
+    );
+    assert!(
+        remedy.contains("Actions: read when it is private or internal"),
+        "{check:?}"
+    );
 }
 
 // -- the gateway scope reads, and only reads -------------------------------

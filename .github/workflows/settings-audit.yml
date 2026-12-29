@@ -74,9 +74,9 @@ jobs:
       # read on the audit token.
       - name: Audit repository and deployment protections
         env:
-          # Fine-grained PAT or GitHub App token with Administration: read
-          # (and Secrets: read plus Environments: read where release
-          # publishing is enabled).
+          # Fine-grained PAT or GitHub App token with Administration: read and
+          # Environments: read (and Actions: read on a private or internal
+          # repository, and Secrets: read where release publishing is enabled).
           # GITHUB_TOKEN cannot read every repository-settings endpoint.
           GH_TOKEN: ${{ secrets.SETTINGS_AUDIT_TOKEN }}
           REPO: ${{ github.repository }}

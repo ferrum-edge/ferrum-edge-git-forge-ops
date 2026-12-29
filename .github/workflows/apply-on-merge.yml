@@ -390,6 +390,8 @@ jobs:
           # This step runs inside the environment, so an unset variable means
           # the operator set no allowlist, and is refused as Verify refuses it.
           FERRUM_VERIFY_PROBE_CONSUMERS_BOUND: "true"
+          # Optional settings; see the Apply step.
+          FERRUM_ALLOW_UNKNOWN_FIELDS: ${{ vars.FERRUM_ALLOW_UNKNOWN_FIELDS }}
         run: gitforgeops validate
 
       # Map the merge commit back to the PR that produced it. The binary uses
@@ -488,6 +490,15 @@ jobs:
           # Written only when the apply completes; cleared first, so a failed
           # or partial apply leaves nothing for verification to trust.
           FERRUM_CREDS_JSON_OUTPUT_FILE: ${{ steps.load-bundles.outputs.applied_file }}
+          # Optional settings. A GitHub variable is not a process environment
+          # variable, so each one is bound here. An unset variable arrives
+          # blank, which keeps the default.
+          FERRUM_ALLOW_UNKNOWN_FIELDS: ${{ vars.FERRUM_ALLOW_UNKNOWN_FIELDS }}
+          FERRUM_GATEWAY_CONNECT_TIMEOUT_SECS: ${{ vars.FERRUM_GATEWAY_CONNECT_TIMEOUT_SECS }}
+          FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS: ${{ vars.FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS }}
+          FERRUM_GATEWAY_MAX_RETRIES: ${{ vars.FERRUM_GATEWAY_MAX_RETRIES }}
+          FERRUM_GITHUB_CONNECT_TIMEOUT_SECS: ${{ vars.FERRUM_GITHUB_CONNECT_TIMEOUT_SECS }}
+          FERRUM_GITHUB_REQUEST_TIMEOUT_SECS: ${{ vars.FERRUM_GITHUB_REQUEST_TIMEOUT_SECS }}
         run: gitforgeops apply --auto-approve
 
       # File mode: `gitforgeops apply` in file mode writes the placeholder-
@@ -528,6 +539,10 @@ jobs:
           GITFORGEOPS_ALLOCATION_REVISION: ${{ github.sha }}
           GITFORGEOPS_ACTOR: ${{ steps.pr.outputs.author }}
           GITFORGEOPS_PR_NUMBER: ${{ steps.pr.outputs.number }}
+          # Optional settings; see the Apply step.
+          FERRUM_ALLOW_UNKNOWN_FIELDS: ${{ vars.FERRUM_ALLOW_UNKNOWN_FIELDS }}
+          FERRUM_GITHUB_CONNECT_TIMEOUT_SECS: ${{ vars.FERRUM_GITHUB_CONNECT_TIMEOUT_SECS }}
+          FERRUM_GITHUB_REQUEST_TIMEOUT_SECS: ${{ vars.FERRUM_GITHUB_REQUEST_TIMEOUT_SECS }}
         run: gitforgeops apply --auto-approve
 
       # Whether this environment publishes mesh policy is decided by the apply.
@@ -589,6 +604,8 @@ jobs:
           FERRUM_VERIFY_PROBE_CONSUMERS: ${{ vars.FERRUM_VERIFY_PROBE_CONSUMERS }}
           FERRUM_GATEWAY_CA_CERT: ${{ secrets.FERRUM_GATEWAY_CA_CERT }}
           APPLIED_CREDS_FILE: ${{ steps.load-bundles.outputs.applied_file }}
+          # Optional settings; see the Apply step.
+          FERRUM_ALLOW_UNKNOWN_FIELDS: ${{ vars.FERRUM_ALLOW_UNKNOWN_FIELDS }}
         run: |
           set -euo pipefail
           if [ -z "$APPLIED_CREDS_FILE" ] || [ ! -s "$APPLIED_CREDS_FILE" ]; then
@@ -1135,6 +1152,8 @@ jobs:
           # This step runs inside the environment, so an unset variable means
           # the operator set no allowlist, and is refused as Verify refuses it.
           FERRUM_VERIFY_PROBE_CONSUMERS_BOUND: "true"
+          # Optional settings; see the Apply step.
+          FERRUM_ALLOW_UNKNOWN_FIELDS: ${{ vars.FERRUM_ALLOW_UNKNOWN_FIELDS }}
         run: gitforgeops validate
 
       # Map the merge commit back to the PR that produced it. The binary uses
@@ -1233,6 +1252,15 @@ jobs:
           # Written only when the apply completes; cleared first, so a failed
           # or partial apply leaves nothing for verification to trust.
           FERRUM_CREDS_JSON_OUTPUT_FILE: ${{ steps.load-bundles.outputs.applied_file }}
+          # Optional settings. A GitHub variable is not a process environment
+          # variable, so each one is bound here. An unset variable arrives
+          # blank, which keeps the default.
+          FERRUM_ALLOW_UNKNOWN_FIELDS: ${{ vars.FERRUM_ALLOW_UNKNOWN_FIELDS }}
+          FERRUM_GATEWAY_CONNECT_TIMEOUT_SECS: ${{ vars.FERRUM_GATEWAY_CONNECT_TIMEOUT_SECS }}
+          FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS: ${{ vars.FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS }}
+          FERRUM_GATEWAY_MAX_RETRIES: ${{ vars.FERRUM_GATEWAY_MAX_RETRIES }}
+          FERRUM_GITHUB_CONNECT_TIMEOUT_SECS: ${{ vars.FERRUM_GITHUB_CONNECT_TIMEOUT_SECS }}
+          FERRUM_GITHUB_REQUEST_TIMEOUT_SECS: ${{ vars.FERRUM_GITHUB_REQUEST_TIMEOUT_SECS }}
         run: gitforgeops apply --auto-approve
 
       # File mode: `gitforgeops apply` in file mode writes the placeholder-
@@ -1273,6 +1301,10 @@ jobs:
           GITFORGEOPS_ALLOCATION_REVISION: ${{ github.sha }}
           GITFORGEOPS_ACTOR: ${{ steps.pr.outputs.author }}
           GITFORGEOPS_PR_NUMBER: ${{ steps.pr.outputs.number }}
+          # Optional settings; see the Apply step.
+          FERRUM_ALLOW_UNKNOWN_FIELDS: ${{ vars.FERRUM_ALLOW_UNKNOWN_FIELDS }}
+          FERRUM_GITHUB_CONNECT_TIMEOUT_SECS: ${{ vars.FERRUM_GITHUB_CONNECT_TIMEOUT_SECS }}
+          FERRUM_GITHUB_REQUEST_TIMEOUT_SECS: ${{ vars.FERRUM_GITHUB_REQUEST_TIMEOUT_SECS }}
         run: gitforgeops apply --auto-approve
 
       # Whether this environment publishes mesh policy is decided by the apply.
@@ -1334,6 +1366,8 @@ jobs:
           FERRUM_VERIFY_PROBE_CONSUMERS: ${{ vars.FERRUM_VERIFY_PROBE_CONSUMERS }}
           FERRUM_GATEWAY_CA_CERT: ${{ secrets.FERRUM_GATEWAY_CA_CERT }}
           APPLIED_CREDS_FILE: ${{ steps.load-bundles.outputs.applied_file }}
+          # Optional settings; see the Apply step.
+          FERRUM_ALLOW_UNKNOWN_FIELDS: ${{ vars.FERRUM_ALLOW_UNKNOWN_FIELDS }}
         run: |
           set -euo pipefail
           if [ -z "$APPLIED_CREDS_FILE" ] || [ ! -s "$APPLIED_CREDS_FILE" ]; then

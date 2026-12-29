@@ -97,6 +97,15 @@ RELEASE_TAG_PATTERN = "refs/tags/v*"
 SETTINGS_AUDIT_ENVIRONMENT = "settings-audit"
 SETTINGS_AUDIT_SECRET = "SETTINGS_AUDIT_TOKEN"
 
+# Every permission the audit token can need, for the messages that name them.
+# `src/doctor/github.rs` prints the same text.
+AUDIT_TOKEN_PERMISSIONS = (
+    "Administration: read and Environments: read for this repository, plus "
+    "Actions: read when it is private or internal and Secrets: read where "
+    "release.yml publishes (the upstream repository, or "
+    "GITFORGEOPS_RELEASE_ENABLED=true)"
+)
+
 # `release.yml` publishes from the upstream repository, or wherever repository
 # variable `GITFORGEOPS_RELEASE_ENABLED` is `true`. Its `docker` job binds this
 # environment, and the Docker Hub push credentials (`DOCKERHUB_*`) are secrets
@@ -208,6 +217,22 @@ def gh_json(path: str, *, paginate: bool = False):
     if result.returncode != 0:
         raise RuntimeError(f"GitHub API request failed for {path}: {result.stderr.strip()}")
     return json.loads(result.stdout)
+
+
+def gh_actions_json(path: str, *, paginate: bool = False):
+    """Read an environment, or a workflow's runs.
+
+    GitHub serves these reads without a permission only for public resources.
+    A refusal names the permission, because the error itself names only the
+    endpoint, and nothing in the path says that an environment needs it.
+    """
+    try:
+        return gh_json(path, paginate=True) if paginate else gh_json(path)
+    except RuntimeError as error:
+        raise RuntimeError(
+            f"{error}; on a private or internal repository this read needs "
+            "Actions: read on the audit token"
+        ) from error
 
 
 def flatten_pages(value):
@@ -1097,7 +1122,7 @@ def audit_monitoring_coverage(
         return
     listed = ", ".join(sorted(monitoring_names))
     try:
-        runs = gh_json(
+        runs = gh_actions_json(
             f"repos/{repo}/actions/workflows/{MONITORING_WORKFLOW_FILE}/runs"
             "?status=success&per_page=1"
         )
@@ -1157,7 +1182,7 @@ def audit_environment(
         return
     all_names = all_names or set()
     encoded_name = quote(name, safe="")
-    detail = gh_json(f"repos/{repo}/environments/{encoded_name}")
+    detail = gh_actions_json(f"repos/{repo}/environments/{encoded_name}")
     rules = detail.get("protection_rules", [])
     reviewer_rules = [rule for rule in rules if rule.get("type") == "required_reviewers"]
     has_reviewers = any(rule.get("reviewers") for rule in reviewer_rules)
@@ -1213,7 +1238,7 @@ def audit_environment(
     release_environment = is_release_environment_name(name) and release_tag is not None
     policy_refs: list[tuple[object, object]] = []
     if policy.get("custom_branch_policies") is True:
-        pages = gh_json(
+        pages = gh_actions_json(
             f"repos/{repo}/environments/{encoded_name}/deployment-branch-policies?per_page=100",
             paginate=True,
         )
@@ -1327,7 +1352,9 @@ def run(
     if len(tag_matching) == 1:
         audit_tag_ruleset(audit, tag_matching[0])
 
-    environments = gh_json(f"repos/{repo}/environments?per_page=100", paginate=True)
+    environments = gh_actions_json(
+        f"repos/{repo}/environments?per_page=100", paginate=True
+    )
     if not isinstance(environments, list) or not all(
         isinstance(page, dict) for page in environments
     ):
@@ -1523,7 +1550,7 @@ def main() -> int:
         return 1
     if not os.environ.get("GH_TOKEN"):
         print(
-            "settings audit requires GH_TOKEN with read access to repository administration settings",
+            f"settings audit requires GH_TOKEN with {AUDIT_TOKEN_PERMISSIONS}",
             file=sys.stderr,
         )
         return 1

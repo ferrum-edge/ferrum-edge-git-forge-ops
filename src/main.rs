@@ -3483,7 +3483,7 @@ async fn cmd_apply(
                         outln!("  [new] {}", safe(&r.slot));
                     }
                 }
-                outln!("\nUse --auto-approve to skip this check.");
+                outln!("\nNothing was applied. Use --auto-approve to apply.");
                 return Ok(());
             }
 
@@ -3981,7 +3981,7 @@ async fn cmd_apply(
                 for r in pending {
                     outln!("  [new] {}", safe(&r.slot));
                 }
-                outln!("\nUse --auto-approve to proceed.");
+                outln!("\nNothing was written. Use --auto-approve to proceed.");
                 return Ok(());
             }
 

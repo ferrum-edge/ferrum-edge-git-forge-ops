@@ -4951,6 +4951,24 @@ fn rate_limit_completeness_covers_ai_rate_limiter_and_redis_fallback() {
     assert!(evaluate_policies(&ok, &rate_limit_policies()).is_empty());
 }
 
+#[test]
+fn rate_limit_completeness_flags_a_written_charge_estimate() {
+    let with_action = |action: &str| {
+        rate_limit_config(
+            "ai_rate_limiter",
+            serde_json::json!({"token_limit": 10_000, "on_unmetered_response": action}),
+        )
+    };
+
+    let findings = evaluate_policies(&with_action("charge_estimate"), &rate_limit_policies());
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0]
+        .message
+        .contains("on_unmetered_response: charge_estimate"));
+
+    assert!(evaluate_policies(&with_action("reject"), &rate_limit_policies()).is_empty());
+}
+
 // ---------------------------------------------------------------------------
 // plugin_name_is_known
 // ---------------------------------------------------------------------------
@@ -5176,6 +5194,26 @@ fn shipped_policy_example_parses_and_keeps_every_rule_opt_in() {
             "auth_plugin_names lists {name}, which is not a gateway auth plugin"
         );
     }
+}
+
+#[test]
+fn a_rule_without_a_severity_warns_and_does_not_block() {
+    // `docs/policies.md` and the example file state this default.
+    let policy = load_policy_yaml(
+        "version: 1\npolicies:\n  proxy_timeout_bands:\n    enabled: true\n    read_timeout_ms: { max: 10000 }\n",
+    )
+    .unwrap()
+    .unwrap();
+    let cfg = GatewayConfig {
+        proxies: vec![proxy("slow", BackendScheme::Https, 30000, true)],
+        ..Default::default()
+    };
+
+    let findings = evaluate_policies(&cfg, &policy);
+
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].severity, Severity::Warning);
+    assert!(!findings[0].is_blocking());
 }
 
 #[test]

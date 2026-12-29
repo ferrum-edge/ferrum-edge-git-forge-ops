@@ -102,8 +102,12 @@ and that this repository's tree matches them.
 The tool reaches every file one real directory at a time from the repository
 root and never follows a symbolic link. If an upstream-managed file, a
 directory above it, or `.gitforgeops/baseline.json` is a symbolic link or a
-special file, `detect-baseline`, `status`, `plan` and `apply` stop with an
-error naming it **before writing anything**, and the baseline is not advanced.
+special file, `status`, `plan` and `apply` stop with an error naming it
+**before writing anything**, and the baseline is not advanced.
+`detect-baseline` stops too, with one exception: it counts a symbolic link in
+place of an upstream-managed file as one of the differing paths, without
+reading through it or naming it. `status` names it if the recorded baseline or
+the target revision has a file at that path.
 Replace the link with the real file or directory and re-run. The tool also
 refuses:
 

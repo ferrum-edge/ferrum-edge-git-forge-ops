@@ -11,9 +11,9 @@
 //! is what decides whether a check can run at all:
 //!
 //! * [`Scope::Local`] needs no credential. It reads the repository.
-//! * [`Scope::Github`] needs an administration-read token, and delegates to
-//!   `audit_settings.py` so doctor, bootstrap and the scheduled audit cannot
-//!   describe different baselines.
+//! * [`Scope::Github`] needs a token that may read what the settings audit
+//!   reads, and delegates to `audit_settings.py` so doctor, bootstrap and the
+//!   scheduled audit cannot describe different baselines.
 //! * [`Scope::Gateway`] needs that environment's deployment credentials, so it
 //!   is opt-in and issues reads only.
 //!

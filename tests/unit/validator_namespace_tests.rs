@@ -297,6 +297,11 @@ fn selected_namespace_overrides_ambient_child_context_and_keeps_parent_typo_gate
         assert_eq!(output.status.code(), Some(1), "{}", output_text(&output));
         let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(report["empty_namespace_filter"], "error");
+        if args[0] == "validate" {
+            // No validator rejected anything; the filter alone fails it.
+            assert_eq!(report["success"], false);
+            assert_eq!(report["exit_code"], 1);
+        }
         repo.assert_calls(&[], false);
     }
 
@@ -458,6 +463,52 @@ fn multiple_gateway_namespaces_leave_mesh_second_pass_intact() {
     assert_eq!(report["success"], true);
     assert_eq!(report["gateway"]["success"], true);
     assert_eq!(report["mesh"]["stdout"], "mesh checked\n");
+}
+
+/// The two shapes of docs/reference.md, "validate JSON output". Scripts read
+/// these keys, so neither shape may lose or move one.
+#[test]
+fn validate_json_moves_the_validator_fields_when_the_tree_has_mesh() {
+    let validator_keys = ["exit_code", "stdout", "stderr"];
+    let scope_keys = [
+        "namespace",
+        "desired_count",
+        "live_count",
+        "on_disk_count",
+        "on_disk_namespaces",
+        "live_namespaces",
+        "live_filter_matched_nothing",
+        "empty_namespace_filter",
+    ];
+    for with_mesh in [false, true] {
+        let repo = Repo::new(&["alpha"], None, None);
+        if with_mesh {
+            repo.write(
+                "resources/alpha/mesh/policy.yaml",
+                "kind: MeshConfig\nspec:\n  istio_root_namespace: istio-system\n",
+            );
+        }
+        let output = repo.run(&["validate", "--format", "json"], &[]);
+        assert!(output.status.success(), "{}", output_text(&output));
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let report = report.as_object().unwrap();
+
+        assert_eq!(report["success"], true);
+        for key in scope_keys {
+            assert!(report.contains_key(key), "{with_mesh} {key}: {report:?}");
+        }
+        for key in validator_keys {
+            assert_eq!(report.contains_key(key), !with_mesh, "{key}: {report:?}");
+        }
+        for document in ["gateway", "mesh"] {
+            assert_eq!(report.contains_key(document), with_mesh, "{report:?}");
+            for key in validator_keys.iter().chain(&["success"]) {
+                if with_mesh {
+                    assert!(report[document].get(key).is_some(), "{key}: {report:?}");
+                }
+            }
+        }
+    }
 }
 
 /// A mesh fragment in the shape of `tests/fixtures/mesh-minimal`, with every

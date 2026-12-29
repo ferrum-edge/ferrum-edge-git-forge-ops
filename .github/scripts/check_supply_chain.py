@@ -2740,6 +2740,32 @@ COVERAGE_JOB = [
     "          path: lcov.info",
 ]
 
+# `validate-pr.yml` may also pass the unknown-fields setting to the two steps
+# that load resources. This file has to accept that shape on `main` before a
+# pull request can add the binding there; both steps get it, or neither.
+VALIDATE_PR_UNKNOWN_FIELDS_BINDING = [
+    "          # No GitHub Environment is bound here, so only a repository or",
+    "          # organization variable reaches this step.",
+    "          FERRUM_ALLOW_UNKNOWN_FIELDS: ${{ vars.FERRUM_ALLOW_UNKNOWN_FIELDS }}",
+]
+
+
+def _with_unknown_fields_binding(lines: list[str]) -> list[str]:
+    """The pinned job with the binding added below each `FERRUM_ENV` line."""
+    bound = []
+    for line in lines:
+        bound.append(line)
+        if line == "          FERRUM_ENV: ${{ matrix.environment }}":
+            bound.extend(VALIDATE_PR_UNKNOWN_FIELDS_BINDING)
+    return bound
+
+
+VALIDATE_PR_BOUND_JOBS = [
+    (name, _with_unknown_fields_binding(lines) if name == "validate" else lines)
+    for name, lines in VALIDATE_PR_JOBS
+]
+
+
 def required_static_validation_violations(text: str) -> list[str]:
     """The required static-validation context must keep its exact verdict job.
 
@@ -2757,7 +2783,7 @@ def required_static_validation_violations(text: str) -> list[str]:
     jobs = [
         (name, _verbatim_job_lines(body)) for name, body in workflow_jobs(text)
     ]
-    if jobs != VALIDATE_PR_JOBS:
+    if jobs not in (VALIDATE_PR_JOBS, VALIDATE_PR_BOUND_JOBS):
         violations.append(
             "validate-pr.yml: every job the required "
             "gitforgeops-required-static-validation context depends on — "
@@ -3394,12 +3420,12 @@ def supply_chain_policy_workflow_violations(root: Path) -> list[str]:
     return supply_chain_policy_shape_violations(path.read_text(encoding="utf-8"))
 
 
-# The only steps that may opt in to checking out fork pull request code: the
-# candidate data checkouts of the two `pull_request_target` policy workflows,
-# each feeding a protected-branch validator run under `python3 -I` from a
-# separate default-branch checkout. Exact `with:` mappings, so the opt-in
-# cannot move to a checkout that persists credentials or lands in the
-# workspace root, where later steps run.
+# The only step that may opt in to checking out fork pull request code: the
+# candidate data checkout of the `pull_request_target` policy workflow, which
+# feeds a protected-branch validator run under `python3 -I` from a separate
+# default-branch checkout. An exact `with:` mapping, so the opt-in cannot move
+# to a checkout that persists credentials or lands in the workspace root, where
+# later steps run.
 UNSAFE_PR_CHECKOUT_STEPS = {
     SUPPLY_CHAIN_POLICY_PATH: {
         "repository": "${{ github.event.pull_request.head.repo.full_name }}",

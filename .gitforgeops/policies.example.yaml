@@ -3,7 +3,9 @@
 # Rename to `.gitforgeops/policies.yaml` to enable. All rules default to
 # `enabled: false`, so the policy framework is opt-in. When a rule fires at
 # `severity: error`, it blocks `gitforgeops apply` until the violation is
-# fixed or overridden.
+# fixed or overridden. A rule without `severity` uses `warning`, so its
+# violations do not block `apply`. A finding about the rule itself, such as an
+# invalid list entry, can block at any severity.
 #
 # `plugin_name` values below are the gateway's real built-in names. There are
 # 82 of them and the gateway matches them exactly — `jwt`, `oauth2` and `oidc`
@@ -14,7 +16,8 @@ version: 1
 
 policies:
   # Enforce connection and read/write timeouts are within a reasonable band.
-  # Only fires on values explicitly set; don't bother with schema defaults.
+  # Every proxy is checked. A timeout the resource omits is checked as its
+  # default: 5000 ms (connect), 30000 ms (read) and 30000 ms (write).
   proxy_timeout_bands:
     enabled: true
     severity: error
@@ -77,7 +80,9 @@ policies:
     enabled: false
     severity: error
 
-  # Restrict plugins explicitly attached in each proxy's `plugins:` list.
+  # Restrict the plugins in effect on each proxy: the enabled configs attached
+  # to it and every enabled `global` config that covers it. List the names of
+  # the namespace's global plugins too, not only the attached ones.
   # Use this to constrain allowed auth types or other proxy-level plugins.
   allowed_proxy_plugins:
     enabled: false
@@ -163,6 +168,11 @@ policies:
   # (missing/empty `limits`, no `scope: default` entry, an entry with no
   # window+max_requests and no requests_per_*), `ai_rate_limiter` (missing
   # `token_limit`), and `redis_failure_policy: local_fallback` on either.
+  # `on_unmetered_response: charge_estimate` on an `ai_rate_limiter` is
+  # reported too: the budget can then rest on an estimate instead of reported
+  # usage. Edge's docs/plugins/ai_rate_limiter.md says what each value does.
+  # Only a written value is reported: a config that omits the key passes,
+  # although the gateway's default is also `charge_estimate`.
   #
   # Also detects the removed top-level budget fields
   # (requests_per_second/minute/hour, window_seconds, max_requests,

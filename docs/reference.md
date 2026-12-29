@@ -40,10 +40,10 @@ gitforgeops rotate   --consumer ID --credential PATH [--namespace NS] [--recipie
 
 | Command | Does |
 |---|---|
-| `validate` | Loads and assembles the tree, checks namespace scope, resolves credential placeholders and runs `ferrum-edge validate` (and the mesh validator when mesh resources exist). It also reports an environment pair `<env>` / `<env>-mesh` that would publish to one file ([Shared output files](#shared-output-files)). It does **not** run the security audit or policy checks; use `plan` for those. `--format github` is an alias for `github-annotations`. |
+| `validate` | Loads and assembles the tree, checks namespace scope, resolves credential placeholders and runs `ferrum-edge validate` (and the mesh validator when mesh resources exist). It also reports an environment pair `<env>` / `<env>-mesh` that would publish to one file ([Shared output files](#shared-output-files)). It does **not** run the security audit or policy checks; use `plan` for those. `--format github` is an alias for `github-annotations`; for `json`, see [`validate` JSON output](#validate-json-output). |
 | `diff` | Compares desired state with the live gateway: `GET /config/export` with `FERRUM_ADMIN_JWT_VIEWER_SECRET` when it is set, otherwise `GET /backup` with the admin credential. See [Viewer-credential drift reads](#viewer-credential-drift-reads). |
 | `plan` | Shows what `apply` would do, and exits non-zero for every offline reason `apply` would refuse. |
-| `apply` | Reconciles the gateway (api mode) or writes the assembled files (file mode). |
+| `apply` | Reconciles the gateway (api mode) or writes the assembled files (file mode). In api mode it only prints a preview unless you pass `--auto-approve`; see [Apply preview](#apply-preview). |
 | `export` | Writes the assembled document; `--materialize` resolves placeholders, `--encrypt-to` age-encrypts the result, `--no-mesh` skips writing or retracting the standalone mesh document. |
 | `import` | Turns a live gateway or backup file into a resource tree. See [Adopting an existing gateway](../README.md#adopting-an-existing-gateway). |
 | `review` | Renders (and with `--pr`, posts) the PR review comment. |
@@ -58,6 +58,7 @@ gitforgeops rotate   --consumer ID --credential PATH [--namespace NS] [--recipie
 | Command | Codes |
 |---|---|
 | all | `0` success (including `--help` and `--version`), `1` error or blocking finding, including a usage error such as an unknown flag or subcommand |
+| `apply` without `--auto-approve` | `0` when it only prints a [preview](#apply-preview), whatever the preview lists; `1` when it fails before the preview is complete |
 | `diff --exit-on-drift` | `0` in sync, `2` drift, `6` no alerted drift but fingerprinted secrets unverified with no baseline supplied (viewer credential), `1` the check could not complete |
 | `verify` | `0` all checks passed, `4` a check failed, `5` no checks declared (skipped), `1` could not run |
 | `doctor` | `0` nothing blocking, `3` something blocking, `1` the diagnosis itself failed |
@@ -104,6 +105,31 @@ read was not cached. The `/backup` path has none of these.
 and `--accept-unverified-secrets` are refused there (exit `1`), since they only
 apply to the export.
 
+### Apply preview
+
+`apply` never asks a question. Without `--auto-approve`:
+
+- **api mode** prints the changes, adoptions, refused namespaces and credential
+  slots an apply would handle. It changes no resource and allocates no
+  credential. A complete preview exits `0`, even when it lists a refused
+  namespace or says that apply would stop before any write. A pipeline that must
+  deploy has to pass the flag;
+- **file mode** writes the files, because there is no live gateway to compare
+  with. Only when a credential slot needs allocation does it print a preview,
+  write nothing and exit `0`.
+
+Every `apply`, a preview included, removes a file that an earlier run left at
+`FERRUM_CREDS_JSON_OUTPUT_FILE` as soon as it has resolved the environment. An
+invalid timeout, or an environment that `.gitforgeops/config.yaml` does not
+declare, stops the run before that and leaves the file. After a later error, such
+as a blank `GITFORGEOPS_ACTOR` or a resource that does not load, it is gone.
+
+Everything that fails before the preview is complete still exits `1`: a tree
+that does not load, an error-severity security or policy finding, a missing
+required credential, a validation failure, or a gateway that cannot be read or
+answers from its cache. Use `plan` for a preview that exits `1` on
+[blockers](#plan-blockers). The bundled workflows always pass `--auto-approve`.
+
 ### Shared output files
 
 The workflows publish the mesh document of `<env>` and the gateway document of
@@ -127,6 +153,40 @@ document. `validate` reports such a declared pair earlier:
 there is something to report. An error there makes the command exit `1` but
 leaves `success` and the validators' own results as they were.
 
+### `validate` JSON output
+
+The shape of `validate --format json` depends on whether the environment
+selects mesh resources:
+
+| Top-level keys | Without mesh | With mesh |
+|---|---|---|
+| `success` | the gateway validator's result | `true` only when both validators passed |
+| `exit_code`, `stdout`, `stderr` | the gateway validator's | not present |
+| `gateway`, `mesh` | not present | one object each, with `success`, `exit_code`, `stdout` and `stderr` |
+
+A script that reads `.exit_code` or `.stderr` therefore gets `null` as soon as
+the first mesh resource is added. Read `.success`, which is present in both
+shapes, or use the exit code of the process, which also covers `output_files`
+errors and the failures that print no JSON, such as a missing validator binary.
+
+Both shapes also have these top-level keys:
+
+- `namespace`: the namespace filter, or `null`;
+- `desired_count`: selected resources, mesh fragments included;
+- `on_disk_count` and `on_disk_namespaces`: resources in the tree before the
+  filter, and their namespaces;
+- `live_count` (`null`), `live_namespaces` (`[]`) and
+  `live_filter_matched_nothing` (`false`): shared with `diff` and `plan`.
+  `validate` reads no gateway, so they never hold anything else;
+- `empty_namespace_filter`: `null`, or `error` or `warning` when the filter
+  selects nothing from a tree that has resources. Then
+  `empty_namespace_filter_message` holds the reason. An `error` also marks the
+  gateway document as failed, whatever its validator said: `success` is `false`
+  and `exit_code` is `1`. See [Namespace filters](#namespace-filters).
+
+`output_files` appears only when [Shared output files](#shared-output-files) has
+something to report.
+
 ### `plan` blockers
 
 `plan` and `apply` share one blocker computation (`src/verdict.rs`), so a clean
@@ -134,7 +194,7 @@ leaves `success` and the validators' own results as they were.
 and prints an `=== Apply Blockers ===` section for:
 
 - gateway or mesh validation failing or not running;
-- an error-severity security finding;
+- an error-severity [security finding](policies.md#security-audit);
 - an error-severity policy violation with no verified override;
 - an `alloc=require` slot with no bundle value;
 - an unacknowledged credential slot remap;
@@ -221,9 +281,10 @@ Set these per deployment environment (Settings → Environments, or
 The JWT claim settings are optional to set, but when set they must match the
 gateway exactly, or every admin call returns `401`. A blank secret means
 "default", not "empty". The secret, issuer and audience are used byte for byte
-(no trimming). `apply-on-merge.yml`, `rotate.yml`, `drift-check.yml` and
-`trusted-pr-review.yml` bind all four claim settings; `materialize-file.yml`
-binds none, because it never calls the Admin API.
+(no trimming). `apply-on-merge.yml`, `rotate.yml` and `trusted-pr-review.yml`
+bind all four claim settings. `drift-check.yml` binds the issuer, audience and
+TTL but not the role, because its viewer tokens always carry the role `viewer`.
+`materialize-file.yml` binds none, because it never calls the Admin API.
 
 Minted tokens also carry an `ns` claim listing the namespaces the run touches.
 It is omitted only when a run resolves no namespace. Through Ferrum Edge
@@ -318,8 +379,9 @@ intermediary that blocks `/cluster` both answer that way: the token is proven
 on `GET /namespaces`, and `gateway-cluster-view` is `SKIP` with the reason. To read cluster state, use a separate operator
 credential outside GitForgeOps. Do not widen the environment's token.
 
-`SETTINGS_AUDIT_TOKEN` (Administration: read; also Secrets: read and
-Environments: read where release publishing is enabled) belongs to the separate `settings-audit`
+`SETTINGS_AUDIT_TOKEN` (Administration: read and Environments: read; also
+Actions: read on a private or internal repository, and Secrets: read where
+release publishing is enabled) belongs to the separate `settings-audit`
 environment, never to a deployment environment or the repository.
 `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` belong to the `release`
 environment, never to the repository or organization. See [GitHub launch controls](github-launch-controls.md).
@@ -332,6 +394,22 @@ environment, never to the repository or organization. See [GitHub launch control
 | `FERRUM_GATEWAY_MODE` | `api` | `api` pushes through the Admin API; `file` writes assembled YAML. Other values fail the workflow preflight. |
 | `GITFORGEOPS_RELEASE_ENABLED` | unset | Set to `true` to let `release.yml` publish from a repository other than upstream. Its Docker Hub credentials are then secrets of the `release` environment, never repository secrets, and the settings audit checks that. |
 | `DOCKERHUB_IMAGE` | `ferrumedge/ferrum-edge-git-forge-ops` | Docker Hub target for `release.yml`. |
+
+The bundled workflows also pass these optional settings to the CLI. Set them as
+variables of the GitHub Environment, or of the repository to cover every
+environment. An unset variable keeps the default from
+[Environment variables](#environment-variables).
+
+| Variable | Read by |
+|---|---|
+| `FERRUM_ALLOW_UNKNOWN_FIELDS` | apply, drift check, trusted PR review, `rotate.yml`, `materialize-file.yml`, and `edge-main-drift.yml` (a repository or organization variable, because it binds no GitHub Environment) |
+| `FERRUM_GATEWAY_CONNECT_TIMEOUT_SECS`, `FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS`, `FERRUM_GATEWAY_MAX_RETRIES` | api-mode apply, drift check, trusted PR review, `rotate.yml` |
+| `FERRUM_GITHUB_CONNECT_TIMEOUT_SECS`, `FERRUM_GITHUB_REQUEST_TIMEOUT_SECS` | apply, trusted PR review, `rotate.yml`, `materialize-file.yml` |
+
+With `monitoring.unattended: true` the drift check binds `<env>-monitor`, so a
+variable of `<env>` does not reach it: set the variable there too. The
+required pull request check (`validate-pr.yml`) passes none of them, so a pull
+request that needs `FERRUM_ALLOW_UNKNOWN_FIELDS` fails that check.
 
 ## Gateway write requirements
 
@@ -362,7 +440,9 @@ Blank values count as unset. Present values are validated before anything else
 runs: unknown modes, bad booleans (accepted: `true`, `false`, `1`, `0`,
 case-insensitive), malformed numbers, zero for the timeout and TTL settings
 (retries accept `0`), and bad URLs are errors. See
-[`.env.example`](../.env.example) for a local starting point.
+[`.env.example`](../.env.example) for a local starting point. `gitforgeops`
+does not load a `.env` file; load your copy into the shell first with
+`set -a; . ./.env; set +a`.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -376,7 +456,7 @@ case-insensitive), malformed numbers, zero for the timeout and TTL settings
 | `FERRUM_ADMIN_JWT_VIEWER_SECRET` | — | Viewer-capped signing key for `diff`. Issuer, audience and TTL settings apply to its tokens too; the role claim is always `viewer`. |
 | `FERRUM_GATEWAY_CA_CERT`, `FERRUM_GATEWAY_CLIENT_CERT`, `FERRUM_GATEWAY_CLIENT_KEY` | — | Base64 PEM TLS material. |
 | `FERRUM_TLS_NO_VERIFY` | `false` | Accept any gateway certificate. Local use only. |
-| `FERRUM_ALLOW_INSECURE_HTTP` | `false` | Allow an `http://` gateway or data-plane URL (data plane: literal loopback IP only). Local use only. |
+| `FERRUM_ALLOW_INSECURE_HTTP` | `false` | Allow an `http://` gateway or data-plane URL, at a literal loopback IP only ([Transport security](#transport-security)). Local use only. |
 | `FERRUM_CREDS_JSON_FILE` | — | Path to a credential bundle file: `{"FERRUM_CREDS_BUNDLE": {"<slot>": "<value>"}, ...}`. |
 | `FERRUM_CREDS_JSON` | — | The same JSON inline, for small tests. A flat slot map is rejected. |
 | `FERRUM_CREDS_JSON_OUTPUT_FILE` | — | Where a completed `apply` writes its final bundle (input plus new slots), mode 0600. Must differ from the input file. |
@@ -610,7 +690,10 @@ Also reported by `plan`:
 - a Proxy whose `listen_path`, `hosts`, effective `backend_scheme`,
   `upstream_subset`, `listen_port`, `frontend_tls` or `passthrough` changes;
 - an authentication plugin config that is deleted, disabled, or given a
-  different `plugin_name`;
+  different `plugin_name`, or whose new settings let a request through without
+  an identity (`jwks_auth` with `allow_missing_token: true`, or
+  `soap_ws_security` with no enabled `username_token`, `x509_signature` or
+  `saml` check);
 - a surviving proxy (declared or not) that stops running an authenticator it
   runs live (`proxy <ns>/<id> loses authenticator <plugin_name>`), counting
   only authenticators its listener runs. An authenticator with a `trigger`

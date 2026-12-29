@@ -43,8 +43,9 @@ binary never reaches; never add a name filter to it.
 
 - Workflow/script changes: run Python test discovery under `.github/scripts/tests`, the relevant
   policy scripts, `actionlint`, and `git diff --check`.
-- Agent setup changes: run `.github/scripts/check_agent_setup.py`, `bash -n` and `shellcheck` over
-  dispatchers and the shared resolver.
+- Agent setup changes: run
+  `python3 -m unittest discover -s .github/scripts/tests -p 'test_agent_launchers.py'`, `bash -n`
+  and `shellcheck` over dispatchers and the shared helpers in `.agents/skills/_lib`.
 - Documentation-only changes: still run the mandatory repository gate, then `git diff --check`.
 
 Report exact commands and counts. Treat every red CI check as real until logs prove an external
