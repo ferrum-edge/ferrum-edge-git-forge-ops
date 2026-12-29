@@ -264,9 +264,11 @@ with [Add staging in front of production](#add-staging-in-front-of-production).
    gh api repos/acme/gateway-config/environments/production --jq .name    # production
    ```
 
-   Delete every other environment except `settings-audit`, including a
+   Delete every environment that the configuration does not declare, including a
    `default` one GitHub may create: the audit holds every environment to these
-   rules. The script never reads or prints a secret value; it ends by listing
+   rules. Keep `settings-audit` and the other
+   [exceptions](docs/github-launch-controls.md#3-protect-every-deployment-environment).
+   The script never reads or prints a secret value; it ends by listing
    the `gh secret set` commands left for you.
 
 6. **Add the environment secrets** to `production`:
@@ -897,9 +899,9 @@ environments:
 The bootstrap creates `production-monitor` with no reviewer, deployment from
 the default branch only, and gateway read material only (no state-writer key,
 provisioner token or credential bundles). The settings audit,
-`check_supply_chain.py` and the config loader each enforce that. Once any
-environment opts in, the audit also requires a successful drift run in the
-last 48 hours. If you opt out again, delete the `production-monitor`
+`check_supply_chain.py` and the config loader each enforce that. Once an
+opted-in environment and its `-monitor` environment both exist on GitHub, the
+audit also requires a successful drift run in the last 48 hours. If you opt out again, delete the `production-monitor`
 environment, or the audit fails because it has no reviewer.
 
 **Credential scope:** the bundled drift check binds only the viewer-capped

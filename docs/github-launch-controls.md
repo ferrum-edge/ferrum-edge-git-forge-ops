@@ -529,11 +529,12 @@ review.
 
 **Delete every GitHub Environment that `.gitforgeops/config.yaml` does not
 declare**, including the `default` environment GitHub creates on some
-repositories. Two exceptions: `settings-audit` (§5) and `<env>-monitor` while
-`<env>` sets `monitoring.unattended: true` (§3.1). The settings audit
-lists every environment through `GET /repos/{repo}/environments` and holds each
-one to the rules below, so one forgotten unprotected environment keeps the
-audit red. An unused environment is also a place to store credentials that no
+repositories. Three exceptions: `settings-audit` (§5), `<env>-monitor` while
+`<env>` sets `monitoring.unattended: true` (§3.1), and `release` while release
+publishing is enabled (§2), because it holds the registry credentials. The
+settings audit lists every environment through `GET /repos/{repo}/environments`
+and holds each one to the rules below, so one forgotten unprotected environment
+keeps the audit red. An unused environment is also a place to store credentials that no
 workflow guard covers.
 
 `settings-audit` is exempt from the reviewer and self-review rules only,
@@ -1219,8 +1220,7 @@ preflight refuses it as a dispatch input.
   **Secrets: read** on the audit token there; values are never read;
 - every environment's reviewer, self-review and branch policy (exactly the
   default branch, plus `v*` tags for `release`);
-- gateway monitoring coverage, once any environment opts into unattended drift
-  monitoring (below).
+- gateway monitoring coverage, where it applies (below).
 
 It runs weekly and on `workflow_dispatch`. GitHub silently disables scheduled
 workflows after 60 days without repository activity, and a stopped audit looks
@@ -1241,8 +1241,8 @@ when it is older than `--monitoring-max-age-hours` (default 48: two nightly
 periods, enough slack for one missed run). An unreadable run history fails
 closed.
 
-This check applies only once at least one `<env>-monitor` environment exists
-whose `<env>` sets `monitoring.unattended: true`. Until then the audit reports:
+This check applies only once some `<env>` sets `monitoring.unattended: true` and
+both `<env>` and `<env>-monitor` exist on GitHub. Until then the audit reports:
 
 ```
 PASS: drift monitoring is approval-gated: no environment declares
