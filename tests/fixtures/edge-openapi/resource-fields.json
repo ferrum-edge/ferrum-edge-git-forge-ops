@@ -1,10 +1,10 @@
 {
   "source": {
     "repository": "ferrum-edge/ferrum-edge",
-    "tag": "v1.4.0",
-    "commit": "51db83be5d135b3d0351914a5555d52622a98865",
+    "tag": "v1.5.0",
+    "commit": "bb0ac8d7ef7b4730503da236ac2ec4ede0a83366",
     "path": "openapi.yaml",
-    "sha256": "c45256e3a74d1bd97105ac03a9005ef12f11eb46bf0ffb2946052477ff818823"
+    "sha256": "dc1303e9fb008bc615da53fc049978b4ceb76c1ee52bf4590e50f03066b3939b"
   },
   "schemas": {
     "Proxy": {
