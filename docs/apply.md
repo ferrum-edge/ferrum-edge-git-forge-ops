@@ -65,9 +65,9 @@ Retried:
   other field besides `error` (no `applied`, `reason`, `rollback`,
   `restore_errors`, `restore_error_details`, `api_specs_at_risk`,
   `confirmation_required`, or any field this build does not model) and a valid
-  UTF-8 body, on **every** mutation, creates and `POST /batch` included. Edge's admin write gate returns this
-  body, before any handler runs, to every config-database mutation for as long
-  as the database is marked unavailable after a failed poll, and `/restore`
+  UTF-8 body, on **every** mutation, creates and `POST /batch` included. Edge's
+  admin write gate returns this body, before any handler runs, to every
+  config-database mutation for as long as the database is marked unavailable after a failed poll, and `/restore`
   returns it for its own pre-delete aborts, so nothing was written. The
   request is re-sent unchanged (a restore with the identical prepared body and
   namespace token). If every attempt is refused (later attempts that fail to
@@ -122,14 +122,17 @@ Never retried:
   identifies it and the id passes Edge's resource-id grammar (an ASCII letter
   or digit, then letters, digits, `.`, `_` or `-`; at most 254 characters).
   The identity comes from the structured field `restore_error_details`,
-  `[{"resource_type": "<type>", "resource_id": "<id>"}]`. Edge up to 1.4.0
-  does not send it; there the text of `restore_errors` is read, in its
-  documented form only: `data-integrity failure decoding <type> resource
-  "<id>"`. Without an id (`resource_id` left out, or `(id unavailable)` in the
-  text), or with an id outside that grammar, only the type is named. Any other
-  text names nothing, and neither does a malformed `restore_error_details`, more
-  than one entry in it, or one that differs from a documented text beside it.
-  A `400` means the gateway's own checks refused the payload before it deleted anything, so the namespace is unchanged. The
+  `[{"resource_type": "<type>", "resource_id": "<id>"}]`, which Edge 1.5.0
+  adds. Edge up to 1.4.0 does not send it; there the text of `restore_errors`
+  is read, in its documented form only: `data-integrity failure decoding <type>
+  resource "<id>"`. Without an id (`resource_id` left out, or
+  `(id unavailable)` in the text), or with an id outside that grammar, only the
+  type is named. Any other text names nothing, and neither does a malformed
+  `restore_error_details`, more than one entry in it, or one that differs from a
+  documented text beside it. Edge up to 1.5.0 gives this `500` only to a restore
+  without `If-Match`. GitForgeOps always sends `If-Match`, and Edge then answers
+  `503` and names no row. A `400` means the gateway's own checks refused the
+  payload before it deleted anything, so the namespace is unchanged. The
   repository's resources passed `ferrum-edge validate` before the request, so
   look for the cause in what that check does not see: a gateway of another
   release, or the live rows that API specs own, which `full_replace` sends back
@@ -435,7 +438,7 @@ capability refuses the operation that needs it. Ordinary diff, plan, review and
 viewer drift reads retain their current endpoints and explain these runtime
 requirements. The conditional API owner contract was published at Edge
 `c764084b3b51c3f7ffde268c039688d35e49c553`. The paired gateway is published
-v1.4.0, with exact binary and image pins in the
+v1.5.0, with exact binary and image pins in the
 [release baseline](../release/baseline.json). The release gate requires
 GitForgeOps enforcement qualification against those bytes; each published
 [GitHub Release](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases)
@@ -483,11 +486,16 @@ limits for connecting to a silent mesh control plane or SPIRE agent),
 (no database migration; ConfigSync build identity `1.3.0+configsync.r12`; a
 control plane broadcasts an admin write soon after the commit; `POST /batch`
 can answer `409` until a stored invalid `udp_rate_limiting` attachment is
-repaired; adds `cache_verified_tokens` and `redis_local_copy_max_bytes`), and
+repaired; adds `cache_verified_tokens` and `redis_local_copy_max_bytes`),
 [v1.4.0](https://github.com/ferrum-edge/ferrum-edge/blob/51db83be5d135b3d0351914a5555d52622a98865/docs/upgrade_guide.md#upgrading-to-140)
 (no database migration; ConfigSync build identity `1.4.0+configsync.r12`;
 `/restore` refuses a `proxy`-scoped plugin on a proxy that does not support it;
-MySQL refuses values that are too long for their column).
+MySQL refuses values that are too long for their column), and
+[v1.5.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-150)
+(the first 1.x database migration, SQL `V002` / MongoDB index plan version 2,
+which adds one index; 1.4.0 does not start on a migrated database, so back up
+the database first; ConfigSync build identity `1.5.0+configsync.r12`; adds
+`restore_error_details` to the `500` answer of an unconditional `/restore`).
 
 **Proxies and their plugins.** Ferrum Edge rewrites a proxy's association list
 itself when a scoped plugin is created, retargeted or removed. A proxy this

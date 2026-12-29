@@ -5,6 +5,12 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.5.0] - @@RELEASE_DATE@@
+
+Back up the gateway's database before you upgrade to Ferrum Edge 1.5.0. It has the
+first database migration of the 1.x line, and 1.4.0 refuses to start on the
+migrated database.
+
 ### Added
 
 - `validate` reports environments `<env>` and `<env>-mesh` that would publish to
@@ -16,9 +22,16 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- GitForgeOps pairs with Ferrum Edge v1.5.0 and `contracts-edge-1.5.0`. The
+  validator, the lifecycle suite's gateway and the gateway in the container image
+  move from v1.4.0 to v1.5.0. No resource field, sensitivity rule or plugin name
+  changes. The README upgrade notes cover the database migration.
 - A restore that Ferrum Edge aborts for undecodable stored data names the row
-  from the structured `restore_error_details` field when the gateway sends it.
+  from the structured field `restore_error_details`, which Ferrum Edge 1.5.0 adds.
   The text of `restore_errors` is still read for Ferrum Edge up to 1.4.0 (#867).
+  Ferrum Edge names the row only for a restore without `If-Match`. GitForgeOps
+  always sends `If-Match`, and Ferrum Edge 1.5.0 still answers that with `503`
+  and no name.
 - `verify` parses the gateway CA once per traffic check instead of for every
   attempt. Every attempt still opens a new connection and verifies the
   certificate (#890).
