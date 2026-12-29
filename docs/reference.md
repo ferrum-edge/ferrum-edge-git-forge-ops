@@ -134,7 +134,7 @@ leaves `success` and the validators' own results as they were.
 and prints an `=== Apply Blockers ===` section for:
 
 - gateway or mesh validation failing or not running;
-- an error-severity security finding;
+- an error-severity [security finding](policies.md#security-audit);
 - an error-severity policy violation with no verified override;
 - an `alloc=require` slot with no bundle value;
 - an unacknowledged credential slot remap;

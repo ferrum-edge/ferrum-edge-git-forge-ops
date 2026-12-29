@@ -597,7 +597,8 @@ Each is described in [Policy rules](docs/policies.md), and every key is shown in
 
 ### Overriding a blocking finding
 
-To let a PR through an error-severity policy violation or security finding:
+To let a PR through an error-severity policy violation or
+[security finding](docs/policies.md#security-audit):
 
 1. An account with the required permission (default `write`) adds the
    `gitforgeops/policy-override` label (or your configured label).
