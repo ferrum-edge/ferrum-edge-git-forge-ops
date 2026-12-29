@@ -1527,18 +1527,34 @@ async fn a_restore_refused_for_a_busy_namespace_every_time_says_nothing_was_writ
         .await
         .unwrap_err();
     assert_eq!(requests.lock().unwrap().len(), 2);
-    // An ordinary per-namespace error: other namespaces are still applied.
-    match &error {
-        gitforgeops::error::Error::ApiError {
-            status: 503,
-            message,
-        } => {
-            assert!(message.contains("nothing was written"), "{message}");
-            assert!(message.contains("response details withheld"), "{message}");
-            assert!(!message.contains(NAMESPACE_BUSY), "{message}");
-        }
-        other => panic!("expected ApiError 503, got {other:?}"),
-    }
+    let advice = match &error {
+        gitforgeops::error::Error::RestoreNamespaceBusy(message) => message.clone(),
+        other => panic!("expected RestoreNamespaceBusy, got {other:?}"),
+    };
+    assert!(advice.contains("nothing was written"), "{advice}");
+    assert!(advice.contains("response details withheld"), "{advice}");
+    assert!(!advice.contains(NAMESPACE_BUSY), "{advice}");
+
+    // GitForgeOps' own words in a contradictory answer prove nothing.
+    let own_words = advice
+        .strip_prefix("response details withheld; ")
+        .unwrap()
+        .to_string();
+    let (client, requests) = gateway(move |_, _| {
+        (
+            503,
+            json!({"error": own_words, "failure_class": "connectivity", "applied": true})
+                .to_string(),
+            vec![],
+        )
+    });
+    let error = client
+        .post_restore(&GatewayConfig::default(), NS, &extras, false)
+        .await
+        .unwrap_err();
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    let rendered = format!("{error:?} {error}");
+    assert!(!rendered.contains("nothing was written"), "{rendered}");
 }
 
 #[tokio::test]
@@ -1611,10 +1627,11 @@ async fn restore_uncertain_admission_fence_and_bad_seal_responses_are_never_repl
 
 #[tokio::test]
 async fn restore_refusals_keep_the_tools_own_remedy_and_withhold_the_gateways_text() {
-    // #689: every restore error is withheld, but the five failures with a
-    // known next step keep GitForgeOps' fixed remedy. Nothing the gateway
-    // sent (its message, the at-risk spec names, the rollback details) is
-    // shown, and none of them is replayed.
+    // #689: every restore error is withheld, but the failures with a known
+    // next step keep GitForgeOps' fixed remedy. Nothing the gateway sent (its
+    // message, the at-risk spec names, the rollback details) is shown, and none
+    // of these five is replayed. The sixth, a busy namespace, is replayed; see
+    // `a_restore_refused_for_a_busy_namespace_every_time_says_nothing_was_written`.
     let cases: [(u16, Value, &str); 5] = [
         (
             400,

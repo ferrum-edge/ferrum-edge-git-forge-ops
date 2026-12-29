@@ -603,8 +603,9 @@ namespace payload is built before the first mutation.
   `412` is not credited to this run's own write. A restore keeps its per-namespace
   mapping, and is also retried on Edge's busy-namespace 503
   (`is_busy_namespace_refusal`: the exact `error` text and no other field), which
-  Edge sends only before the restore changes anything. Any other ambiguous outcome
-  is checked against an authoritative (non-cached) backup (`LiveMatch`):
+  Edge sends only before the restore changes anything. If that outlasts the
+  retries, it is `RestoreNamespaceBusy`, which does not stop the run. Any other
+  ambiguous outcome is checked against an authoritative (non-cached) backup (`LiveMatch`):
   - **exact** row live → an idempotent PUT declares repository ownership and the
     create is recorded (conditional on a tagged read taken before the backup);
   - row **absent** → the write did not commit; ordinary per-resource error, run

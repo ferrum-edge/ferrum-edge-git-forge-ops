@@ -82,14 +82,21 @@ Retried:
   `DELETE` whose earlier attempt got another retryable answer (a `502`, say)
   may have been applied by it, so it stays a per-resource error. A
   `/restore` reports a per-namespace error and other namespaces continue;
-- HTTP 503 on `/restore` when another writer holds the namespace: the body is
+- HTTP 503 on `/restore` when Edge cannot get exclusive access to the namespace:
+  the body is
   `{"error":"Namespace mutation is temporarily unavailable; retry later"}` with
   no other field. Edge sends it only before the restore changes anything, so the
   identical prepared body and namespace token are sent again. If every attempt is
-  refused, the namespace fails with "nothing was written" and other namespaces
-  continue. Edge gives the same answer while an earlier operation with an unknown
-  outcome keeps the namespace locked; that needs the recovery described in Edge's
-  `docs/admin_backup_restore.md`.
+  refused, the namespace fails as `RestoreNamespaceBusy` with "nothing was
+  written", and other namespaces continue. Usually another write is running. An
+  earlier operation with an unknown outcome can also leave the namespace locked;
+  that needs the recovery described in Edge's `docs/admin_backup_restore.md`.
+
+  Edge waits up to 120 seconds for another writer before it answers. With the
+  default `FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS` of `60`, the request times out
+  first, which proves nothing: the run stops as `AmbiguousMutation` and the
+  restore is not sent again. Set the timeout above 120 seconds, for example
+  `150`, to get Edge's answer.
 
 Never retried:
 

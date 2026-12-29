@@ -749,7 +749,7 @@ pub(super) fn withhold_error(error: Error) -> Error {
 /// API specs at risk (`--confirm-api-spec-deletion`), an incomplete rollback
 /// ("Do NOT re-run apply"), a data-integrity abort (prior configuration
 /// intact; repair the stored row, named when Edge identifies it in its checked
-/// form), a namespace another writer holds (nothing written; re-run), a payload
+/// form), a namespace Edge could not lock (nothing written; re-run), a payload
 /// Edge's own checks refuse and a body over the restore limit.
 pub(super) fn withhold_restore_error(error: Error) -> Error {
     const WITHHELD: &str = "response details withheld";
@@ -771,13 +771,9 @@ pub(super) fn withhold_restore_error(error: Error) -> Error {
             Error::RestoreDataIntegrity(format!("{WITHHELD}; {remedy}"))
         }
         // `map_api_error`'s own text, carrying nothing from the response.
-        Error::ApiError {
-            status: 503,
-            message,
-        } if message == super::RESTORE_BUSY_NAMESPACE_ADVICE => Error::ApiError {
-            status: 503,
-            message: format!("{WITHHELD}; {message}"),
-        },
+        Error::RestoreNamespaceBusy(remedy) => {
+            Error::RestoreNamespaceBusy(format!("{WITHHELD}; {remedy}"))
+        }
         Error::ApiError { status: 413, .. } => Error::ApiError {
             status: 413,
             message: format!("{WITHHELD} — {}", super::RESTORE_BODY_LIMIT_ADVICE),

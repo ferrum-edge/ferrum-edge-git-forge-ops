@@ -707,7 +707,8 @@ fn restore_500_with_dirty_rollback_is_never_retried() {
 
     // A clean rollback is safer than an incomplete one, but a destructive
     // restore is still not generally idempotent. Only the gateway's explicit
-    // pre-commit connectivity marker permits replay.
+    // precommit refusals (`failure_class: connectivity` and the busy-namespace
+    // 503) permit replay.
     let clean = body(r#"{"error":"restore failed","rollback":"completed"}"#);
     assert_eq!(
         classify_retry(500, &clean, RequestKind::Restore),
@@ -807,11 +808,10 @@ fn restore_refused_for_a_busy_namespace_is_retryable_and_not_ambiguous() {
         RetryDecision::Retry
     );
     match map_api_error(503, NAMESPACE_BUSY, RequestKind::Restore) {
-        gitforgeops::error::Error::ApiError {
-            status: 503,
-            message,
-        } => assert!(message.contains("nothing was written"), "{message}"),
-        other => panic!("expected ApiError 503, got {other:?}"),
+        gitforgeops::error::Error::RestoreNamespaceBusy(message) => {
+            assert!(message.contains("nothing was written"), "{message}");
+        }
+        other => panic!("expected RestoreNamespaceBusy, got {other:?}"),
     }
 
     // Other requests keep their rules: a create is sent once.

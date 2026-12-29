@@ -135,6 +135,13 @@ pub enum Error {
     )]
     RestoreDataIntegrity(String),
 
+    /// Edge refused a `/restore` before it started, because it could not get
+    /// exclusive access to the namespace (`http_client::is_busy_namespace_refusal`).
+    /// Nothing was written, and other namespaces are still applied. Carries
+    /// GitForgeOps' own text only.
+    #[error("restore not started: {}", safe_block(.0))]
+    RestoreNamespaceBusy(String),
+
     /// A newer gateway returned a top-level backup section this client cannot
     /// safely carry through `/restore`. Omitting it could destroy data owned by
     /// that newer capability, so full-replace must stop before mutation.

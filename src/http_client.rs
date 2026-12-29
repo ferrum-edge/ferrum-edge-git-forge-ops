@@ -2293,7 +2293,7 @@ pub enum RetryDecision {
 ///   mutation before running it, so nothing was written: safe to retry on
 ///   every request kind, including a create, a batch create and `/restore`.
 /// - `/restore` 503 with only Edge's busy-namespace `error`
-///   ([`is_busy_namespace_refusal`]) ⇒ another writer holds the namespace, and
+///   ([`is_busy_namespace_refusal`]) ⇒ Edge could not lock the namespace, so
 ///   nothing was deleted or written: safe to retry.
 /// - `/restore` 500 with `failure_class: data_integrity` ⇒ nothing was
 ///   deleted, but the same stored data fails every retry: never retried.
@@ -2349,12 +2349,16 @@ pub fn is_precommit_connectivity_refusal(status: u16, body: &ApiErrorBody) -> bo
 /// (`tests/unit/edge_main_openapi_tests.rs`).
 pub const BUSY_NAMESPACE_ERROR: &str = "Namespace mutation is temporarily unavailable; retry later";
 
-/// Ferrum Edge's refusal of a `/restore` because another writer holds the
-/// namespace, or because an operation whose outcome is unknown left it locked:
-/// `503` with [`BUSY_NAMESPACE_ERROR`] as `error` and no other field. Edge (checked
-/// from 0.9.21 on) sends it only before the restore deletes or replaces anything.
-/// Edge up to 1.5.0 answers the first wait for the namespace with
-/// `failure_class: connectivity` instead ([`is_precommit_connectivity_refusal`]).
+/// Ferrum Edge's refusal of a `/restore` because it could not get exclusive
+/// access to the namespace: `503` with [`BUSY_NAMESPACE_ERROR`] as `error` and
+/// no other field. Usually another writer holds the namespace, or an operation
+/// whose outcome is unknown left it locked. Edge (checked from 0.9.21 on) sends
+/// it only before the restore deletes or replaces anything.
+///
+/// Edge waits up to 120 seconds for another writer's lease first, longer than
+/// the default `FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS`. After that wait, Edge up to
+/// 1.5.0 answers with `failure_class: connectivity` instead
+/// ([`is_precommit_connectivity_refusal`]).
 ///
 /// Only `/restore` decides on it. A create keeps its own handling of a `503`.
 pub fn is_busy_namespace_refusal(status: u16, body: &ApiErrorBody) -> bool {
@@ -2437,11 +2441,11 @@ const API_SPECS_AT_RISK_REMEDY: &str = "API specs are managed through the admin 
 const RESTORE_MANUAL_RECOVERY_REMEDY: &str = "the namespace may hold a partially restored \
      configuration. Do NOT re-run apply — inspect the gateway with `gitforgeops diff`, restore \
      from a known backup if needed, then reconcile.";
-const RESTORE_BUSY_NAMESPACE_ADVICE: &str =
-    "another write holds this namespace on the gateway, or \
-     an earlier operation left it locked, so the gateway refused the restore before changing \
-     anything: nothing was written. Re-run apply. If it is refused again without another write \
-     running, recover the namespace as described in Ferrum Edge's docs/admin_backup_restore.md.";
+const RESTORE_BUSY_NAMESPACE_ADVICE: &str = "the gateway could not get exclusive access to this \
+     namespace, so it refused the restore before changing anything: nothing was written. Usually \
+     another write is running: re-run apply. If the restore is refused again, check the gateway's \
+     log; an earlier operation may have left the namespace locked (see Ferrum Edge's \
+     docs/admin_backup_restore.md).";
 const RESTORE_DATA_INTEGRITY_INTACT: &str = "the gateway aborted the restore before deleting \
      anything, so the namespace's prior configuration is intact.";
 const RESTORE_DATA_INTEGRITY_REPAIR: &str = "Re-running apply fails the same way until that row \
@@ -2896,12 +2900,12 @@ pub fn map_api_error_with_redirect_base(
     }
 
     // Refused before it started, for this namespace only: not an ambiguous
-    // mutation, and other namespaces are still applied.
+    // mutation, and other namespaces are still applied. A type of its own, so
+    // no text from the gateway can pass for it.
     if kind == RequestKind::Restore && is_busy_namespace_refusal(status, &parsed) {
-        return crate::error::Error::ApiError {
-            status,
-            message: RESTORE_BUSY_NAMESPACE_ADVICE.to_string(),
-        };
+        return crate::error::Error::RestoreNamespaceBusy(
+            RESTORE_BUSY_NAMESPACE_ADVICE.to_string(),
+        );
     }
 
     // Only `post_restore` sends this kind, and it withholds the gateway's text,

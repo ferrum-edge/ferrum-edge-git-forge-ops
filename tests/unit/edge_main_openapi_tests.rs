@@ -376,8 +376,9 @@ fn edge_main_openapi_declares_every_field_gitforgeops_emits() {
 /// Reviewed against Edge v0.9.21 and Edge `main` at
 /// `27fbab8a2906801ebc3f8155ce850e37f8427e60` (1.0.0): the 400 `validation_errors`,
 /// the 501 `detail` / `rollback` and the 503 `applied` / `reason` / `rollback`
-/// that `main` adds keep a refused restore refused (no retry; a 503 carrying
-/// anything beside `failure_class: connectivity` is never replayed). Edge
+/// that `main` adds keep a refused restore refused (no retry; only a 503 with
+/// `failure_class: connectivity`, or with the busy-namespace `error` text, and no
+/// other field is replayed). Edge
 /// `main` at `aa22c6a8d80df3666e980df727474964fa7a12f7` (#7912) declares
 /// `failure_class` on the shared `Error` schema, so the 401, 403, 408, 412,
 /// 413 and 507 restore responses document it too. Edge sets it only on the
@@ -512,6 +513,7 @@ const RESTORE_RESPONSE_FIELDS_RELIED_ON: &[(&str, &str)] = &[
     ("409", "api_specs_at_risk"),
     ("500", "failure_class"),
     ("500", "rollback"),
+    ("503", "error"),
     ("503", "failure_class"),
 ];
 
