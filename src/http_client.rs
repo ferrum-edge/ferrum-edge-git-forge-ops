@@ -2177,7 +2177,7 @@ pub struct ApiErrorBody {
     #[serde(default)]
     pub restore_errors: Option<Vec<serde_json::Value>>,
     /// The structured identity of the row a data-integrity restore abort could
-    /// not decode, beside the unchanged `restore_errors` (Edge after 1.4.0).
+    /// not decode, beside the unchanged `restore_errors` (Edge 1.5.0 and later).
     /// Kept as sent, `null` included, so a malformed value is seen as present
     /// ([`restore_abort_row`]) and does not spoil the rest of the envelope.
     #[serde(default, deserialize_with = "present_value")]
