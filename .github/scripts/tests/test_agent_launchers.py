@@ -747,6 +747,9 @@ CONFIG_FILES = (
     ".OpenCode/plugins/extra.js",
     "opencode.json",
     "opencode.jsonc",
+    "GEMINI.md",
+    "AGENTS.override.md",
+    "CLAUDE.local.md",
 )
 
 # The only inherited variables the launchers run with here, so the developer's or

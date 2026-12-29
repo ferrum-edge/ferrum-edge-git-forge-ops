@@ -29,6 +29,9 @@ AGENT_CONFIG_PATHSPECS=(
   ':(top,icase).mcp.json'
   ':(top,icase)opencode.json'
   ':(top,icase)opencode.jsonc'
+  ':(top,icase)GEMINI.md'
+  ':(top,icase)AGENTS.override.md'
+  ':(top,icase)CLAUDE.local.md'
   # Left out: plain-text rules, nested worktrees, and lock files an earlier
   # session left. The briefs tell every worker to read the rules, so refusing to
   # start would protect nothing. The root AGENTS.md and CLAUDE.md are not listed
