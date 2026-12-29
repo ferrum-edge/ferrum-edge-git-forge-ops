@@ -1030,8 +1030,8 @@ async fn whole_document_read_errors(
 
 #[tokio::test]
 async fn an_oversized_success_response_is_reported_as_too_large() {
-    // One byte over the limit, sent as one well-formed response: the document
-    // is not malformed, and no timeout setting makes it readable.
+    // One byte over the limit. The body is only spaces, which is not JSON
+    // either: the size is reported, not a parse error.
     const OVERSIZED: usize = 64 * 1024 * 1024 + 1;
     let errors = whole_document_read_errors(OVERSIZED, OVERSIZED).await;
     for error in &errors {
