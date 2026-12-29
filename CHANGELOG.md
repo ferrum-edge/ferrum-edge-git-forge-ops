@@ -44,7 +44,7 @@ the old checker refuses the new `validate-pr.yml`.
   variables. Before this, a variable with one of these names had no effect. The
   pull request check `validate-pr.yml` binds no GitHub Environment and passes
   only `FERRUM_ALLOW_UNKNOWN_FIELDS`, from a repository or organization variable.
-  GitHub passes no variables to a pull request from a fork.
+  By default GitHub passes no variables to a pull request from a fork.
 - When a namespace's `/backup` or `/config/export` is over the 64 MiB response
   limit or breaks off, the error says so. It used to report an invalid response
   from the gateway. The limit is unchanged and is now in the Scale table of

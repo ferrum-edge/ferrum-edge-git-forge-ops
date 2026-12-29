@@ -403,13 +403,13 @@ so is updating from `v1.5.0` or older to a later release: the check names
 the workflows are the same in both.
 
 Do not merge past the red check. Update in two pull requests, with the tag of
-the release you adopt:
+the release you adopt in place of `<tag>`:
 
 1. Take only the new checker, on its own branch:
 
    ```bash
    git switch -c chore/adopt-upstream-checker
-   git fetch https://github.com/ferrum-edge/ferrum-edge-git-forge-ops.git v1.5.0
+   git fetch https://github.com/ferrum-edge/ferrum-edge-git-forge-ops.git <tag>
    git checkout FETCH_HEAD -- .github/scripts/check_supply_chain.py
    git commit -m 'Adopt the upstream supply-chain checker'
    ```
@@ -421,7 +421,7 @@ the release you adopt:
    by path
    ([launch controls §2a](github-launch-controls.md#2a-require-the-trusted-workflows-by-path)).
    Then ask the ruleset's owner how to land this step.
-2. Merge it, update your branch from `main`, and run `apply --to v1.5.0` as
+2. Merge it, update your branch from `main`, and run `apply --to <tag>` as
    above. The updater sees that the checker is already adopted. The rest now
    passes.
 

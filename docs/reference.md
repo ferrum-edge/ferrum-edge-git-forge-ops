@@ -407,9 +407,10 @@ environment. An unset variable keeps the default from
 | `FERRUM_GITHUB_CONNECT_TIMEOUT_SECS`, `FERRUM_GITHUB_REQUEST_TIMEOUT_SECS` | apply, trusted PR review, `rotate.yml`, `materialize-file.yml` |
 
 With `monitoring.unattended: true` the drift check binds `<env>-monitor`, so a
-variable of `<env>` does not reach it: set the variable there too. GitHub passes
-no variables to a pull request from a fork, so `validate-pr.yml` keeps the
-default there.
+variable of `<env>` does not reach it: set the variable there too. By default
+GitHub passes no variables to a pull request from a fork, so `validate-pr.yml`
+keeps the default there. A private repository can be set to pass variables
+to such pull requests; then the variable counts there too.
 
 ## Gateway write requirements
 

@@ -210,8 +210,8 @@ Environment; see
 [GitHub Actions variables](reference.md#github-actions-variables). Limits:
 
 - **The pull request check binds no GitHub Environment.** `validate-pr.yml`
-  reads only a repository or organization variable, and GitHub passes neither to
-  a pull request from a fork.
+  reads only a repository or organization variable. By default GitHub passes
+  neither to a pull request from a fork.
 - **Nested unknown fields stay fatal** with or without the flag.
 - **The flag is for version skew.** Upgrade GitForgeOps when a release catches
   up.
