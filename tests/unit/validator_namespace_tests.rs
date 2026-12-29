@@ -297,6 +297,11 @@ fn selected_namespace_overrides_ambient_child_context_and_keeps_parent_typo_gate
         assert_eq!(output.status.code(), Some(1), "{}", output_text(&output));
         let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(report["empty_namespace_filter"], "error");
+        if args[0] == "validate" {
+            // No validator rejected anything; the filter alone fails it.
+            assert_eq!(report["success"], false);
+            assert_eq!(report["exit_code"], 1);
+        }
         repo.assert_calls(&[], false);
     }
 

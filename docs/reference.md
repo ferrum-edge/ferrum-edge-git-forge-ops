@@ -110,12 +110,16 @@ apply to the export.
 `apply` never asks a question. Without `--auto-approve`:
 
 - **api mode** prints the changes, adoptions, refused namespaces and credential
-  slots an apply would handle, changes nothing and exits `0`. It exits `0` even
-  when the preview lists a refused namespace or says that apply would stop
-  before any write. A pipeline that must deploy has to pass the flag;
+  slots an apply would handle. It changes no resource, allocates no credential
+  and exits `0`, even when the preview lists a refused namespace or says that
+  apply would stop before any write. A pipeline that must deploy has to pass the
+  flag;
 - **file mode** writes the files, because there is no live gateway to compare
   with. Only when a credential slot needs allocation does it print a preview,
   write nothing and exit `0`.
+
+Every `apply`, a preview included, first removes a file that an earlier run left
+at `FERRUM_CREDS_JSON_OUTPUT_FILE`.
 
 Everything that fails before the preview is complete still exits `1`: a tree
 that does not load, an error-severity security or policy finding, a missing
@@ -173,8 +177,9 @@ Both shapes also have these top-level keys:
   `validate` reads no gateway, so they never hold anything else;
 - `empty_namespace_filter`: `null`, or `error` or `warning` when the filter
   selects nothing from a tree that has resources. Then
-  `empty_namespace_filter_message` holds the reason, and an `error` also makes
-  `success` `false`. See [Namespace filters](#namespace-filters).
+  `empty_namespace_filter_message` holds the reason. An `error` also marks the
+  gateway document as failed, whatever its validator said: `success` is `false`
+  and `exit_code` is `1`. See [Namespace filters](#namespace-filters).
 
 `output_files` appears only when [Shared output files](#shared-output-files) has
 something to report.
@@ -393,7 +398,7 @@ environment. An unset variable keeps the default from
 
 | Variable | Read by |
 |---|---|
-| `FERRUM_ALLOW_UNKNOWN_FIELDS` | apply, drift check, trusted PR review, `rotate.yml`, `materialize-file.yml`, and `edge-main-drift.yml` (repository variable only, because it binds no GitHub Environment) |
+| `FERRUM_ALLOW_UNKNOWN_FIELDS` | apply, drift check, trusted PR review, `rotate.yml`, `materialize-file.yml`, and `edge-main-drift.yml` (a repository or organization variable, because it binds no GitHub Environment) |
 | `FERRUM_GATEWAY_CONNECT_TIMEOUT_SECS`, `FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS`, `FERRUM_GATEWAY_MAX_RETRIES` | api-mode apply, drift check, trusted PR review, `rotate.yml` |
 | `FERRUM_GITHUB_CONNECT_TIMEOUT_SECS`, `FERRUM_GITHUB_REQUEST_TIMEOUT_SECS` | apply, trusted PR review, `rotate.yml`, `materialize-file.yml` |
 
