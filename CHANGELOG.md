@@ -5,6 +5,68 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- The agent launchers accept `--allow-agent-config-changes`, for a worktree whose
+  agent configuration you changed yourself or have fully reviewed.
+
+### Changed
+
+- `apply --help` describes `--auto-approve`. A preview that lists something ends
+  with "Nothing was applied" (api mode) or "Nothing was written" (file mode); an
+  api-mode preview without changes still ends with "No changes to apply." What
+  `apply` does and its exit codes are unchanged: without the flag, api mode only
+  prints a preview and exits `0`.
+- The agent launchers exit `2` when the worktree adds or changes agent
+  configuration (`.agents/`, `.claude/`, `.codex/`, `.mcp.json`, `GEMINI.md`,
+  `AGENTS.override.md`, `CLAUDE.local.md` and similar), or when they cannot
+  compare it. They compare the bytes, type and executable bit on disk with the
+  commit where the worktree left the default branch (`origin/HEAD`, or
+  `origin/main` when that is not set). Run `git fetch origin` first.
+- The Opus launcher starts Claude without any configured MCP server, and the
+  opencode launchers do not load skills from the worktree.
+- `code-scanning.yml` requests `actions: read`, which the CodeQL actions need in
+  a private repository.
+
+### Fixed
+
+- The bundled workflows pass `FERRUM_ALLOW_UNKNOWN_FIELDS`,
+  `FERRUM_GATEWAY_CONNECT_TIMEOUT_SECS`, `FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS`,
+  `FERRUM_GATEWAY_MAX_RETRIES`, `FERRUM_GITHUB_CONNECT_TIMEOUT_SECS` and
+  `FERRUM_GITHUB_REQUEST_TIMEOUT_SECS` to the CLI when they are set as GitHub
+  variables. Before this, a variable with one of these names had no effect. The
+  pull request check `validate-pr.yml` does not pass `FERRUM_ALLOW_UNKNOWN_FIELDS`
+  yet.
+- When a namespace's `/backup` or `/config/export` is over the 64 MiB response
+  limit or breaks off, the error says so. It used to report an invalid response
+  from the gateway. The limit is unchanged and is now in the Scale table of
+  `docs/apply.md`.
+- The settings audit names the missing `Actions: read` permission when GitHub
+  refuses to list an environment, its branch policies or the drift-check runs.
+  The setup documents, the bootstrap script, `doctor` and the audit's own message
+  for a missing token list every permission the token needs:
+  `Administration: read` and `Environments: read` always, `Actions: read` on a
+  private or internal repository, and `Secrets: read` where `release.yml`
+  publishes.
+- `doctor` says that `FERRUM_ALLOW_INSECURE_HTTP=true` works only for a literal
+  loopback IP such as `127.0.0.1`, not for `localhost`.
+- The README says that code scanning in a private repository needs a GitHub Code
+  Security license, and lists the base-image canary's issue and the dated Git
+  assessment under the Day-2 duties.
+- The README, `docs/reference.md` and `.env.example` say that `gitforgeops` does
+  not load `.env`, and how to load it into a shell. `.env.example` says when
+  `review` exits `1` on pending allocation.
+- `docs/reference.md` lists authentication plugin settings that let a request
+  through without an identity as breaking changes, and says that `drift-check.yml`
+  does not bind the role claim.
+- `docs/template-updates.md` and the help of `template_update.py` say that
+  `detect-baseline` counts a symlinked managed file as a difference instead of
+  stopping.
+- The lifecycle guides pass `--environment` and `--release-tag-bypass` when they
+  bootstrap a new test copy, pass the admin and viewer secrets to an external
+  gateway run, and document `FERRUM_ADMIN_JWT_SECRET` and
+  `FERRUM_EDGE_BINARY_PATH`, which selects the gateway but not the validator.
+
 ## [1.5.0] - 2026-12-29
 
 Back up the gateway's database before you upgrade to Ferrum Edge 1.5.0. It has the
