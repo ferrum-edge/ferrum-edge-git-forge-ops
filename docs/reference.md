@@ -363,7 +363,9 @@ Blank values count as unset. Present values are validated before anything else
 runs: unknown modes, bad booleans (accepted: `true`, `false`, `1`, `0`,
 case-insensitive), malformed numbers, zero for the timeout and TTL settings
 (retries accept `0`), and bad URLs are errors. See
-[`.env.example`](../.env.example) for a local starting point.
+[`.env.example`](../.env.example) for a local starting point. `gitforgeops`
+does not load a `.env` file; load your copy into the shell first with
+`set -a; . ./.env; set +a`.
 
 | Variable | Default | Meaning |
 |---|---|---|

@@ -1107,9 +1107,16 @@ gitforgeops validate | diff | plan | apply | export | import | review
 ```
 
 Every command, flag, exit code and environment variable is in the
-[CLI and configuration reference](docs/reference.md). Copy `.env.example` for
-local runs; `FERRUM_ENV` selects an environment and `FERRUM_CREDS_JSON_FILE`
-points at a local credential bundle.
+[CLI and configuration reference](docs/reference.md). For local runs, copy
+`.env.example` to `.env`, fill it in, and load it into your shell. `gitforgeops`
+reads its settings from the environment and never loads the file itself:
+
+```bash
+set -a; . ./.env; set +a
+```
+
+`FERRUM_ENV` selects an environment and `FERRUM_CREDS_JSON_FILE` points at a
+local credential bundle.
 
 ### Install the CLI with Homebrew
 
