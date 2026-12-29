@@ -19,7 +19,8 @@ Apply works one namespace at a time (`apply_api` over
   [Changes made during an apply](#changes-made-during-an-apply). At about
   100 ms per call, 1,000 creates take about two minutes, and 1,000 modifies or
   deletes about four. A namespace whose diff is only adds uses `POST /batch`
-  instead.
+  instead, unless it adds a Consumer with a Basic auth password; see
+  [Apply ordering](#apply-ordering-and-the-batch-fast-path).
 - **`full_replace`** (exclusive mode only) builds and validates every
   namespace payload from `GET /backup?conditional=true` first, then calls
   `POST /restore?confirm=true` once per namespace with that original snapshot's
@@ -275,6 +276,16 @@ applied only for HTTP 200/201 with a complete `created` object whose
 `proxies`, `consumers`, `plugin_configs` and `upstreams` counts match the
 chunk. Anything else (including 207) is ambiguous and is resolved by the
 readback described under [Retries](#retries), never by replaying the batch.
+
+**Exception:** when one of the added Consumers has a plaintext `basicauth`
+`password` (a brokered one counts, because it is resolved by then), apply sends
+one create per resource in that namespace instead. It records a
+[binding for each password](reference.md#validation-and-diagnostics), which needs
+the `updated_at` value of that Consumer's own write, and a batch answers only
+with counts. The namespace is then not created in one transaction: if a create
+fails, the resources whose creates succeeded stay on the gateway, and the next
+apply sends the missing ones. Only a new proxy and its new scoped plugins still
+go through `POST /batch` together. A `password_hash` does not have this effect.
 
 A 501 or a definitive rejection (400/409/413/422) allows falling back to
 independent creates, except for a new proxy with new scoped plugins: that pair

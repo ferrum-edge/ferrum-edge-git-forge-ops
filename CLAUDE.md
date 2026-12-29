@@ -403,7 +403,10 @@ deletes in reverse).
   read is not sent (counted as already gone).
 - **Pure-add namespace** → transactional `POST /batch` (create-only,
   all-or-nothing, chunked under the 1 MiB `BATCH_MAX_BODY_BYTES` cap), falling
-  back to per-resource creates on 501.
+  back to per-resource creates on 501. A namespace that adds a Consumer with a
+  plaintext `basicauth` password uses per-resource creates instead
+  (`batch_has_plaintext_basicauth`): the password binding needs that write's
+  `updated_at`, and a batch answers only with counts.
 - New proxies and their new scoped plugins need one create transaction by
   default, even in mixed namespaces. A create group whose proxy depends on a
   PluginConfig whose write already failed is withheld and reported by name
