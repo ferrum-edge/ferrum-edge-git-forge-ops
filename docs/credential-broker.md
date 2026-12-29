@@ -26,7 +26,7 @@ Syntax: `${gh-env-secret:alloc=<mode>|len=<bytes>}`.
 | `alloc=require` (default) | The value must already be in the bundle; apply fails otherwise. |
 | `alloc=generate` | Generate a value on apply if the bundle has none. |
 | `alloc=rotate` | Same as `generate` at apply time. Marks the slot as meant for rotation; re-rotation is always an explicit `rotate` run. |
-| `len=<16..=256>` | Bytes of entropy for generated values. Default `32`, which encodes to 43 base64url characters. |
+| `len=<16..=256>` | Bytes of entropy for generated values. Default `32`, which encodes to 43 base64url characters. Some secrets need at least `24`; see [What the broker will not generate](#what-the-broker-will-not-generate). |
 
 Placeholders are the only accepted on-disk form for secrets. Before it reads
 the bundle, contacts a gateway or allocates anything, `apply` audits the
@@ -76,8 +76,11 @@ A `basicauth` entry has no `username`: Edge keys basicauth on the consumer's
 
 Plan and apply check these before any GitHub call or secret write:
 
-- `jwt` / `hmac_auth` with `len` under 24 bytes (the gateway needs 32
-  characters).
+- A secret the gateway wants at least 32 characters long, with `len` under 24
+  bytes: `jwt` and `hmac_auth`, and these plugin-config secrets:
+  `ai_semantic_cache` `redis_integrity_key`, `ai_transcript_audit`
+  `redaction.hash_secret`, `load_testing` `key`, and `oidc_relying_party`
+  `session.encryption_secret` and `session.encryption_secret_previous`.
 - `basicauth` passwords in **file mode**. A file-mode gateway needs
   `password_hash`, an HMAC under the gateway's own
   `FERRUM_BASIC_AUTH_HMAC_SECRET`, which GitForgeOps does not have. Set the hash
