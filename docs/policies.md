@@ -292,7 +292,7 @@ These checks are errors:
 | Resource | Blocks when |
 |---|---|
 | Consumer | A secret in `credentials` is a literal instead of a `${gh-env-secret:...}` placeholder, or the credential type is not a built-in one. |
-| Plugin config, enabled or not | A secret in `config`, or a `header`, `query` or `cookie` value in `trigger`, is a literal. |
+| Plugin config, enabled or not | A secret in `config`, or a nonempty `header`, `query` or `cookie` value in `trigger`, is a literal. |
 | Plugin config, enabled or not | `scope: proxy_group` is set together with `proxy_id`. |
 | Plugin config, enabled or not | `plugin_name` is retired (`oauth2_auth`, `semantic_ai_firewall`) or reserved (`__mesh_bpf_metrics`). |
 | Upstream | `service_discovery.consul.token` is a literal, or `service_discovery.consul.address` contains URL userinfo, such as `user@` or `user:password@`. |
@@ -312,7 +312,7 @@ These checks are warnings and never block:
 
 | Resource | Warns when |
 |---|---|
-| Proxy | No authenticator refuses every request without an identity, for example because there is none or `jwks_auth` sets `allow_missing_token: true`. |
+| Proxy | On a protocol it serves, no authenticator refuses every request without an identity, for example because there is none or `jwks_auth` sets `allow_missing_token: true`; or its listener cannot establish an identity (`passthrough: true`, or a TCP or UDP proxy without `frontend_tls: true`). |
 | Proxy | An authenticator that would otherwise refuse requests without an identity there has a `trigger`. |
 | Proxy, Upstream | `backend_tls_verify_server_cert: false` (on a proxy, only with a TLS backend scheme). |
 | Proxy | `stream_proxy_protocol: true` or `passthrough: true`. |
