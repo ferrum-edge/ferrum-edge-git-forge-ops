@@ -45,16 +45,21 @@ REPO=<you>/gitforgeops-acceptance
 
 python3 .github/scripts/bootstrap_repo_settings.py --repo "$REPO" \
   --state-writer-app-id <app-id> --environment <env> \
-  --reviewer <second-maintainer>          # plan
+  --reviewer <second-maintainer> --release-tag-bypass <release-actor>  # plan
 python3 .github/scripts/bootstrap_repo_settings.py --repo "$REPO" \
   --state-writer-app-id <app-id> --environment <env> \
-  --reviewer <second-maintainer> --apply  # write
+  --reviewer <second-maintainer> --release-tag-bypass <release-actor> \
+  --apply  # write
 ```
 
 `<env>` is the deployment environment that you will declare in
 `.gitforgeops/config.yaml`. The new repository has no such file yet, so without
 `--environment` the script creates no deployment environment. Repeat the option
 for each environment; [`staged-promotion`](#6-staged-promotion) needs two.
+
+`<release-actor>` is who may push a `v*` tag: `app:<id>`, `user:<login>` or
+`team:<org/slug>`. Pass it on every run: without it the script sets the
+Repository Admin role, which the audit below rejects.
 
 Follow [the quickstart](../../docs/quickstart.md) for the App, the repository
 configuration and the environment secrets.
