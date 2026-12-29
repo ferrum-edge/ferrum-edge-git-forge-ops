@@ -268,7 +268,7 @@ gh secret set SETTINGS_AUDIT_TOKEN      --repo OWNER/REPO --env settings-audit
 
 | Secret | Environment | Why |
 | --- | --- | --- |
-| `FERRUM_GATEWAY_URL` | `production` | must be `https://`. `http://` needs an explicit opt-in and is always refused in Actions for a non-loopback host. |
+| `FERRUM_GATEWAY_URL` | `production` | must be `https://`. `http://` needs an explicit opt-in and works only for a literal loopback IP such as `127.0.0.1`, not for `localhost` or a remote host; see [Transport security](reference.md#transport-security). |
 | `FERRUM_ADMIN_JWT_SECRET` | `production` | the gateway's own signing secret (at least 32 characters) |
 | `GITFORGEOPS_STATE_APP_PRIVATE_KEY` | `production` | PEM key of the App from step 2 |
 | `FERRUM_GH_PROVISIONER_TOKEN` | `production` | writes the credential-broker bundle secrets; needed as soon as a consumer uses `alloc=generate` |

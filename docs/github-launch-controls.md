@@ -717,7 +717,10 @@ embedded `user:password@` credentials are always refused.
 Two development-only switches exist. **Both are refused under `GITHUB_ACTIONS`
 unless the gateway host is loopback** (`localhost`, `127.0.0.0/8`, `::1`):
 
-- `FERRUM_ALLOW_INSECURE_HTTP=true` allows a cleartext `http://` gateway.
+- `FERRUM_ALLOW_INSECURE_HTTP=true` allows a cleartext `http://` gateway, but
+  only at a literal loopback IP (`127.0.0.0/8`, `::1`). The admin client
+  refuses `http://localhost` and every remote `http://` host, in Actions and
+  elsewhere; see [Transport security](reference.md#transport-security).
 - `FERRUM_TLS_NO_VERIFY=true` keeps TLS but accepts any certificate, so an
   interceptor looks the same as the gateway.
 

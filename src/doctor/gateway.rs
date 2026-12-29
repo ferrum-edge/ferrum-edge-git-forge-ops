@@ -97,7 +97,8 @@ pub async fn run(environment: &str, env: &EnvConfig, token_namespaces: &[String]
             .for_environment(environment)
             .remedy(
                 "This is a configuration error, not a network one: check the URL \
-                 scheme (https:// unless FERRUM_ALLOW_INSECURE_HTTP=true), and that \
+                 scheme (https://, or http:// to a literal loopback IP such as \
+                 127.0.0.1 with FERRUM_ALLOW_INSECURE_HTTP=true), and that \
                  FERRUM_GATEWAY_CLIENT_CERT and FERRUM_GATEWAY_CLIENT_KEY are either \
                  both set or both unset.",
             )];
