@@ -14,7 +14,8 @@ version: 1
 
 policies:
   # Enforce connection and read/write timeouts are within a reasonable band.
-  # Only fires on values explicitly set; don't bother with schema defaults.
+  # Every proxy is checked. A timeout the resource omits is checked as its
+  # default: 5000 ms (connect), 30000 ms (read) and 30000 ms (write).
   proxy_timeout_bands:
     enabled: true
     severity: error
@@ -77,7 +78,9 @@ policies:
     enabled: false
     severity: error
 
-  # Restrict plugins explicitly attached in each proxy's `plugins:` list.
+  # Restrict the plugins in effect on each proxy: the enabled configs attached
+  # to it and every enabled `global` config that covers it. List the names of
+  # the namespace's global plugins too, not only the attached ones.
   # Use this to constrain allowed auth types or other proxy-level plugins.
   allowed_proxy_plugins:
     enabled: false
