@@ -40,7 +40,7 @@ gitforgeops rotate   --consumer ID --credential PATH [--namespace NS] [--recipie
 
 | Command | Does |
 |---|---|
-| `validate` | Loads and assembles the tree, checks namespace scope, resolves credential placeholders and runs `ferrum-edge validate` (and the mesh validator when mesh resources exist). It also reports an environment pair `<env>` / `<env>-mesh` that would publish to one file ([Shared output files](#shared-output-files)). It does **not** run the security audit or policy checks; use `plan` for those. `--format github` is an alias for `github-annotations`. |
+| `validate` | Loads and assembles the tree, checks namespace scope, resolves credential placeholders and runs `ferrum-edge validate` (and the mesh validator when mesh resources exist). It also reports an environment pair `<env>` / `<env>-mesh` that would publish to one file ([Shared output files](#shared-output-files)). It does **not** run the security audit or policy checks; use `plan` for those. `--format github` is an alias for `github-annotations`; for `json`, see [`validate` JSON output](#validate-json-output). |
 | `diff` | Compares desired state with the live gateway: `GET /config/export` with `FERRUM_ADMIN_JWT_VIEWER_SECRET` when it is set, otherwise `GET /backup` with the admin credential. See [Viewer-credential drift reads](#viewer-credential-drift-reads). |
 | `plan` | Shows what `apply` would do, and exits non-zero for every offline reason `apply` would refuse. |
 | `apply` | Reconciles the gateway (api mode) or writes the assembled files (file mode). In api mode it only prints a preview unless you pass `--auto-approve`; see [Apply preview](#apply-preview). |
@@ -145,6 +145,39 @@ document. `validate` reports such a declared pair earlier:
 `--format json` adds `output_files`, a list of `{severity, message}`, only when
 there is something to report. An error there makes the command exit `1` but
 leaves `success` and the validators' own results as they were.
+
+### `validate` JSON output
+
+The shape of `validate --format json` depends on whether the environment
+selects mesh resources:
+
+| Top-level keys | Without mesh | With mesh |
+|---|---|---|
+| `success` | the gateway validator's result | `true` only when both validators passed |
+| `exit_code`, `stdout`, `stderr` | the gateway validator's | not present |
+| `gateway`, `mesh` | not present | one object each, with `success`, `exit_code`, `stdout` and `stderr` |
+
+A script that reads `.exit_code` or `.stderr` therefore gets `null` as soon as
+the first mesh resource is added. Read `.success`, which is present in both
+shapes, or use the exit code of the process, which also covers `output_files`
+errors and the failures that print no JSON, such as a missing validator binary.
+
+Both shapes also have these top-level keys:
+
+- `namespace`: the namespace filter, or `null`;
+- `desired_count`: selected resources, mesh fragments included;
+- `on_disk_count` and `on_disk_namespaces`: resources in the tree before the
+  filter, and their namespaces;
+- `live_count` (`null`), `live_namespaces` (`[]`) and
+  `live_filter_matched_nothing` (`false`): shared with `diff` and `plan`.
+  `validate` reads no gateway, so they never hold anything else;
+- `empty_namespace_filter`: `null`, or `error` or `warning` when the filter
+  selects nothing from a tree that has resources. Then
+  `empty_namespace_filter_message` holds the reason, and an `error` also makes
+  `success` `false`. See [Namespace filters](#namespace-filters).
+
+`output_files` appears only when [Shared output files](#shared-output-files) has
+something to report.
 
 ### `plan` blockers
 
