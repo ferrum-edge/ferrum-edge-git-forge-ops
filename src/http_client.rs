@@ -96,18 +96,20 @@ pub(crate) fn bounded_error_message(body: &str) -> String {
 /// Read a response body with a hard byte cap, failing closed past it.
 ///
 /// The body is decoded lossily; the flag says whether the bytes were valid
-/// UTF-8, for a caller that must not accept a repaired body as evidence.
-async fn read_body_capped(mut resp: reqwest::Response) -> crate::error::Result<(String, bool)> {
+/// UTF-8, for a caller that must not accept a repaired body as evidence. The
+/// error is GitForgeOps' own text and safe to display: it carries neither the
+/// request URL nor anything from the body.
+async fn read_body_capped(mut resp: reqwest::Response) -> Result<(String, bool), String> {
     let mut bytes = Vec::new();
     while let Some(chunk) = resp
         .chunk()
         .await
-        .map_err(|e| crate::error::Error::HttpClient(e.to_string()))?
+        .map_err(|e| transport_error("reading the gateway's response failed", e))?
     {
         if bytes.len() + chunk.len() > MAX_RESPONSE_BODY_BYTES {
-            return Err(crate::error::Error::HttpClient(format!(
+            return Err(format!(
                 "gateway response body exceeds the {MAX_RESPONSE_BODY_BYTES}-byte limit; refusing to buffer it"
-            )));
+            ));
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -680,14 +682,17 @@ impl AdminClient {
                     // be read is still a conditional refusal, and dropping
                     // it would let later writes proceed in a stale
                     // namespace. The placeholder parses as no envelope,
-                    // which every consumer treats fail-closed.
-                    let (body, body_utf8) = read_body_capped(resp)
-                        .await
-                        .unwrap_or_else(|_| (String::from("<no body>"), false));
+                    // which every consumer treats fail-closed. The reason is
+                    // kept for the reads whose document can be that large.
+                    let (body, body_utf8, body_error) = match read_body_capped(resp).await {
+                        Ok((body, body_utf8)) => (body, body_utf8, None),
+                        Err(reason) => (String::from("<no body>"), false, Some(reason)),
+                    };
                     let raw = RawResponse {
                         status,
                         body,
                         body_utf8,
+                        body_error,
                         data_source,
                         location,
                         etag,
@@ -1044,7 +1049,7 @@ impl AdminClient {
             self.saw_cached_backup.store(true, Ordering::Relaxed);
         }
 
-        let mut snapshot = BackupSnapshot::from_scoped_body(&resp.body, namespace)?;
+        let mut snapshot = BackupSnapshot::from_scoped_body(resp.readable_body()?, namespace)?;
         snapshot.cached = cached
             || snapshot
                 .source
@@ -1100,7 +1105,7 @@ impl AdminClient {
             .data_source
             .as_deref()
             .is_some_and(|source| source.eq_ignore_ascii_case("cached"));
-        let export = ConfigExport::from_response(&resp.body, namespace, header_cached)?;
+        let export = ConfigExport::from_response(resp.readable_body()?, namespace, header_cached)?;
         if export.cached {
             self.saw_cached_backup.store(true, Ordering::Relaxed);
         }
@@ -1207,7 +1212,14 @@ impl AdminClient {
             if matches!(error, crate::error::Error::StaleGatewayView(_)) {
                 self.saw_cached_backup.store(true, Ordering::Relaxed);
             }
-            error
+            match (error, &resp.body_error) {
+                (crate::error::Error::ConditionalWriteUnavailable(_), Some(reason)) => {
+                    crate::error::Error::ConditionalWriteUnavailable(format!(
+                        "{reason}; no write was authorized"
+                    ))
+                }
+                (error, _) => error,
+            }
         })
     }
 
@@ -2115,6 +2127,8 @@ struct RawResponse {
     body: String,
     /// Whether the body bytes were valid UTF-8 before lossy decoding.
     body_utf8: bool,
+    /// Why the body could not be read whole; `body` is a placeholder then.
+    body_error: Option<String>,
     data_source: Option<String>,
     /// `Location`, kept only so a 3xx can name where the admin API is
     /// actually being served from. Redirects are never followed.
@@ -2134,6 +2148,17 @@ struct RawResponse {
     /// ([`is_precommit_connectivity_refusal`]) leave it unset: those attempts
     /// wrote nothing.
     retried: bool,
+}
+
+impl RawResponse {
+    /// The body, or why it could not be read. Without this, the placeholder
+    /// would be reported as a malformed document from the gateway.
+    fn readable_body(&self) -> crate::error::Result<&str> {
+        match &self.body_error {
+            Some(reason) => Err(crate::error::Error::HttpClient(reason.clone())),
+            None => Ok(&self.body),
+        }
+    }
 }
 
 /// What kind of call is being made, for retry/error classification. `/restore`
