@@ -24,12 +24,9 @@ Apply works one namespace at a time (`apply_api` over
 - **`full_replace`** (exclusive mode only) builds and validates every
   namespace payload from `GET /backup?conditional=true` first, then calls
   `POST /restore?confirm=true` once per namespace with that original snapshot's
-  namespace `If-Match`. An incomplete API-spec graph, a cached backup or an
-  unknown top-level backup section in any namespace means no restore is sent.
-  A refusal over one namespace's rows blocks only that namespace, and the run
-  exits non-zero after replacing the others: a repository declaration that
-  collides with a [spec-owned row](ownership.md#spec-owned-resources), or a
-  [live field this build does not model](resources.md#apply-refuses-to-drop-live-only-fields).
+  namespace `If-Match`. Some problems found before the first restore stop the
+  whole run, others only their own namespace; see
+  [What stops a `full_replace`](ownership.md#what-stops-a-full_replace).
   Each restore is atomic for its namespace, but **not across namespaces**: a
   runtime failure on `beta` after `alpha` succeeded leaves `alpha` replaced.
   Scope `full_replace` to one namespace if you need environment-wide
@@ -637,7 +634,7 @@ GitHub Environment; see
 | Environments per repository | no fixed limit | Each needs a GitHub Environment; the matrix runs them as parallel jobs, within your plan's concurrent-job limit. |
 | Namespaces per environment | no fixed limit | |
 | Admin API reads in flight | 4 | `diff`, `plan` and `review` read namespaces, and apply planning reads consumers, up to four at a time. The first `429`, `5xx` or retried connection failure on a read limits the rest of the run to one at a time. Each read keeps its usual retries. Viewer-credential exports and all writes are always sent one at a time. |
-| Admin API response | 64 MiB | A namespace whose `GET /backup` is larger cannot be planned, applied or imported, and one whose `GET /config/export` is larger cannot be compared with the viewer key. The error names the limit. Spread such a configuration over several namespaces. |
+| Admin API response | 64 MiB | A namespace whose `GET /backup` is larger cannot be applied or imported. `plan` reports the error and makes no live comparison, but it can still exit `0` on its offline checks. A namespace whose `GET /config/export` is larger cannot be compared with the viewer key. The error names the limit. Spread such a configuration over several namespaces. |
 | `import --from-file` document | 64 MiB | A larger file is refused before anything is written. |
 | Resources per apply | gateway-limited in api mode | Incremental apply is roughly O(changed resources). `full_replace` sends one large request per namespace; prefer incremental on very large gateways. |
 | Credential slots per environment | about 7,000 | 16 bundle shards; see [Storage](credential-broker.md#storage). |

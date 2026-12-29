@@ -420,9 +420,20 @@ Two sections are always left out of the body:
   section makes the gateway answer 409 if live specs exist.
 - **`gateway_trust_bundles`.** An absent section leaves trust as it is.
 
-`--confirm-api-spec-deletion` is the only way to drop the spec graph. An
-incomplete graph (a spec with no tagged rows, a tagged row whose spec is
-missing, a cross-namespace row), a cached backup, or an unknown top-level backup
-section fails before any namespace is changed. A repository/spec id collision
-blocks only its own namespace, as under **Never modified** above: the other
-namespaces are still replaced, and the run exits non-zero.
+`--confirm-api-spec-deletion` is the only way to drop the spec graph.
+
+### What stops a `full_replace`
+
+Apply reads and checks every namespace before the first restore. Two problems
+block only their own namespace. The others are still replaced, and the run exits
+non-zero:
+
+- a repository/spec id collision, as under **Never modified** above;
+- a [live field this build does not model](resources.md#apply-refuses-to-drop-live-only-fields).
+
+Any other failure in this step stops the whole run, and no namespace is changed.
+Examples are a cached backup, an unknown top-level backup section, and an
+incomplete spec graph (a spec with no tagged rows, a tagged row whose spec is
+missing, a cross-namespace row). The section and the graph are not checked in a
+namespace that a collision already blocks, and the graph is not checked with
+`--confirm-api-spec-deletion`, which drops it.
