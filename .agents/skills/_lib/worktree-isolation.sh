@@ -62,6 +62,9 @@ print_disk_entry() {
 list_changed_agent_config() {
   local worktree_root=$1 base=$2 scratch=$3 entry='' path=''
   (
+    # An inherited setting, literal mode above all, would change what the
+    # pathspecs match.
+    unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
     export GIT_INDEX_FILE="$scratch/index"
     git -C "$worktree_root" -c core.fsmonitor=false read-tree "$base" \
       && git -C "$worktree_root" -c core.fsmonitor=false ls-files -z --stage \

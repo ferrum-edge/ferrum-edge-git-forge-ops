@@ -867,8 +867,8 @@ class WorktreeConfigurationTests(unittest.TestCase):
         self.probes = [call for call in calls if call["args"] == ["run", "--help"]]
         return result, [call for call in calls if call not in self.probes]
 
-    def assert_refused(self, skill: str, mention: str, *flags: str) -> None:
-        result, sessions = self.launch(skill, *flags)
+    def assert_refused(self, skill: str, mention: str, *flags: str, **extra_env: str) -> None:
+        result, sessions = self.launch(skill, *flags, **extra_env)
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual(sessions, [])
         self.assertIn("Refusing to start", result.stderr)
@@ -965,6 +965,13 @@ class WorktreeConfigurationTests(unittest.TestCase):
             with self.subTest(content=content):
                 (self.worktree / ".agents/skills/base/SKILL.md").write_bytes(content)
                 self.assert_refused("sol-agents", ".agents/skills/base/SKILL.md")
+
+    def test_inherited_literal_pathspecs_do_not_change_the_comparison(self):
+        self.write(self.worktree, ".claude/launch.json", '{"changed": true}\n')
+        self.write(self.worktree, ".mcp.json", "{}\n")
+        for mention in (".claude/launch.json", ".mcp.json"):
+            with self.subTest(file=mention):
+                self.assert_refused("sol-agents", mention, GIT_LITERAL_PATHSPECS="1")
 
     def test_file_type_and_mode_changes_are_refused(self):
         def link_with_the_same_content(path):
