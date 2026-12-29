@@ -208,12 +208,18 @@ jobs:
       - name: Validate
         env:
           FERRUM_ENV: ${{ matrix.environment }}
+          # No GitHub Environment is bound here, so only a repository or
+          # organization variable reaches this step.
+          FERRUM_ALLOW_UNKNOWN_FIELDS: ${{ vars.FERRUM_ALLOW_UNKNOWN_FIELDS }}
         run: gitforgeops validate --format github-annotations
 
       - name: Static review output
         if: always()
         env:
           FERRUM_ENV: ${{ matrix.environment }}
+          # No GitHub Environment is bound here, so only a repository or
+          # organization variable reaches this step.
+          FERRUM_ALLOW_UNKNOWN_FIELDS: ${{ vars.FERRUM_ALLOW_UNKNOWN_FIELDS }}
         run: gitforgeops review
 
   # Always run, including pin-only, workflow-only and Rust-only PRs, and when
