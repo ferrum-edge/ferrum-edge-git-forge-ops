@@ -81,7 +81,15 @@ Retried:
   below), with no verification read and no ambiguous-mutation stop. A `PUT` or
   `DELETE` whose earlier attempt got another retryable answer (a `502`, say)
   may have been applied by it, so it stays a per-resource error. A
-  `/restore` reports a per-namespace error and other namespaces continue.
+  `/restore` reports a per-namespace error and other namespaces continue;
+- HTTP 503 on `/restore` when another writer holds the namespace: the body is
+  `{"error":"Namespace mutation is temporarily unavailable; retry later"}` with
+  no other field. Edge sends it only before the restore changes anything, so the
+  identical prepared body and namespace token are sent again. If every attempt is
+  refused, the namespace fails with "nothing was written" and other namespaces
+  continue. Edge gives the same answer while an earlier operation with an unknown
+  outcome keeps the namespace locked; that needs the recovery described in Edge's
+  `docs/admin_backup_restore.md`.
 
 Never retried:
 
@@ -116,7 +124,7 @@ Never retried:
   replay, pruning or ledger completion is authorized. Create and batch recovery
   may establish success through authoritative readback and conditional ownership
   assertions; rotation records completion only after confirmed live publication.
-- **`/restore` failures** other than the connectivity case. A 500 with
+- **`/restore` failures** other than the two 503 answers above. A 500 with
   `rollback: incomplete` or `unknown_outcome` is `RestoreNeedsManualRecovery`
   and says not to re-run apply. A 500 with `failure_class: data_integrity` and
   no `rollback` is `RestoreDataIntegrity`: the gateway aborted before deleting

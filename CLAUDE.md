@@ -497,7 +497,8 @@ namespace payload is built before the first mutation.
   confirmed spec deletion. The server checks it inside replacement and detects
   ABA across resources, specs, trust and registry metadata. A `412` abandons the
   body; never acquire a fresh token to replay it. The spec-only reread is removed.
-- Only proven precommit connectivity retries reuse the identical body and token.
+- Only proven precommit refusals (`http_client::proves_never_started`) are retried,
+  with the identical body and token.
   Unsupported topology, audit/fence failure, cached or malformed evidence,
   `applied:false` and uncertain commit refuse rather than downgrade.
 
@@ -599,7 +600,10 @@ namespace payload is built before the first mutation.
   (`DATABASE_UNAVAILABLE_REFUSAL`), never ambiguous, unless an earlier attempt
   got another answer or the body was not valid UTF-8 (then an ordinary
   `ApiError`). A precommit refusal never marks a response `retried`, so a later
-  `412` is not credited to this run's own write. A restore keeps its per-namespace mapping. Any other ambiguous outcome
+  `412` is not credited to this run's own write. A restore keeps its per-namespace
+  mapping, and is also retried on Edge's busy-namespace 503
+  (`is_busy_namespace_refusal`: the exact `error` text and no other field), which
+  Edge sends only before the restore changes anything. Any other ambiguous outcome
   is checked against an authoritative (non-cached) backup (`LiveMatch`):
   - **exact** row live → an idempotent PUT declares repository ownership and the
     create is recorded (conditional on a tagged read taken before the backup);

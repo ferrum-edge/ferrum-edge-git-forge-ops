@@ -793,6 +793,87 @@ fn restore_503_connectivity_is_retryable() {
     );
 }
 
+/// Ferrum Edge's refusal while another writer holds the namespace.
+const NAMESPACE_BUSY: &str =
+    r#"{"error":"Namespace mutation is temporarily unavailable; retry later"}"#;
+
+#[test]
+fn restore_refused_for_a_busy_namespace_is_retryable_and_not_ambiguous() {
+    // Edge answers a restore this way only before it deletes or replaces
+    // anything, without `failure_class`.
+    let busy = body(NAMESPACE_BUSY);
+    assert_eq!(
+        classify_retry(503, &busy, RequestKind::Restore),
+        RetryDecision::Retry
+    );
+    match map_api_error(503, NAMESPACE_BUSY, RequestKind::Restore) {
+        gitforgeops::error::Error::ApiError {
+            status: 503,
+            message,
+        } => assert!(message.contains("nothing was written"), "{message}"),
+        other => panic!("expected ApiError 503, got {other:?}"),
+    }
+
+    // Other requests keep their rules: a create is sent once.
+    assert_eq!(
+        classify_retry(503, &busy, RequestKind::NonIdempotentMutation),
+        RetryDecision::NoRetry
+    );
+    assert_eq!(
+        classify_retry(503, &busy, RequestKind::Mutation),
+        RetryDecision::Retry
+    );
+
+    // Only that exact answer proves that the restore never started.
+    for (status, raw) in [
+        (500, NAMESPACE_BUSY),
+        (502, NAMESPACE_BUSY),
+        (504, NAMESPACE_BUSY),
+        (503, r#"{"error":"Config admission unavailable"}"#),
+        (
+            503,
+            r#"{"error":"namespace mutation is temporarily unavailable; retry later"}"#,
+        ),
+        (
+            503,
+            r#"{"error":"Namespace mutation is temporarily unavailable; retry later."}"#,
+        ),
+        (
+            503,
+            r#"{"error":"Namespace mutation is temporarily unavailable; retry later","reason":"reload_timeout"}"#,
+        ),
+        (
+            503,
+            r#"{"error":"Namespace mutation is temporarily unavailable; retry later","restore_errors":["x"]}"#,
+        ),
+        (
+            503,
+            r#"{"error":"Namespace mutation is temporarily unavailable; retry later","restore_error_details":null}"#,
+        ),
+        (
+            503,
+            r#"{"error":"Namespace mutation is temporarily unavailable; retry later","failure_class":"data_integrity"}"#,
+        ),
+        (
+            503,
+            r#"{"error":"Namespace mutation is temporarily unavailable; retry later","detail":null}"#,
+        ),
+    ] {
+        assert_eq!(
+            classify_retry(status, &body(raw), RequestKind::Restore),
+            RetryDecision::NoRetry,
+            "{status} {raw}"
+        );
+        assert!(
+            matches!(
+                map_api_error(status, raw, RequestKind::Restore),
+                gitforgeops::error::Error::AmbiguousMutation(_)
+            ),
+            "{status} {raw}"
+        );
+    }
+}
+
 /// Ferrum Edge's admin write gate while its config database is unavailable.
 const DATABASE_UNAVAILABLE_GATE: &str = r#"{"error":"Database is currently unavailable — admin API is temporarily read-only","failure_class":"connectivity"}"#;
 

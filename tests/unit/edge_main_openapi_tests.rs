@@ -21,8 +21,9 @@
 //! * GitForgeOps' copy of an Edge envelope no longer matches the spec: the
 //!   `GET /backup` sections both backup decodes accept, the `POST /restore`
 //!   body, success seal, response fields and `rollback` / `failure_class`
-//!   values, and the `GET /config/export` envelope with its closed Consumer
-//!   credential projection.
+//!   values, the `error` text for a busy namespace, and the
+//!   `GET /config/export` envelope with its closed Consumer credential
+//!   projection.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -914,7 +915,7 @@ fn edge_main_openapi_matches_the_backup_restore_and_export_copies() {
         HIDDEN_CREDENTIALS_FIELD, SECTIONS,
     };
     use gitforgeops::http_client::conditional::{CONDITIONAL_BACKUP_FIELDS, RESTORE_SEAL_SECTIONS};
-    use gitforgeops::http_client::BACKUP_TOP_LEVEL_FIELDS;
+    use gitforgeops::http_client::{BACKUP_TOP_LEVEL_FIELDS, BUSY_NAMESPACE_ERROR};
 
     let Some(spec) = edge_main_openapi() else {
         return;
@@ -1098,6 +1099,16 @@ fn edge_main_openapi_matches_the_backup_restore_and_export_copies() {
                  documents"
             ));
         }
+    }
+    // The `error` text that lets a refused restore be sent again.
+    let busy = spec
+        .pointer("/components/responses/NamespaceAdmissionUnavailable/content/application~1json/example/error")
+        .and_then(Value::as_str);
+    if busy != Some(BUSY_NAMESPACE_ERROR) {
+        problems.push(format!(
+            "responses.NamespaceAdmissionUnavailable: Edge documents the error {busy:?}, but \
+             GitForgeOps recognizes a busy namespace by {BUSY_NAMESPACE_ERROR:?}"
+        ));
     }
 
     // `GET /config/export` and its closed Consumer projection, resolved from `paths`.

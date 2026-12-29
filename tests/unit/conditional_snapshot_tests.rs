@@ -1465,40 +1465,79 @@ async fn malformed_batch_envelopes_never_authorize_success_fallback_or_replay() 
 
 #[tokio::test]
 async fn restore_retries_only_proven_precommit_failure_with_the_exact_original_body_and_token() {
-    for refusal in [412, 501, 503, 200] {
-        let (client, requests) = gateway(move |request, position| {
-            if position == 0 {
-                (
-                    503,
-                    json!({"failure_class": "connectivity"}).to_string(),
-                    vec![("Retry-After".to_string(), "0".to_string())],
-                )
-            } else if refusal == 200 {
-                (200, restore_seal(request), vec![])
-            } else {
-                (refusal, json!({"error": SECRET}).to_string(), vec![])
+    for first in [
+        json!({"failure_class": "connectivity"}),
+        // Another writer holds the namespace.
+        json!({"error": NAMESPACE_BUSY}),
+    ] {
+        for refusal in [412, 501, 503, 200] {
+            let first = first.to_string();
+            let (client, requests) = gateway(move |request, position| {
+                if position == 0 {
+                    (
+                        503,
+                        first.clone(),
+                        vec![("Retry-After".to_string(), "0".to_string())],
+                    )
+                } else if refusal == 200 {
+                    (200, restore_seal(request), vec![])
+                } else {
+                    (refusal, json!({"error": SECRET}).to_string(), vec![])
+                }
+            });
+            let extras = planned_extras(&GatewayConfig::default(), NS, BackupExtras::default());
+            let result = client
+                .post_restore(&GatewayConfig::default(), NS, &extras, true)
+                .await;
+            assert_eq!(result.is_ok(), refusal == 200);
+            let seen = requests.lock().unwrap();
+            assert_eq!(seen.len(), 2);
+            assert_eq!(
+                seen[0].split_once("\r\n\r\n").unwrap().1,
+                seen[1].split_once("\r\n\r\n").unwrap().1,
+            );
+            assert!(seen
+                .iter()
+                .all(|request| request.contains(&format!("if-match: {NS_TAG}\r\n"))));
+            assert!(seen
+                .iter()
+                .all(|request| request.starts_with("POST /restore")));
+            if let Err(error) = result {
+                assert!(!format!("{error:?} {error}").contains(SECRET));
             }
-        });
-        let extras = planned_extras(&GatewayConfig::default(), NS, BackupExtras::default());
-        let result = client
-            .post_restore(&GatewayConfig::default(), NS, &extras, true)
-            .await;
-        assert_eq!(result.is_ok(), refusal == 200);
-        let seen = requests.lock().unwrap();
-        assert_eq!(seen.len(), 2);
-        assert_eq!(
-            seen[0].split_once("\r\n\r\n").unwrap().1,
-            seen[1].split_once("\r\n\r\n").unwrap().1,
-        );
-        assert!(seen
-            .iter()
-            .all(|request| request.contains(&format!("if-match: {NS_TAG}\r\n"))));
-        assert!(seen
-            .iter()
-            .all(|request| request.starts_with("POST /restore")));
-        if let Err(error) = result {
-            assert!(!format!("{error:?} {error}").contains(SECRET));
         }
+    }
+}
+
+/// Edge's `error` text while another writer holds the namespace.
+const NAMESPACE_BUSY: &str = "Namespace mutation is temporarily unavailable; retry later";
+
+#[tokio::test]
+async fn a_restore_refused_for_a_busy_namespace_every_time_says_nothing_was_written() {
+    let (client, requests) = gateway(|_, _| {
+        (
+            503,
+            json!({"error": NAMESPACE_BUSY}).to_string(),
+            vec![("Retry-After".to_string(), "0".to_string())],
+        )
+    });
+    let extras = planned_extras(&GatewayConfig::default(), NS, BackupExtras::default());
+    let error = client
+        .post_restore(&GatewayConfig::default(), NS, &extras, false)
+        .await
+        .unwrap_err();
+    assert_eq!(requests.lock().unwrap().len(), 2);
+    // An ordinary per-namespace error: other namespaces are still applied.
+    match &error {
+        gitforgeops::error::Error::ApiError {
+            status: 503,
+            message,
+        } => {
+            assert!(message.contains("nothing was written"), "{message}");
+            assert!(message.contains("response details withheld"), "{message}");
+            assert!(!message.contains(NAMESPACE_BUSY), "{message}");
+        }
+        other => panic!("expected ApiError 503, got {other:?}"),
     }
 }
 
