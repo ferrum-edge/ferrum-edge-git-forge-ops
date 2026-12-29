@@ -38,8 +38,9 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `FERRUM_GATEWAY_MAX_RETRIES`, `FERRUM_GITHUB_CONNECT_TIMEOUT_SECS` and
   `FERRUM_GITHUB_REQUEST_TIMEOUT_SECS` to the CLI when they are set as GitHub
   variables. Before this, a variable with one of these names had no effect. The
-  pull request check `validate-pr.yml` does not pass `FERRUM_ALLOW_UNKNOWN_FIELDS`
-  yet.
+  pull request check `validate-pr.yml` binds no GitHub Environment and passes
+  only `FERRUM_ALLOW_UNKNOWN_FIELDS`, from a repository or organization variable.
+  GitHub passes no variables to a pull request from a fork.
 - When a namespace's `/backup` or `/config/export` is over the 64 MiB response
   limit or breaks off, the error says so. It used to report an invalid response
   from the gateway. The limit is unchanged and is now in the Scale table of

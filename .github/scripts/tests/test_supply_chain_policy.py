@@ -8615,10 +8615,6 @@ class OptionalSettingBindingTests(unittest.TestCase):
     def test_every_step_that_runs_the_cli_binds_the_settings_it_reads(self):
         checked = set()
         for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-            # Its jobs are pinned by the checker that is already on `main`, so
-            # its binding lands separately (see the next test).
-            if path.name == "validate-pr.yml":
-                continue
             for job, body in check_supply_chain.workflow_jobs(path.read_text(encoding="utf-8")):
                 for step in re.split(r"(?m)^      - ", body)[1:]:
                     code = "\n".join(
@@ -8630,6 +8626,14 @@ class OptionalSettingBindingTests(unittest.TestCase):
                     needed = self.READS[command.group(1)]
                     if "steps.deployment-mode.outputs.mode == 'file'" in code:
                         needed = needed - self.GATEWAY
+                    # The static review of the pull request check holds no
+                    # gateway credential, so it has nothing to time out.
+                    if (
+                        path.name == "validate-pr.yml"
+                        and command.group(1) == "review"
+                        and "FERRUM_GATEWAY_URL" not in code
+                    ):
+                        needed = self.UNKNOWN_FIELDS
                     bound = {
                         name
                         for name in self.READS["apply"]
@@ -8650,6 +8654,8 @@ class OptionalSettingBindingTests(unittest.TestCase):
                 ("rotate.yml", "rotate"),
                 ("trusted-pr-review.yml", "validate"),
                 ("trusted-pr-review.yml", "review"),
+                ("validate-pr.yml", "validate"),
+                ("validate-pr.yml", "review"),
             },
         )
 

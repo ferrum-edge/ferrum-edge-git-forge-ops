@@ -402,14 +402,14 @@ environment. An unset variable keeps the default from
 
 | Variable | Read by |
 |---|---|
-| `FERRUM_ALLOW_UNKNOWN_FIELDS` | apply, drift check, trusted PR review, `rotate.yml`, `materialize-file.yml`, and `edge-main-drift.yml` (a repository or organization variable, because it binds no GitHub Environment) |
+| `FERRUM_ALLOW_UNKNOWN_FIELDS` | apply, drift check, trusted PR review, `rotate.yml`, `materialize-file.yml`, and `validate-pr.yml` and `edge-main-drift.yml` (a repository or organization variable, because they bind no GitHub Environment) |
 | `FERRUM_GATEWAY_CONNECT_TIMEOUT_SECS`, `FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS`, `FERRUM_GATEWAY_MAX_RETRIES` | api-mode apply, drift check, trusted PR review, `rotate.yml` |
 | `FERRUM_GITHUB_CONNECT_TIMEOUT_SECS`, `FERRUM_GITHUB_REQUEST_TIMEOUT_SECS` | apply, trusted PR review, `rotate.yml`, `materialize-file.yml` |
 
 With `monitoring.unattended: true` the drift check binds `<env>-monitor`, so a
-variable of `<env>` does not reach it: set the variable there too. The
-required pull request check (`validate-pr.yml`) passes none of them, so a pull
-request that needs `FERRUM_ALLOW_UNKNOWN_FIELDS` fails that check.
+variable of `<env>` does not reach it: set the variable there too. GitHub passes
+no variables to a pull request from a fork, so `validate-pr.yml` keeps the
+default there.
 
 ## Gateway write requirements
 
