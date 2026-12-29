@@ -14,7 +14,8 @@ paths:
   placeholders are replaced only in memory for validation/apply/materialization.
 - Consumer credential slots derive from `(namespace, consumer_id, credential path)`. Preserve
   JSON-pointer-style escaping and index-zero elision so normalization cannot orphan an existing
-  allocation. Older slot encodings remain read-only lookup candidates.
+  allocation. Since 1.0.0 only the canonical slot encoding is read; do not restore a lookup
+  fallback for older encodings.
 - The five gateway credential types are arrays (`basicauth`, `keyauth`, `jwt`,
   `hmac_auth`, `mtls_auth`). Unknown Consumer `credentials` map keys fail closed
   before apply. Enforce generation constraints before mutation:
