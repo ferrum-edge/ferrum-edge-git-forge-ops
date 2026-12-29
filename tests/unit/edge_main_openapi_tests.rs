@@ -458,7 +458,7 @@ const RESTORE_RESPONSE_FIELDS: &[(&str, &[&str])] = &[
             "configuration_restored",
             "error",
             "failure_class",
-            // Edge after 1.4.0; a field Edge does not document yet is no finding.
+            // Edge 1.5.0 and later; a field Edge does not document yet is no finding.
             "restore_error_details",
             "restore_errors",
             "rollback",

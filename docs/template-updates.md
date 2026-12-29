@@ -396,8 +396,9 @@ names the remedy.
 `check_supply_chain.py` on your `main`, not with the one in the pull request.
 The checker pins the exact text of some jobs. When upstream changed such a job,
 your old checker refuses the new text, and the update stays red whatever you do
-in it. Updating from `v1.2.0` or older to `v1.4.0` is such a case: the check
-names `validate-pr.yml`.
+in it. Updating from `v1.2.0` or older to `v1.4.0` or later is such a case: the
+check names `validate-pr.yml`. Updating from `v1.4.0` to `v1.5.0` is not: the
+checker and the workflows are the same in both.
 
 Do not merge past the red check. Update in two pull requests:
 
@@ -405,7 +406,7 @@ Do not merge past the red check. Update in two pull requests:
 
    ```bash
    git switch -c chore/adopt-upstream-checker
-   git fetch https://github.com/ferrum-edge/ferrum-edge-git-forge-ops.git v1.4.0
+   git fetch https://github.com/ferrum-edge/ferrum-edge-git-forge-ops.git v1.5.0
    git checkout FETCH_HEAD -- .github/scripts/check_supply_chain.py
    git commit -m 'Adopt the upstream supply-chain checker'
    ```
@@ -416,7 +417,7 @@ Do not merge past the red check. Update in two pull requests:
    unless an organization ruleset requires `security.yml` by path
    ([launch controls §2a](github-launch-controls.md#2a-require-the-trusted-workflows-by-path)).
    Then ask the ruleset's owner how to land this step.
-2. Merge it, update your branch from `main`, and run `apply --to v1.4.0` as
+2. Merge it, update your branch from `main`, and run `apply --to v1.5.0` as
    above. The updater sees that the checker is already adopted. The rest now
    passes.
 
