@@ -110,7 +110,8 @@ bash tests/lifecycle/run.sh
 # One scenario, while you are working on it
 LIFECYCLE_ONLY=create-and-route bash tests/lifecycle/run.sh
 
-# Against a gateway you started yourself
+# Against a gateway you started yourself, with its disposable admin secret
+FERRUM_ADMIN_JWT_SECRET='<admin secret of that gateway>' \
 LIFECYCLE_GATEWAY_EXTERNAL=1 LIFECYCLE_ADMIN_PORT=9000 LIFECYCLE_PROXY_PORT=9001 \
   bash tests/lifecycle/run.sh
 
@@ -130,7 +131,9 @@ python3 .github/scripts/lifecycle_result.py verify \
 | `LIFECYCLE_GATEWAY_CMD` | how to start the gateway. Left unset, the runner reads the build's own `--help`, picks the first of `serve`/`server`/`run`/`start`/`gateway` it offers, and falls back to the bare binary (a gateway configured entirely through `FERRUM_*`) |
 | `LIFECYCLE_GATEWAY_MODE` | `FERRUM_MODE` for the gateway (default `database`) |
 | `LIFECYCLE_GATEWAY_EXTERNAL` | do not start a gateway; one is already listening |
+| `FERRUM_ADMIN_JWT_SECRET` | with `LIFECYCLE_GATEWAY_EXTERNAL`, that gateway's disposable `FERRUM_ADMIN_JWT_SECRET`, which signs the suite's admin tokens. Without it the runner generates one that the gateway does not have, and every authenticated Admin API call is refused. Ignored when the runner starts the gateway |
 | `LIFECYCLE_VIEWER_SECRET` | with `LIFECYCLE_GATEWAY_EXTERNAL`, that gateway's disposable `FERRUM_ADMIN_JWT_VIEWER_SECRET` (`edge-contract-copies` reads `GET /config/export` with it) |
+| `FERRUM_EDGE_BINARY_PATH` | the `ferrum-edge` binary (default `ferrum-edge` on `PATH`). Needed with `LIFECYCLE_GATEWAY_EXTERNAL` too: the runner stops without it |
 | `GITFORGEOPS_BINARY` | the binary under test (default `gitforgeops` on `PATH`) |
 
 If the gateway does not answer `GET /health` within 30 seconds, the run **fails**
