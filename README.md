@@ -126,19 +126,19 @@ changes follow the same forward-only migration rule; see the
 | `materialize-file.yml` | manual | Encrypted, fully resolved file for file-mode gateways. |
 | `settings-audit.yml` | weekly, manual | Checks GitHub protections against the baseline. |
 | `validator-pin-canary.yml` | weekdays, manual | Reports a stale validator digest pin. |
-| `base-image-pin-canary.yml` | weekdays, manual | Watches the Docker base image for fixes. |
+| `base-image-pin-canary.yml` | weekdays, manual | Watches the Docker base image for fixes, and the review-by date of the image's Git assessment. |
 | `rust-ci.yml` | pull request, push | Build, test, lint. |
 | `security.yml` | pull request, push, weekly | Dependency audit and workflow-script tests. |
 | `supply-chain-policy.yml` | pull request (`pull_request_target`) | Trusted supply-chain policy (`trusted-supply-chain-policy`). |
-| `code-scanning.yml` | build-input pull requests and pushes, weekly | CodeQL and container image scan (not required). |
+| `code-scanning.yml` | build-input pull requests and pushes, weekly | CodeQL and container image scan (not required). On a private repository it needs [GitHub Code Security](#github-plan-requirements). |
 | `alloy-consumer.yml` | consumer-surface pull requests, weekly, manual | Non-required Alloy consumer qualification. |
 | `lifecycle.yml` | push, daily, manual | End-to-end acceptance against a real gateway. |
 | `release.yml` | `v*` tag | Publish the container image. |
 
 ## GitHub plan requirements
 
-Four GitHub features the setup relies on depend on repository visibility,
-owner and plan. Checked against GitHub's documentation on
+The GitHub features below depend on repository visibility, owner and plan.
+Checked against GitHub's documentation on
 [managing environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments),
 [deployment protection rules](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
 and [Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
@@ -150,7 +150,17 @@ on September 16, 2026. Plans change, so confirm there.
 | Deployment branch policy (apply only from the default branch) | All plans | Pro, Team or Enterprise |
 | Required reviewers on environments (the human gate before apply, live review and rotate) | All plans | **Enterprise only** |
 | Actions minutes | Free on standard hosted runners | Plan allowance, then billed |
+| Code scanning (the results of `code-scanning.yml`) | All plans | Team or Enterprise **plus a GitHub Code Security license** |
 | Requiring the trusted workflows by path (organization ruleset `workflows` rule; see [launch controls §2a](docs/github-launch-controls.md#2a-require-the-trusted-workflows-by-path)) | Organization on Team or Enterprise; **not a user-owned repository** | Organization on Team or Enterprise |
+
+Code Security is a
+[separate purchase](https://docs.github.com/en/get-started/learning-about-github/about-github-advanced-security),
+and you also enable it in the repository's settings. Without it GitHub refuses
+the results of a private or internal repository with a
+[403 error](https://docs.github.com/en/code-security/reference/code-scanning/troubleshoot-analysis-errors/advanced-security-must-be-enabled)
+(checked on December 29, 2026), so `code-scanning.yml` fails every week and on
+each change to a build input. No required check depends on it: a copy without
+the license can disable the workflow in the Actions tab.
 
 The setup below uses a **private** repository with a **required reviewer**,
 which needs GitHub Enterprise. On Free, Pro or Team, pick one of:
@@ -411,7 +421,17 @@ To publish your own image instead of using upstream's, see
 ### Day-2 duties
 
 - **Refresh the validator pin** when the canary opens its issue.
-- **Merge Dependabot PRs** for Actions, crates and base images.
+- **Resolve the base-image canary's issue,** "Refresh or review the pinned
+  runtime base image packages". It asks for a newer base digest or package
+  pin, or for a new assessment of the Git that the image copies from the Rust
+  builder. The `Dockerfile` dates that assessment, for at most 92 days; once
+  its review-by date passes, the canary fails on every weekday until it is
+  renewed. In a template copy, a [template update](docs/template-updates.md)
+  normally brings the new `Dockerfile`; if you edit yours instead, a later
+  update that changes the file differently reports a conflict.
+- **Merge Dependabot PRs** for Actions, crates and base images. One for the
+  Rust builder image fails a unit test until the Git assessment is redone for
+  the new image.
 - **Watch the settings audit.** Dispatch it by hand if the repository goes
   quiet, or run `gitforgeops doctor` ([Setup doctor](#setup-doctor)).
 - **Rotate credentials with `rotate.yml`,** never by editing or reordering a
@@ -1112,9 +1132,16 @@ gitforgeops validate | diff | plan | apply | export | import | review
 ```
 
 Every command, flag, exit code and environment variable is in the
-[CLI and configuration reference](docs/reference.md). Copy `.env.example` for
-local runs; `FERRUM_ENV` selects an environment and `FERRUM_CREDS_JSON_FILE`
-points at a local credential bundle.
+[CLI and configuration reference](docs/reference.md). For local runs, copy
+`.env.example` to `.env`, fill it in, and load it into your shell. `gitforgeops`
+reads its settings from the environment and never loads the file itself:
+
+```bash
+set -a; . ./.env; set +a
+```
+
+`FERRUM_ENV` selects an environment and `FERRUM_CREDS_JSON_FILE` points at a
+local credential bundle.
 
 ### Install the CLI with Homebrew
 
@@ -1190,7 +1217,9 @@ reports `UNKNOWN` inside it; use `--scope local` or `--scope gateway` there.
 
 The Ferrum Edge, Rust and Debian stages are pinned by digest; update them
 through reviewed Dependabot PRs. The runtime never runs `apt-get`;
-`base-image-pin-canary.yml` reports when the Debian base has fixes to pick up.
+`base-image-pin-canary.yml` reports when the Debian base has fixes to pick up,
+or when the dated assessment of the image's Git is due
+([Day-2 duties](#day-2-duties)).
 
 ### Published images
 

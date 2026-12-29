@@ -18,8 +18,6 @@ this brief and the dispatch prompt.
 
 ## Verify isolation first
 
-Muse starts in the locked worktree as an untrusted workspace, so candidate-authored project rules
-and skills are not automatically injected; read `AGENTS.md` and the governing docs explicitly.
 Before reading broadly or editing:
 
 1. Confirm you are in the exact absolute worktree from the dispatch prompt. Then run `pwd`,
@@ -34,6 +32,8 @@ explicitly assigns that operation.
 
 ## Reconstruct the task
 
+- Do not assume that project instructions were loaded for you. Open the files named in the next item
+  yourself.
 - Read `AGENTS.md`, the matching `.claude/rules/*.md`, and the documentation named by the issue or
   PR before touching governed code.
 - Read the issue or PR directly with `gh`; do not rely only on the dispatch summary.

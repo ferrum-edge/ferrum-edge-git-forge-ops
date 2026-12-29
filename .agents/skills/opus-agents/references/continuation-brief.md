@@ -25,6 +25,8 @@ this model and reasoning effort deliberately.
    because the previous worker stopped.
 4. Fetch `origin` and check the PR's mergeability. A conflict is evidence, not authorization.
    Merge or rebase `main` only when the dispatch prompt explicitly authorizes that operation.
+5. Open the files that `agent-brief.md` names under "Reconstruct the task". Do not assume that they
+   were loaded for you.
 
 ## Reconstruct assigned GitHub state
 

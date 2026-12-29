@@ -279,9 +279,10 @@ Set these per deployment environment (Settings → Environments, or
 The JWT claim settings are optional to set, but when set they must match the
 gateway exactly, or every admin call returns `401`. A blank secret means
 "default", not "empty". The secret, issuer and audience are used byte for byte
-(no trimming). `apply-on-merge.yml`, `rotate.yml`, `drift-check.yml` and
-`trusted-pr-review.yml` bind all four claim settings; `materialize-file.yml`
-binds none, because it never calls the Admin API.
+(no trimming). `apply-on-merge.yml`, `rotate.yml` and `trusted-pr-review.yml`
+bind all four claim settings. `drift-check.yml` binds the issuer, audience and
+TTL but not the role, because its viewer tokens always carry the role `viewer`.
+`materialize-file.yml` binds none, because it never calls the Admin API.
 
 Minted tokens also carry an `ns` claim listing the namespaces the run touches.
 It is omitted only when a run resolves no namespace. Through Ferrum Edge
@@ -437,7 +438,9 @@ Blank values count as unset. Present values are validated before anything else
 runs: unknown modes, bad booleans (accepted: `true`, `false`, `1`, `0`,
 case-insensitive), malformed numbers, zero for the timeout and TTL settings
 (retries accept `0`), and bad URLs are errors. See
-[`.env.example`](../.env.example) for a local starting point.
+[`.env.example`](../.env.example) for a local starting point. `gitforgeops`
+does not load a `.env` file; load your copy into the shell first with
+`set -a; . ./.env; set +a`.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -685,7 +688,10 @@ Also reported by `plan`:
 - a Proxy whose `listen_path`, `hosts`, effective `backend_scheme`,
   `upstream_subset`, `listen_port`, `frontend_tls` or `passthrough` changes;
 - an authentication plugin config that is deleted, disabled, or given a
-  different `plugin_name`;
+  different `plugin_name`, or whose new settings let a request through without
+  an identity (`jwks_auth` with `allow_missing_token: true`, or
+  `soap_ws_security` with no enabled `username_token`, `x509_signature` or
+  `saml` check);
 - a surviving proxy (declared or not) that stops running an authenticator it
   runs live (`proxy <ns>/<id> loses authenticator <plugin_name>`), counting
   only authenticators its listener runs. An authenticator with a `trigger`

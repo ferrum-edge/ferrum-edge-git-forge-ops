@@ -60,11 +60,13 @@ real baseline once before its first update.
 Every file this tool reads or writes in the repository is reached one real
 directory at a time from the repository root, never through a symbolic link:
 a link, or a special file, at a managed path or at any directory above it is
-refused with an error before anything is written, and a path that does not
-normalize to somewhere under the root is refused outright. Adopted files are
-written to temporary files before the first change and moved into place, so a
-destination that is a link to (or a hard link of) a file elsewhere has its own
-directory entry replaced instead of the other file written through it.
+refused with an error before anything is written, except that `detect-baseline`
+counts a link at a managed path as a difference, without reading through it. A
+path that does not normalize to somewhere under the root is refused outright.
+Adopted files are written to temporary files before the first change and moved
+into place, so a destination that is a link to (or a hard link of) a file
+elsewhere has its own directory entry replaced instead of the other file
+written through it.
 
 Where something is not what the plan was computed from, `apply` stops and says
 so instead of recovering: a file edited since, a destination that appeared

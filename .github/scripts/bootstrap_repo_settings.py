@@ -120,8 +120,10 @@ ENVIRONMENT_SECRETS = (
         "FERRUM_GH_PROVISIONER_TOKEN",
         "required only for the credential broker (allocate/rotate)",
     ),
-    # Optional to configure, mandatory to match: every admin-API workflow binds
-    # these four, and an unset secret means "use the default", not "empty".
+    # Optional to configure, mandatory to match: every workflow that signs with
+    # the admin key binds these four, and an unset secret means "use the
+    # default", not "empty". `drift-check.yml` signs with the viewer key, whose
+    # role is always `viewer`, so it binds the other three.
     (
         "FERRUM_ADMIN_JWT_ISSUER",
         "optional; default ferrum-edge, must equal the gateway's issuer",

@@ -2115,10 +2115,11 @@ Invariants:
 - Every local read/write (`read_local`/`write_local`/`remove_local`) walks one
   component at a time with `O_NOFOLLOW` relative to the parent directory
   descriptor. A symlink or special file at or above a managed path (or at
-  `baseline.json`) fails the run before any write. Non-normalized paths and
-  non-regular upstream entries (mode `120000`, gitlinks) are refused. Writes are
-  temp-file + rename, so a hard-linked destination is replaced, not written
-  through.
+  `baseline.json`) fails the run before any write, except that
+  `detect-baseline` counts a symlinked managed file as a difference.
+  Non-normalized paths and non-regular upstream entries (mode `120000`,
+  gitlinks) are refused. Writes are temp-file + rename, so a hard-linked
+  destination is replaced, not written through.
 - The upstream copy is a bare repo fetched with `+refs/heads/*:refs/heads/*` plus
   tags, with `gc.auto=0`, `maintenance.auto=false`, `core.fsmonitor=false`.
 - `POST_ADOPTION_CHECKS` is printed by `apply` and asserted against
