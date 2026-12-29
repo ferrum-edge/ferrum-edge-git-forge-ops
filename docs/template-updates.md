@@ -405,9 +405,11 @@ and the workflows are the same in both.
 Do not merge past the red check. Update in two pull requests, with the tag of
 the release you adopt in place of `<tag>`:
 
-1. Take only the new checker, on its own branch:
+1. Take only the new checker, on a branch of its own from an up-to-date `main`:
 
    ```bash
+   git switch main
+   git pull --ff-only
    git switch -c chore/adopt-upstream-checker
    git fetch https://github.com/ferrum-edge/ferrum-edge-git-forge-ops.git <tag>
    git checkout FETCH_HEAD -- .github/scripts/check_supply_chain.py
@@ -421,9 +423,9 @@ the release you adopt in place of `<tag>`:
    by path
    ([launch controls §2a](github-launch-controls.md#2a-require-the-trusted-workflows-by-path)).
    Then ask the ruleset's owner how to land this step.
-2. Merge it, update your branch from `main`, and run `apply --to <tag>` as
-   above. The updater sees that the checker is already adopted. The rest now
-   passes.
+2. Merge it, switch back to your update branch, update that from `main`, and
+   run `apply --to <tag>` as above. The updater sees that the checker is already
+   adopted. The rest now passes.
 
 Merge both soon after each other. From `v1.2.0` or older, the check refuses
 every other pull request between them, because `main` still has the old
