@@ -3394,12 +3394,12 @@ def supply_chain_policy_workflow_violations(root: Path) -> list[str]:
     return supply_chain_policy_shape_violations(path.read_text(encoding="utf-8"))
 
 
-# The only steps that may opt in to checking out fork pull request code: the
-# candidate data checkouts of the two `pull_request_target` policy workflows,
-# each feeding a protected-branch validator run under `python3 -I` from a
-# separate default-branch checkout. Exact `with:` mappings, so the opt-in
-# cannot move to a checkout that persists credentials or lands in the
-# workspace root, where later steps run.
+# The only step that may opt in to checking out fork pull request code: the
+# candidate data checkout of the `pull_request_target` policy workflow, which
+# feeds a protected-branch validator run under `python3 -I` from a separate
+# default-branch checkout. An exact `with:` mapping, so the opt-in cannot move
+# to a checkout that persists credentials or lands in the workspace root, where
+# later steps run.
 UNSAFE_PR_CHECKOUT_STEPS = {
     SUPPLY_CHAIN_POLICY_PATH: {
         "repository": "${{ github.event.pull_request.head.repo.full_name }}",

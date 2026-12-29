@@ -284,12 +284,9 @@ unless the organization ruleset in section 2a lists it) to
 [section 4](#4-restrict-github-actions)). It landed in three steps:
 
 1. **Expand (merged).** `supply-chain-policy.yml` is on `main`.
-   `bootstrap_repo_settings.py` writes both contexts. `audit_settings.py`
-   still requires `security-supply-chain-policy` and reports a missing
-   `trusted-supply-chain-policy` as a `WARN`, not a failure. It does fail
-   while `state-guard-reject-state-edits` is not bound to the GitHub Actions
-   app. The release gate requires a reported `trusted-supply-chain-policy`
-   result to pass.
+   Until step 3 merged, `bootstrap_repo_settings.py` wrote both contexts, and
+   `audit_settings.py` only warned about a missing
+   `trusted-supply-chain-policy`.
 2. **Ruleset switch (operator).** Add `trusted-supply-chain-policy` to the
    `main` ruleset and bind the required contexts to GitHub Actions, as
    described below.
@@ -350,14 +347,12 @@ Take step 2 after step 1 has merged, as an administrator:
              | .parameters.required_status_checks[] | "\(.context) \(.integration_id)"'
    ```
 
-   Then dispatch `GitHub Settings Audit` from `main`. The
-   `trusted-supply-chain-policy` warning must be gone. The audit fails if
-   `state-guard-reject-state-edits`, or `trusted-supply-chain-policy` once
-   required, is required from any source other
-   than GitHub Actions, and warns for each other context that is not yet
-   bound. The scheduled audit therefore goes
-   red as soon as step 1 merges, until this step binds
-   `state-guard-reject-state-edits`.
+   Then dispatch `GitHub Settings Audit` from `main`. The audit fails if one
+   of the five contexts is missing, or if `state-guard-reject-state-edits` or
+   `trusted-supply-chain-policy` is required from any source other than GitHub
+   Actions, and warns for each other context that is not yet bound. The
+   scheduled audit therefore stays red until this step adds
+   `trusted-supply-chain-policy` and binds both.
 5. Pull requests whose branch predates the merge do not carry
    `supply-chain-policy.yml`, so the new check **fails** on them ("must remain
    a regular file"). Re-running it does not help: update the branch from
@@ -989,12 +984,10 @@ What the checker enforces for this check:
   protected-branch checker run under `python3 -I`, so it is the opt-in's only
   legitimate user, and it sets it on its candidate checkout: without it every
   fork pull request fails that required check at checkout. The checker admits the
-  input only on those two candidate checkouts, with exactly the reviewed
-  `repository`, `ref`, `path` and `persist-credentials: false`
-  (`unsafe_pr_checkout_violations`), in every workflow and local action. It
-  landed checker-first: the checker learned the opt-in, then a second pull
-  request added it to both workflows, and the pinned shape of
-  `supply-chain-policy.yml` now requires it.
+  input only on that one candidate checkout, with exactly the reviewed
+  `repository`, `ref`, `path` and `persist-credentials: false`, and refuses it
+  in every other workflow and local action (`unsafe_pr_checkout_violations`).
+  The pinned shape of `supply-chain-policy.yml` requires it there.
 - **The tree it reads.** Before reading anything, it walks the whole candidate
   without following links. It follows each relative link target component by
   component from the link's directory, and refuses any symlink that is
@@ -1267,9 +1260,9 @@ GH_TOKEN=<administration-read-token> python3 .github/scripts/audit_settings.py \
 
 `--required-check` may be omitted; those five contexts are the default.
 `--branch` may be omitted too: the audit then reads the repository's default
-branch from its metadata, the same value `settings-audit.yml` passes. Until
-the [ruleset switch](#switching-the-supply-chain-policy-check), a ruleset
-without `trusted-supply-chain-policy` is reported as a `WARN`, not a failure.
+branch from its metadata, the same value `settings-audit.yml` passes. A `main`
+ruleset that lacks `trusted-supply-chain-policy` fails the audit; see
+[the ruleset switch](#switching-the-supply-chain-policy-check).
 On a template repository, pass `--template-repo` instead of
 `--state-writer-app-id` (one of the two is required).
 
