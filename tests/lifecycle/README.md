@@ -134,7 +134,7 @@ python3 .github/scripts/lifecycle_result.py verify \
 | `LIFECYCLE_GATEWAY_EXTERNAL` | do not start a gateway; one is already listening |
 | `FERRUM_ADMIN_JWT_SECRET` | with `LIFECYCLE_GATEWAY_EXTERNAL`, that gateway's disposable `FERRUM_ADMIN_JWT_SECRET`, which signs the suite's admin tokens. Without it the runner signs them with a generated secret, and the gateway refuses them. Ignored when the runner starts the gateway |
 | `LIFECYCLE_VIEWER_SECRET` | with `LIFECYCLE_GATEWAY_EXTERNAL`, that gateway's disposable `FERRUM_ADMIN_JWT_VIEWER_SECRET` (`edge-contract-copies` reads `GET /config/export` with it) |
-| `FERRUM_EDGE_BINARY_PATH` | the `ferrum-edge` binary (default `ferrum-edge` on `PATH`). Needed with `LIFECYCLE_GATEWAY_EXTERNAL` too: the runner stops without it |
+| `FERRUM_EDGE_BINARY_PATH` | the `ferrum-edge` binary that the runner starts and records in the result (default `ferrum-edge` on `PATH`). Needed with `LIFECYCLE_GATEWAY_EXTERNAL` too: the runner stops without it. `gitforgeops` does not receive it and validates with `ferrum-edge` from `PATH`, so put the same build there |
 | `GITFORGEOPS_BINARY` | the binary under test (default `gitforgeops` on `PATH`) |
 
 If the gateway does not answer `GET /health` within 30 seconds, the run **fails**
