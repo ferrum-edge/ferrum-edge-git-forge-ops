@@ -1656,7 +1656,7 @@ misconfigured?" without provisioning anything.
    (`GithubContext::from_lookup`).
 
 Scopes are trust boundaries: `local` (no credential), `github`
-(administration-read token), `gateway` (that environment's deployment
+(settings-audit read token), `gateway` (that environment's deployment
 credentials, reads only). Default `local,github`; gateway is opt-in. Credentials
 are reported by presence only (`Check::secret_presence` says presence is not
 correctness). A 401 remediation prints the four JWT claim settings to compare.

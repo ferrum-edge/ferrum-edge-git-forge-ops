@@ -118,8 +118,9 @@ apply to the export.
   with. Only when a credential slot needs allocation does it print a preview,
   write nothing and exit `0`.
 
-Every `apply`, a preview included, first removes a file that an earlier run left
-at `FERRUM_CREDS_JSON_OUTPUT_FILE`.
+Once its configuration is accepted, every `apply`, a preview included, removes a
+file that an earlier run left at `FERRUM_CREDS_JSON_OUTPUT_FILE`. After a
+configuration error the file is still there.
 
 Everything that fails before the preview is complete still exits `1`: a tree
 that does not load, an error-severity security or policy finding, a missing

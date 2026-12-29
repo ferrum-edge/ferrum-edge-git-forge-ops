@@ -1254,10 +1254,11 @@ That line states what is *not* covered; it is not a green tick for monitoring.
 
 ### Running the audit locally
 
-You can run the same audit without exposing the token to Actions:
+You can run the same audit without exposing the token to Actions. The token
+needs the [same permissions](#5-enable-settings-drift-monitoring):
 
 ```bash
-GH_TOKEN=<administration-read-token> python3 .github/scripts/audit_settings.py \
+GH_TOKEN=<settings-audit-token> python3 .github/scripts/audit_settings.py \
   --repo owner/repo \
   --branch main \
   --state-writer-app-id 123456 \

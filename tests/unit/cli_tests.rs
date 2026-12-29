@@ -194,7 +194,7 @@ fn apply_help_says_what_happens_without_auto_approve() {
         "{help}"
     );
     assert!(
-        help.contains("first removes an old file at FERRUM_CREDS_JSON_OUTPUT_FILE"),
+        help.contains("removes an old file at FERRUM_CREDS_JSON_OUTPUT_FILE"),
         "{help}"
     );
 }
