@@ -965,14 +965,18 @@ async fn a_refused_create_whose_retries_cannot_connect_is_still_a_refusal() {
     ));
 }
 
-/// Answer every request with `200` and `sent` spaces of a body announced as
-/// `announced` bytes long, then close the connection.
-fn serve_spaces(announced: usize, sent: usize) -> String {
+/// Answer `requests` requests with `200` and `sent` spaces of a body announced
+/// as `announced` bytes long, closing each connection.
+fn serve_spaces(
+    requests: usize,
+    announced: usize,
+    sent: usize,
+) -> (String, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { return };
+    let server = std::thread::spawn(move || {
+        for stream in listener.incoming().take(requests) {
+            let mut stream = stream.unwrap();
             let mut bytes = Vec::new();
             let mut byte = [0_u8];
             while !bytes.ends_with(b"\r\n\r\n") && stream.read_exact(&mut byte).is_ok() {
@@ -995,14 +999,19 @@ fn serve_spaces(announced: usize, sent: usize) -> String {
             }
         }
     });
-    format!("http://{addr}")
+    (format!("http://{addr}"), server)
 }
 
-/// The error of each read whose document can outgrow the response limit.
-async fn whole_document_read_errors(url: &str) -> [gitforgeops::error::Error; 3] {
-    let client = AdminClient::new_scoped(&stub_env(url.to_string()), TEST_NAMESPACES).unwrap();
-    let endpoint = ExportEndpoint::from_gateway_url(url).unwrap();
-    [
+/// The error of each read whose document can outgrow the response limit, from
+/// a gateway that answers like [`serve_spaces`].
+async fn whole_document_read_errors(
+    announced: usize,
+    sent: usize,
+) -> [gitforgeops::error::Error; 3] {
+    let (url, server) = serve_spaces(3, announced, sent);
+    let client = AdminClient::new_scoped(&stub_env(url.clone()), TEST_NAMESPACES).unwrap();
+    let endpoint = ExportEndpoint::from_gateway_url(&url).unwrap();
+    let errors = [
         client.get_backup_snapshot("ferrum").await.unwrap_err(),
         client.get_conditional_backup("ferrum").await.unwrap_err(),
         client
@@ -1010,7 +1019,13 @@ async fn whole_document_read_errors(url: &str) -> [gitforgeops::error::Error; 3]
             .await
             .map(|_| ())
             .unwrap_err(),
-    ]
+    ];
+    // Off the runtime's thread: the client closes its connection there, and
+    // the server may still be writing to it.
+    tokio::task::spawn_blocking(move || server.join().unwrap())
+        .await
+        .unwrap();
+    errors
 }
 
 #[tokio::test]
@@ -1018,7 +1033,7 @@ async fn an_oversized_success_response_is_reported_as_too_large() {
     // One byte over the limit, sent as one well-formed response: the document
     // is not malformed, and no timeout setting makes it readable.
     const OVERSIZED: usize = 64 * 1024 * 1024 + 1;
-    let errors = whole_document_read_errors(&serve_spaces(OVERSIZED, OVERSIZED)).await;
+    let errors = whole_document_read_errors(OVERSIZED, OVERSIZED).await;
     for error in &errors {
         let message = error.to_string();
         assert!(
@@ -1036,8 +1051,7 @@ async fn an_oversized_success_response_is_reported_as_too_large() {
 
 #[tokio::test]
 async fn a_truncated_success_response_names_the_read_and_not_the_gateway_url() {
-    let url = serve_spaces(1000, 10);
-    for error in whole_document_read_errors(&url).await {
+    for error in whole_document_read_errors(1000, 10).await {
         let message = error.to_string();
         assert!(
             message.contains("reading the gateway's response failed"),
