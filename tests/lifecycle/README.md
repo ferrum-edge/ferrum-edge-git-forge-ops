@@ -269,7 +269,7 @@ short:
 export GH_TOKEN=$(gh auth token)
 python3 .github/scripts/bootstrap_repo_settings.py \
   --repo <you>/gitforgeops-acceptance --state-writer-app-id <id> \
-  --reviewer <second-maintainer> --apply
+  --environment <env> --reviewer <second-maintainer> --apply
 
 # 2. Work through github_acceptance.md, then record each outcome:
 python3 .github/scripts/lifecycle_result.py record \

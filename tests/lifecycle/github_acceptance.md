@@ -44,10 +44,17 @@ export GH_TOKEN=$(gh auth token)
 REPO=<you>/gitforgeops-acceptance
 
 python3 .github/scripts/bootstrap_repo_settings.py --repo "$REPO" \
-  --state-writer-app-id <app-id> --reviewer <second-maintainer>          # plan
+  --state-writer-app-id <app-id> --environment <env> \
+  --reviewer <second-maintainer>          # plan
 python3 .github/scripts/bootstrap_repo_settings.py --repo "$REPO" \
-  --state-writer-app-id <app-id> --reviewer <second-maintainer> --apply  # write
+  --state-writer-app-id <app-id> --environment <env> \
+  --reviewer <second-maintainer> --apply  # write
 ```
+
+`<env>` is the deployment environment that you will declare in
+`.gitforgeops/config.yaml`. The new repository has no such file yet, so without
+`--environment` the script creates no deployment environment. Repeat the option
+for each environment; [`staged-promotion`](#6-staged-promotion) needs two.
 
 Follow [the quickstart](../../docs/quickstart.md) for the App, the repository
 configuration and the environment secrets.
@@ -56,7 +63,8 @@ Use the unattended monitoring layout that adopters run. The upstream template
 has no gateway environment, so this is the only place viewer-capped drift
 monitoring (#440) runs end to end:
 
-- set `monitoring.unattended: true` for the environment;
+- set `monitoring.unattended: true` for the environment, then re-run the script
+  above from a checkout with that configuration: it creates `<env>-monitor`;
 - configure the gateway's distinct `FERRUM_ADMIN_JWT_VIEWER_SECRET`;
 - put the same value only in `<env>-monitor`, which must not hold
   `FERRUM_ADMIN_JWT_SECRET`
