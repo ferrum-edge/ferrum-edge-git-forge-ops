@@ -105,8 +105,8 @@ require_unchanged_agent_config() {
     scratch=$(CDPATH='' cd -- "$scratch" && pwd -P) || return 2
     if list_changed_agent_config "$worktree_root" "$base" "$scratch"; then
       while IFS= read -r -d '' path; do
-        # Finder metadata; a directory or link of that name still counts.
-        if [[ "$path" == */.DS_Store && ! -L "$worktree_root/$path" ]]; then
+        # Finder metadata; anything but a regular file of that name still counts.
+        if [[ "$path" == */.DS_Store && -f "$worktree_root/$path" && ! -L "$worktree_root/$path" ]]; then
           continue
         fi
         changed+=("$path")

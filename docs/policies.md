@@ -325,6 +325,9 @@ These checks are warnings and never block:
 | Any built-in plugin | `redis_failure_policy: local_fallback`. |
 | Any built-in plugin | `fail_on_uninspectable_body: false`. |
 
+The rows for `waf`, `cors` and any built-in plugin apply to each enabled
+config, attached to a proxy or not.
+
 The first two rows are `info` where a
 [conditional-auth exemption](#require_auth_plugin) applies.
 

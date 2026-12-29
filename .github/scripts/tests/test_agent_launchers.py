@@ -1016,6 +1016,16 @@ class WorktreeConfigurationTests(unittest.TestCase):
         self.commit(self.worktree, "Link a directory")
         self.assert_refused("deepseek-flash-agents", ".opencode")
 
+    def test_directory_in_place_of_finder_metadata_is_refused(self):
+        self.write(self.primary, ".agents/.DS_Store", "\n")
+        self.commit(self.primary, "Track Finder metadata")
+        self.git(self.primary, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git(self.worktree, "merge", "--quiet", "--ff-only", "refs/remotes/origin/main")
+        self.assert_started_isolated("sol-agents")
+        (self.worktree / ".agents/.DS_Store").unlink()
+        (self.worktree / ".agents/.DS_Store").mkdir()
+        self.assert_refused("sol-agents", ".DS_Store")
+
     def test_other_changes_do_not_block_a_launch(self):
         self.write(self.worktree, "src/main.rs", "fn main() { run(); }\n")
         self.write(self.worktree, "AGENTS.md", "changed\n")
