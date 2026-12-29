@@ -249,8 +249,9 @@ Rows that count are incremental updates, pending-create ownership assertions,
 shared-mode adoption claims, and every row of a `full_replace` body. A row that
 already matches and needs no claim is not written, so it does not block.
 Refused namespaces get no credential allocation; other namespaces still
-reconcile and the run exits non-zero. The interactive preview lists each
-refused namespace with its reason.
+reconcile and the run exits non-zero. The
+[apply preview](reference.md#apply-preview) lists each refused namespace with
+its reason.
 
 Fix it by upgrading GitForgeOps, removing the field on the gateway, or, for a
 top-level field, declaring it under `FERRUM_ALLOW_UNKNOWN_FIELDS=true`. Do not

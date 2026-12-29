@@ -43,7 +43,7 @@ gitforgeops rotate   --consumer ID --credential PATH [--namespace NS] [--recipie
 | `validate` | Loads and assembles the tree, checks namespace scope, resolves credential placeholders and runs `ferrum-edge validate` (and the mesh validator when mesh resources exist). It also reports an environment pair `<env>` / `<env>-mesh` that would publish to one file ([Shared output files](#shared-output-files)). It does **not** run the security audit or policy checks; use `plan` for those. `--format github` is an alias for `github-annotations`. |
 | `diff` | Compares desired state with the live gateway: `GET /config/export` with `FERRUM_ADMIN_JWT_VIEWER_SECRET` when it is set, otherwise `GET /backup` with the admin credential. See [Viewer-credential drift reads](#viewer-credential-drift-reads). |
 | `plan` | Shows what `apply` would do, and exits non-zero for every offline reason `apply` would refuse. |
-| `apply` | Reconciles the gateway (api mode) or writes the assembled files (file mode). |
+| `apply` | Reconciles the gateway (api mode) or writes the assembled files (file mode). In api mode it only prints a preview unless you pass `--auto-approve`; see [Apply preview](#apply-preview). |
 | `export` | Writes the assembled document; `--materialize` resolves placeholders, `--encrypt-to` age-encrypts the result, `--no-mesh` skips writing or retracting the standalone mesh document. |
 | `import` | Turns a live gateway or backup file into a resource tree. See [Adopting an existing gateway](../README.md#adopting-an-existing-gateway). |
 | `review` | Renders (and with `--pr`, posts) the PR review comment. |
@@ -58,6 +58,7 @@ gitforgeops rotate   --consumer ID --credential PATH [--namespace NS] [--recipie
 | Command | Codes |
 |---|---|
 | all | `0` success (including `--help` and `--version`), `1` error or blocking finding, including a usage error such as an unknown flag or subcommand |
+| `apply` without `--auto-approve` | `0` when it only prints a [preview](#apply-preview), whatever the preview lists |
 | `diff --exit-on-drift` | `0` in sync, `2` drift, `6` no alerted drift but fingerprinted secrets unverified with no baseline supplied (viewer credential), `1` the check could not complete |
 | `verify` | `0` all checks passed, `4` a check failed, `5` no checks declared (skipped), `1` could not run |
 | `doctor` | `0` nothing blocking, `3` something blocking, `1` the diagnosis itself failed |
@@ -103,6 +104,24 @@ read was not cached. The `/backup` path has none of these.
 `--fingerprint-baseline`, `--write-fingerprint-baseline`, `--force-baseline`
 and `--accept-unverified-secrets` are refused there (exit `1`), since they only
 apply to the export.
+
+### Apply preview
+
+`apply` never asks a question. Without `--auto-approve`:
+
+- **api mode** prints the changes, adoptions, refused namespaces and credential
+  slots an apply would handle, changes nothing and exits `0`. It exits `0` even
+  when the preview lists a refused namespace or says that apply would stop
+  before any write. A pipeline that must deploy has to pass the flag;
+- **file mode** writes the files, because there is no live gateway to compare
+  with. Only when a credential slot needs allocation does it print a preview,
+  write nothing and exit `0`.
+
+Everything that fails before the preview is complete still exits `1`: a tree
+that does not load, an error-severity security or policy finding, a missing
+required credential, a validation failure, or a gateway that cannot be read or
+answers from its cache. Use `plan` for a preview that exits `1` on
+[blockers](#plan-blockers). The bundled workflows always pass `--auto-approve`.
 
 ### Shared output files
 

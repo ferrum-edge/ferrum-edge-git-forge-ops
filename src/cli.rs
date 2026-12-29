@@ -118,6 +118,11 @@ pub enum Commands {
         format: ReportFormat,
     },
     Apply {
+        /// Apply the changes. In api mode, apply without this flag only prints
+        /// a preview, changes nothing and exits 0, whatever the preview lists.
+        /// In file mode, apply writes the files without it, unless a
+        /// credential slot needs allocation: then it only prints a preview.
+        /// Apply never prompts.
         #[arg(long)]
         auto_approve: bool,
         /// Allow apply even when the plan would delete more than

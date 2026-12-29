@@ -278,6 +278,17 @@ fn cases() -> Vec<Case> {
         )
         .live(drifted),
         Case::new(
+            "apply without --auto-approve only previews",
+            &["apply"],
+            0,
+            Stdout,
+            &[
+                "MODIFY Proxy app",
+                "Nothing was applied. Use --auto-approve to apply.",
+            ],
+        )
+        .live(drifted),
+        Case::new(
             "doctor --scope local on a ready tree",
             &["doctor", "--scope", "local"],
             0,

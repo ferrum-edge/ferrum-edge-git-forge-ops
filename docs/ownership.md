@@ -105,11 +105,11 @@ The `provisioned-by` label the suite stamps (`ferrum-nexus`, `ferrum-foundry`,
 …) is attribution, not ownership, so it does not exempt a row from pruning.
 GitForgeOps does show it. When a `DELETE` would remove a row whose live
 `provisioned-by` label names a tool other than GitForgeOps, `diff`, `plan` and
-the interactive apply preview append `[provisioned-by: <tool>]` to that line
-and print a warning that counts the rows per tool. PR review adds the label to
-each such row it shows in the Changes table (the table lists at most 100
-changes, and size trimming can drop more) and the warning, which counts every
-such deletion, to the environment banner. In
+the [apply preview](reference.md#apply-preview) append
+`[provisioned-by: <tool>]` to that line and print a warning that counts the rows
+per tool. PR review adds the label to each such row it shows in the Changes
+table (the table lists at most 100 changes, and size trimming can drop more) and
+the warning, which counts every such deletion, to the environment banner. In
 `--format json`, `diff` and `plan` report the same warning as
 `foreign_provisioned_deletion_notice` and the per-tool counts as
 `foreign_provisioned_deletions`, an array of

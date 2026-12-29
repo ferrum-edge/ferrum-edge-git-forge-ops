@@ -78,6 +78,8 @@ Commands, global flags and the per-command exit codes are documented once in
   refusals are 1, not 2. `review` stays 0 on offline apply blockers unless
   `--fail-on-blockers` / `GITFORGEOPS_REVIEW_FAIL_ON_BLOCKERS=true`; `plan`
   exits 1 on them, on invalid backup namespaces and on live ownership conflicts.
+  `apply` without `--auto-approve` exits 0 after its preview (always in api
+  mode; in file mode only while a slot needs allocation, otherwise it writes).
 - `tests/unit/exit_code_matrix_tests.rs` pins the exit codes per command
   against the real binary. Usage errors exit 1, never clap's default 2, so a
   mistyped `diff --exit-on-drift` flag cannot read as drift.
