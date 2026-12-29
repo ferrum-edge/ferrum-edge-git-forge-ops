@@ -1139,6 +1139,26 @@ class ReleaseEnvironmentTests(unittest.TestCase):
                     self.assertIn(f"needs {permission} on the audit token", message)
                     self.assertNotIn(audit_settings.AUDIT_SUCCESS_LINE, stdout.getvalue())
 
+    def test_a_missing_token_names_every_permission(self):
+        import contextlib
+        import io
+        import os
+
+        stderr = io.StringIO()
+        with patch.object(
+            sys, "argv", ["audit_settings.py", "--repo", "acme/repo", "--template-repo"]
+        ), patch.dict(os.environ), contextlib.redirect_stderr(stderr):
+            os.environ.pop("GH_TOKEN", None)
+            self.assertEqual(audit_settings.main(), 1)
+        for permission in ("Administration", "Environments", "Actions", "Secrets"):
+            self.assertIn(f"{permission}: read", stderr.getvalue())
+        # Doctor gives the same advice; its literal continues over lines.
+        doctor = Path(__file__).parents[3] / "src/doctor/github.rs"
+        self.assertIn(
+            audit_settings.AUDIT_TOKEN_PERMISSIONS,
+            re.sub(r"\\\n\s*", "", doctor.read_text(encoding="utf-8")),
+        )
+
     def test_a_refused_environment_read_names_the_permission(self):
         # GitHub serves these reads without a permission only on a public
         # repository, and its refusal names only the endpoint.

@@ -723,6 +723,16 @@ fn github_checks_without_a_token_are_unknown_rather_than_passed() {
     let check = find(&checks, "settings-audit");
     assert_eq!(check.status, Status::Unknown);
     assert!(check.detail.contains("Administration: read"));
+    // Followed as written, the remedy yields a token no later read is refused.
+    let remedy = check.remediation.as_deref().expect("remediation");
+    for permission in [
+        "Administration: read",
+        "Environments: read",
+        "Actions: read when it is private or internal",
+        "Secrets: read where release.yml publishes",
+    ] {
+        assert!(remedy.contains(permission), "{permission}: {remedy}");
+    }
     // An unknown check does not block, so the repository still reads as
     // ready...
     let mut report = Report::default();

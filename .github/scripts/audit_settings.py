@@ -97,6 +97,15 @@ RELEASE_TAG_PATTERN = "refs/tags/v*"
 SETTINGS_AUDIT_ENVIRONMENT = "settings-audit"
 SETTINGS_AUDIT_SECRET = "SETTINGS_AUDIT_TOKEN"
 
+# Every permission the audit token can need, for the messages that name them.
+# `src/doctor/github.rs` prints the same text.
+AUDIT_TOKEN_PERMISSIONS = (
+    "Administration: read and Environments: read for this repository, plus "
+    "Actions: read when it is private or internal and Secrets: read where "
+    "release.yml publishes (the upstream repository, or "
+    "GITFORGEOPS_RELEASE_ENABLED=true)"
+)
+
 # `release.yml` publishes from the upstream repository, or wherever repository
 # variable `GITFORGEOPS_RELEASE_ENABLED` is `true`. Its `docker` job binds this
 # environment, and the Docker Hub push credentials (`DOCKERHUB_*`) are secrets
@@ -1541,7 +1550,7 @@ def main() -> int:
         return 1
     if not os.environ.get("GH_TOKEN"):
         print(
-            "settings audit requires GH_TOKEN with read access to repository administration settings",
+            f"settings audit requires GH_TOKEN with {AUDIT_TOKEN_PERMISSIONS}",
             file=sys.stderr,
         )
         return 1
