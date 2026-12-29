@@ -63,8 +63,8 @@ no ledger migration runs. No repository setting changes.
   `apply` or `rotate` between the backup and the end of the upgrade.
 - **Upgrade in one window:** the ConfigSync build identity is now
   `1.5.0+configsync.r12` and CP and DP must match it exactly. Take a `GET /backup`
-  export of every namespace, then upgrade every CP and every DP immediately
-  afterwards. Upgrade native mesh nodes in the same window.
+  export of every namespace, then upgrade every CP, and every DP immediately
+  after the CPs. Upgrade native mesh nodes in the same window.
 - **PostgreSQL with many namespaces or a slow disk:** apply the migration before
   you start the new gateways, with `FERRUM_MODE=migrate` and
   `FERRUM_MIGRATE_ACTION=up`. At gateway startup,

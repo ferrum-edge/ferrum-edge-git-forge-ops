@@ -60,9 +60,11 @@ replaces the binary or image in place on the same database. The first 1.5.0
 gateway in `database` or `cp` mode applies the first migration of the 1.x line,
 which adds one index (the frozen `V001` baseline stays). Older releases refuse
 to start on the migrated database, so back it up first; without that backup
-there is no way back. The ConfigSync build identity moves to
-`1.5.0+configsync.r12` and CP and DP must match it exactly, so upgrade every CP
-and then every DP in one window. The
+there is no way back. Restoring it loses every change made after it, so run no
+`apply` or `rotate` between the backup and the end of the upgrade. The
+ConfigSync build identity moves to `1.5.0+configsync.r12` and CP and DP must
+match it exactly, so upgrade every CP and then every DP in one window, and
+native mesh nodes in the same window. The
 [README upgrade notes](../README.md#validator-pinning) list the
 changes that can affect a repository. From 1.3.0 or older, also take in the
 [v1.4.0](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/upgrade_guide.md#upgrading-to-140),
