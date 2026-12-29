@@ -3,8 +3,9 @@
 # Rename to `.gitforgeops/policies.yaml` to enable. All rules default to
 # `enabled: false`, so the policy framework is opt-in. When a rule fires at
 # `severity: error`, it blocks `gitforgeops apply` until the violation is
-# fixed or overridden. A rule without `severity` uses `warning`, which does
-# not block `apply`.
+# fixed or overridden. A rule without `severity` uses `warning`, so its
+# violations do not block `apply`. A finding about the rule itself, such as an
+# invalid list entry, can block at any severity.
 #
 # `plugin_name` values below are the gateway's real built-in names. There are
 # 82 of them and the gateway matches them exactly — `jwt`, `oauth2` and `oidc`
@@ -168,11 +169,10 @@ policies:
   # window+max_requests and no requests_per_*), `ai_rate_limiter` (missing
   # `token_limit`), and `redis_failure_policy: local_fallback` on either.
   # `on_unmetered_response: charge_estimate` on an `ai_rate_limiter` is
-  # reported too: the budget then accepts an estimate where a response has no
-  # usage metadata. With `reject` the gateway answers 502 instead where it
-  # still can: a stream that has started passes, and a batch request keeps its
-  # estimate. Only a written value is reported: a config that omits the key
-  # passes, although the gateway's default is also `charge_estimate`.
+  # reported too: the budget can then rest on an estimate instead of reported
+  # usage. Edge's docs/plugins/ai_rate_limiter.md says what each value does.
+  # Only a written value is reported: a config that omits the key passes,
+  # although the gateway's default is also `charge_estimate`.
   #
   # Also detects the removed top-level budget fields
   # (requests_per_second/minute/hour, window_seconds, max_requests,

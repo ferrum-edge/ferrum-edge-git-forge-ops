@@ -36,8 +36,10 @@ overrides:
 - `error` **blocks `apply`** (and makes `plan` exit non-zero) until the
   violation is fixed or overridden.
 - `warning` and `info` appear in PR review; apply proceeds.
-- A rule without `severity` uses `warning`, so it does not block `apply`. Set
-  `severity: error` on every rule that must.
+- A rule without `severity` uses `warning`, so its violations do not block
+  `apply`. Set `severity: error` on every rule whose violations must.
+- A finding of kind `PolicyConfig` names the rule, not a resource. It does not
+  use the configured severity and can block `apply`.
 - Each violation names the rule, the resource, the current value and a fix.
 - An enabled `backend_scheme`, `allowed_proxy_plugins` or
   `require_ai_guardrails` rule with an empty or blank list is a blocking
@@ -255,11 +257,10 @@ entry, or an entry with neither a window plus `max_requests` nor
 the gateway no longer accepts.
 
 It also flags `ai_rate_limiter` with `on_unmetered_response: charge_estimate`,
-because the budget then accepts an estimate where a response has no usage
-metadata. With `reject` the gateway answers `502` instead, but only while it can
-still replace the response: a stream that has started passes, and a batch request
-keeps its estimate. Only a written value is flagged: a config that omits the key
-passes, although the gateway's default is also `charge_estimate`.
+because the budget can then rest on an estimate instead of reported usage.
+Edge's [`ai_rate_limiter` reference](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/plugins/ai_rate_limiter.md)
+says what each value does. Only a written value is flagged: a config that omits
+the key passes, although the gateway's default is also `charge_estimate`.
 
 ### `plugin_name_is_known`
 
@@ -311,17 +312,21 @@ These checks are warnings and never block:
 
 | Resource | Warns when |
 |---|---|
-| Proxy | No authenticator refuses every request without an identity, for example because there is none or `jwks_auth` sets `allow_missing_token: true`; or an authenticator on it has a `trigger` (`info` when `conditional_auth_exemptions` covers the proxy). |
+| Proxy | No authenticator refuses every request without an identity, for example because there is none or `jwks_auth` sets `allow_missing_token: true`. |
+| Proxy | An authenticator that would otherwise refuse requests without an identity there has a `trigger`. |
 | Proxy, Upstream | `backend_tls_verify_server_cert: false` (on a proxy, only with a TLS backend scheme). |
 | Proxy | `stream_proxy_protocol: true` or `passthrough: true`. |
 | Proxy | In shared ownership, `plugins` lists a config this repository does not declare in that namespace. |
 | Plugin config, enabled or not | `plugin_name` is unknown: neither built-in, retired nor reserved. |
-| Plugin config, enabled or not | A credential-named header or query value is too short to broker (under 8 bytes). |
-| Authenticator | It has a `trigger`. |
+| Built-in plugin, enabled or not | A nonempty [operator-chosen value](credential-broker.md#slot-names) with a credential-like name is under 8 bytes, too short to broker. |
+| Built-in authenticator | It is enabled and has a `trigger`, attached to a proxy or not. |
 | `waf` | `on_body_too_large: skip`. |
 | `cors` | `allow_credentials: true` together with a `"*"` origin. |
 | Any built-in plugin | `redis_failure_policy: local_fallback`. |
 | Any built-in plugin | `fail_on_uninspectable_body: false`. |
+
+The first two rows are `info` where a
+[conditional-auth exemption](#require_auth_plugin) applies.
 
 ## Override details
 
