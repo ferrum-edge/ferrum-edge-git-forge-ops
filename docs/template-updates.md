@@ -398,9 +398,9 @@ names the remedy.
 The checker pins the exact text of some jobs. When upstream changed such a job,
 your old checker refuses the new text, and the update stays red whatever you do
 in it. Updating from `v1.2.0` or older to `v1.4.0` or later is such a case, and
-so is updating from `v1.5.0` or older to a later release: the check names
-`validate-pr.yml`. Updating from `v1.4.0` to `v1.5.0` is not: the checker and
-the workflows are the same in both.
+so is updating from `v1.5.0` or older to a release after `v1.5.0`: the check
+names `validate-pr.yml`. Updating from `v1.4.0` to `v1.5.0` is not: the checker
+and the workflows are the same in both.
 
 Do not merge past the red check. Update in two pull requests, with the tag of
 the release you adopt in place of `<tag>`:

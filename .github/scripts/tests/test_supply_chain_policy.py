@@ -8626,8 +8626,9 @@ class OptionalSettingBindingTests(unittest.TestCase):
                     needed = self.READS[command.group(1)]
                     if "steps.deployment-mode.outputs.mode == 'file'" in code:
                         needed = needed - self.GATEWAY
-                    # The static review of the pull request check holds no
-                    # gateway credential, so it has nothing to time out.
+                    # The static review of the pull request check only prints its
+                    # output: it calls neither the gateway nor GitHub, so it has
+                    # nothing to time out.
                     if (
                         path.name == "validate-pr.yml"
                         and command.group(1) == "review"
