@@ -531,11 +531,12 @@ review.
 declare**, including the `default` environment GitHub creates on some
 repositories. Three exceptions: `settings-audit` (§5), `<env>-monitor` while
 `<env>` sets `monitoring.unattended: true` (§3.1), and `release` while release
-publishing is enabled (§2), because it holds the registry credentials. The
-settings audit lists every environment through `GET /repos/{repo}/environments`
-and holds each one to the rules below, so one forgotten unprotected environment
-keeps the audit red. An unused environment is also a place to store credentials
-that no workflow guard covers.
+publishing is enabled (§2), because it holds the registry credentials. Before
+you create that configuration file, also keep the environments you named with
+`--environment`. The settings audit lists every environment through
+`GET /repos/{repo}/environments` and holds each one to the rules below, so one
+forgotten unprotected environment keeps the audit red. An unused environment is
+also a place to store credentials that no workflow guard covers.
 
 `settings-audit` is exempt from the reviewer and self-review rules only,
 because it deploys nothing. A reviewer there would park every scheduled audit

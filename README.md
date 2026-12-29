@@ -274,9 +274,9 @@ with [Add staging in front of production](#add-staging-in-front-of-production).
    gh api repos/acme/gateway-config/environments/production --jq .name    # production
    ```
 
-   Delete every environment that the configuration does not declare, including a
-   `default` one GitHub may create: the audit holds every environment to these
-   rules. Keep `settings-audit` and the other
+   Delete every other environment, including a `default` one GitHub may create:
+   the audit holds every environment to these rules. Keep the ones you named
+   with `--environment`, `settings-audit` and the other
    [exceptions](docs/github-launch-controls.md#3-protect-every-deployment-environment).
    The script never reads or prints a secret value; it ends by listing
    the `gh secret set` commands left for you.
