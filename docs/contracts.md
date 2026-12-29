@@ -25,11 +25,11 @@ strict loader refuses each of them. The contract test fails on a re-pin to any r
 envelope is open again.
 
 The published [contracts-edge-1.5.0 release](https://github.com/ferrum-edge/ferrum-contracts/releases/tag/contracts-edge-1.5.0)
-is a signed annotated tag (`@@CONTRACTS_TAG_OBJECT@@`) that resolves to commit
-`@@CONTRACTS_COMMIT@@`. Its Edge vocabulary provenance identifies published
-Edge v1.5.0 at `@@EDGE_COMMIT@@`; the plugin catalog
+is a signed annotated tag (`ae1ac3b3fc966cf6ee340bbf110e5a8ca898f1da`) that resolves to commit
+`80d0953bc4bc35a27a6a1c84fd8b2db7ae4cdce1`. Its Edge vocabulary provenance identifies published
+Edge v1.5.0 at `bb0ac8d7ef7b4730503da236ac2ec4ede0a83366`; the plugin catalog
 pins that source's `openapi.yaml` SHA-256 to
-`@@EDGE_OPENAPI_SHA256@@`.
+`dc1303e9fb008bc615da53fc049978b4ceb76c1ee52bf4590e50f03066b3939b`.
 
 The re-pin goes from `contracts-edge-1.4.0` to 1.5.0. It changes no schema major and no value.
 In the vendored set:
@@ -46,18 +46,18 @@ In the vendored set:
 - The resource envelope schema and its 14 fixtures are byte-identical.
 
 Operators should review the Edge
-[v1.5.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-150)
+[v1.5.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/upgrade_guide.md#upgrading-to-150)
 before rollout. 1.5.0 has the first database migration of the 1.x line, so back up the gateway
 database first. The ConfigSync build identity is `1.5.0+configsync.r12`, so CP and DP move
 together. Upgrading from an older release also takes in the changes of
-[1.4.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-140),
-[1.3.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-130),
-[1.2.1](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-121),
-[1.2.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-120),
-[1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-111)
-and [1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-110).
+[1.4.0](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/upgrade_guide.md#upgrading-to-140),
+[1.3.0](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/upgrade_guide.md#upgrading-to-130),
+[1.2.1](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/upgrade_guide.md#upgrading-to-121),
+[1.2.0](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/upgrade_guide.md#upgrading-to-120),
+[1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/upgrade_guide.md#upgrading-to-111)
+and [1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/upgrade_guide.md#upgrading-to-110).
 Upgrading from 0.9.x follows the
-[v1.0.0 procedure](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-100)
+[v1.0.0 procedure](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/upgrade_guide.md#upgrading-to-100)
 with 1.5.0 artifacts: it rebuilds the gateway database onto the frozen `V001` baseline and
 removes `health_checks.passive.gateway_error_codes`.
 Other new contract surfaces remain outside this repository's adopted scope.

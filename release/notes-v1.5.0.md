@@ -12,8 +12,8 @@ acceptance run URL, and `gh attestation verify` commands.
 ## Gateway pairing
 
 GitForgeOps `v1.5.0` pairs with published Ferrum Edge v1.5.0
-(`@@EDGE_COMMIT@@`,
-[release run](https://github.com/ferrum-edge/ferrum-edge/actions/runs/@@EDGE_RELEASE_RUN_ID@@))
+(`bb0ac8d7ef7b4730503da236ac2ec4ede0a83366`,
+[release run](https://github.com/ferrum-edge/ferrum-edge/actions/runs/52424798089))
 and signed `contracts-edge-1.5.0`. The verified validator asset and
 multi-platform image index are recorded in
 [`release/baseline.json`](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/blob/v1.5.0/release/baseline.json).
@@ -75,20 +75,20 @@ no ledger migration runs. No repository setting changes.
   `gitforgeops validate` with the 1.5.0 binary all the same.
 - **Custom plugins:** rebuild them and test them with 1.5.0.
 - Review the
-  [v1.5.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-150)
+  [v1.5.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/upgrade_guide.md#upgrading-to-150)
   before rollout. From 1.3.0 or older, also review
-  [v1.4.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-140),
-  [v1.3.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-130)
-  and [v1.2.1](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-121),
+  [v1.4.0](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/upgrade_guide.md#upgrading-to-140),
+  [v1.3.0](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/upgrade_guide.md#upgrading-to-130)
+  and [v1.2.1](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/upgrade_guide.md#upgrading-to-121),
   and from 1.1.x or 1.0.1
-  [v1.2.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-120),
-  [v1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-111)
+  [v1.2.0](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/upgrade_guide.md#upgrading-to-120),
+  [v1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/upgrade_guide.md#upgrading-to-111)
   and
-  [v1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-110).
+  [v1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/upgrade_guide.md#upgrading-to-110).
   The [README upgrade notes](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/blob/v1.5.0/README.md#validator-pinning)
   list what can affect a repository.
 - **From Edge 0.9.x:** follow the
-  [v1.0.0 upgrade procedure](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-100)
+  [v1.0.0 upgrade procedure](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/upgrade_guide.md#upgrading-to-100)
   with the 1.5.0 artifacts. It rebuilds the gateway database from a
   namespace-complete logical export after removing
   `health_checks.passive.gateway_error_codes` and

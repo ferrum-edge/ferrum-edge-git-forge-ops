@@ -18,9 +18,9 @@ Shared contracts live in [ferrum-contracts](https://github.com/ferrum-edge/ferru
 [README.md's Contracts section](README.md#contracts) for the vendored pin and update rule.
 
 The 18 adopted files are pinned to signed, published `contracts-edge-1.5.0`
-(tag object `@@CONTRACTS_TAG_OBJECT@@`, commit
-`@@CONTRACTS_COMMIT@@`), with Edge v1.5.0 provenance at
-`@@EDGE_COMMIT@@`. Adoption covers only the GitForgeOps
+(tag object `ae1ac3b3fc966cf6ee340bbf110e5a8ca898f1da`, commit
+`80d0953bc4bc35a27a6a1c84fd8b2db7ae4cdce1`), with Edge v1.5.0 provenance at
+`bb0ac8d7ef7b4730503da236ac2ec4ede0a83366`. Adoption covers only the GitForgeOps
 resource-envelope schema (closed since 0.9.21), its 14 fixtures, and the
 plugin-catalog, plugin-config-sensitivity and `provisioned-by` vocabularies. Retain upstream preparation prose verbatim; the
 [contracts guide](docs/contracts.md) distinguishes actual publication from metadata

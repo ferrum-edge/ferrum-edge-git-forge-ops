@@ -5,7 +5,7 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [1.5.0] - @@RELEASE_DATE@@
+## [1.5.0] - 2026-12-29
 
 Back up the gateway's database before you upgrade to Ferrum Edge 1.5.0. It has the
 first database migration of the 1.x line, and 1.4.0 refuses to start on the

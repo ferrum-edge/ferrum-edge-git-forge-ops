@@ -1,4 +1,4 @@
-FROM ferrumedge/ferrum-edge:v1.5.0@sha256:@@EDGE_IMAGE_INDEX_SHA256@@ AS ferrum-edge
+FROM ferrumedge/ferrum-edge:v1.5.0@sha256:12751507a8188894a3362439aa1eb3333bc90abddc6d4d5337608fe0fe34aa12 AS ferrum-edge
 
 FROM rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS builder
 # Override verification needs only Git's built-in local inspection commands.

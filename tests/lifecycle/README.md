@@ -83,7 +83,7 @@ sets no minimum version and proves nothing about a released binary. The
 qualify it, including the CLI's namespace and credential checks. This
 qualification also covers the gateway's backup and consumer representations.
 The consumer-verification and coherent replacement scenarios target published
-Edge v1.5.0 at `@@EDGE_COMMIT@@`, with the exact approved
+Edge v1.5.0 at `bb0ac8d7ef7b4730503da236ac2ec4ede0a83366`, with the exact approved
 x86_64 binary recorded in `release/baseline.json`. The release gate requires
 automated hosted qualification of the exact client revision against those bytes.
 No automated scenario may be skipped to make an older pin pass, and the

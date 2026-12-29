@@ -410,7 +410,7 @@ Install Rust and build this repository with `cargo build`, then run the CLI as
 `validate` calls a separate Ferrum Edge validator. Use the approved Ferrum Edge
 v1.5.0 binary, either on `PATH` as `ferrum-edge` or selected with
 `FERRUM_EDGE_BINARY_PATH=/path/to/ferrum-edge`. The approved SHA-256
-`@@EDGE_SHA256_LINUX_X86_64@@` is the
+`925a094ef952708621b977ccbba7d69d4add5b013b05709d480574b98e3c4f2a` is the
 digest of the Linux x86_64 asset, `ferrum-edge-linux-x86_64`, which the bundled
 workflows run and check against `.github/ferrum-edge-checksums.txt` before use.
 Other platforms have their own digests: on macOS or Linux ARM64, download the

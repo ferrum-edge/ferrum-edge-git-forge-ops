@@ -491,7 +491,7 @@ repaired; adds `cache_verified_tokens` and `redis_local_copy_max_bytes`),
 (no database migration; ConfigSync build identity `1.4.0+configsync.r12`;
 `/restore` refuses a `proxy`-scoped plugin on a proxy that does not support it;
 MySQL refuses values that are too long for their column), and
-[v1.5.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-150)
+[v1.5.0](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/upgrade_guide.md#upgrading-to-150)
 (the first 1.x database migration, SQL `V002` / MongoDB index plan version 2,
 which adds one index; 1.4.0 does not start on a migrated database, so back up
 the database first; ConfigSync build identity `1.5.0+configsync.r12`; adds
