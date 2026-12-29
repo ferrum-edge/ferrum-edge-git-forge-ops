@@ -969,6 +969,13 @@ class WorktreeConfigurationTests(unittest.TestCase):
                 (self.worktree / ".agents/skills/base/SKILL.md").write_bytes(content)
                 self.assert_refused("sol-agents", ".agents/skills/base/SKILL.md")
 
+    def test_a_relative_temporary_directory_works(self):
+        for skill in LAUNCHERS:
+            with self.subTest(skill=skill):
+                self.assert_started_isolated(skill, TMPDIR="tmp")
+        self.write(self.worktree, ".mcp.json", "{}\n")
+        self.assert_refused("sol-agents", ".mcp.json", TMPDIR="tmp")
+
     def test_inherited_literal_pathspecs_do_not_change_the_comparison(self):
         self.write(self.worktree, ".claude/launch.json", '{"changed": true}\n')
         self.write(self.worktree, ".mcp.json", "{}\n")

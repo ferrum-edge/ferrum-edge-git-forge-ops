@@ -101,6 +101,8 @@ require_unchanged_agent_config() {
     || base_ref='refs/remotes/origin/main'
   if base=$(git -C "$worktree_root" merge-base HEAD "$base_ref" 2>/dev/null); then
     scratch=$(mktemp -d "${TMPDIR:-/tmp}/gitforgeops-agent-config.XXXXXX") || return 2
+    # Git resolves the index path from the worktree, not from here.
+    scratch=$(CDPATH='' cd -- "$scratch" && pwd -P) || return 2
     if list_changed_agent_config "$worktree_root" "$base" "$scratch"; then
       while IFS= read -r -d '' path; do
         # Finder metadata; a directory or link of that name still counts.
