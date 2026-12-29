@@ -1156,6 +1156,11 @@ protection is what stops a gateway JWT secret from reaching a commit at all.
 To set them by hand, use Settings → Advanced Security and Settings → Code
 security.
 
+The script does not turn on **code scanning**, which `code-scanning.yml` reports
+to. It is free on public repositories; a private or internal one needs a GitHub
+Code Security license
+([GitHub plan requirements](../README.md#github-plan-requirements)).
+
 ## 5. Enable settings-drift monitoring
 
 Create a GitHub Environment named **`settings-audit`** with a custom deployment

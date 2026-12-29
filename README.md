@@ -130,15 +130,15 @@ changes follow the same forward-only migration rule; see the
 | `rust-ci.yml` | pull request, push | Build, test, lint. |
 | `security.yml` | pull request, push, weekly | Dependency audit and workflow-script tests. |
 | `supply-chain-policy.yml` | pull request (`pull_request_target`) | Trusted supply-chain policy (`trusted-supply-chain-policy`). |
-| `code-scanning.yml` | build-input pull requests and pushes, weekly | CodeQL and container image scan (not required). |
+| `code-scanning.yml` | build-input pull requests and pushes, weekly | CodeQL and container image scan (not required). On a private repository it needs [GitHub Code Security](#github-plan-requirements). |
 | `alloy-consumer.yml` | consumer-surface pull requests, weekly, manual | Non-required Alloy consumer qualification. |
 | `lifecycle.yml` | push, daily, manual | End-to-end acceptance against a real gateway. |
 | `release.yml` | `v*` tag | Publish the container image. |
 
 ## GitHub plan requirements
 
-Four GitHub features the setup relies on depend on repository visibility,
-owner and plan. Checked against GitHub's documentation on
+The GitHub features below depend on repository visibility, owner and plan.
+Checked against GitHub's documentation on
 [managing environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments),
 [deployment protection rules](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
 and [Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
@@ -150,7 +150,17 @@ on September 16, 2026. Plans change, so confirm there.
 | Deployment branch policy (apply only from the default branch) | All plans | Pro, Team or Enterprise |
 | Required reviewers on environments (the human gate before apply, live review and rotate) | All plans | **Enterprise only** |
 | Actions minutes | Free on standard hosted runners | Plan allowance, then billed |
+| Code scanning (the results of `code-scanning.yml`) | All plans | Team or Enterprise **plus a GitHub Code Security license** |
 | Requiring the trusted workflows by path (organization ruleset `workflows` rule; see [launch controls §2a](docs/github-launch-controls.md#2a-require-the-trusted-workflows-by-path)) | Organization on Team or Enterprise; **not a user-owned repository** | Organization on Team or Enterprise |
+
+Code Security is a
+[separate purchase](https://docs.github.com/en/get-started/learning-about-github/about-github-advanced-security),
+and you also enable it in the repository's settings. Without it GitHub refuses
+the results of a private or internal repository with a
+[403 error](https://docs.github.com/en/code-security/reference/code-scanning/troubleshoot-analysis-errors/advanced-security-must-be-enabled)
+(checked on December 29, 2026), so `code-scanning.yml` fails every week and on
+each change to a build input. No required check depends on it: a copy without
+the license can disable the workflow in the Actions tab.
 
 The setup below uses a **private** repository with a **required reviewer**,
 which needs GitHub Enterprise. On Free, Pro or Team, pick one of:
