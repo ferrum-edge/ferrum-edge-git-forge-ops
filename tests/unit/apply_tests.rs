@@ -2298,6 +2298,72 @@ async fn a_spec_owned_conflict_blocks_only_the_conflicting_namespace() {
 }
 
 #[tokio::test]
+async fn a_spec_owned_conflict_lets_full_replace_restore_the_other_namespaces() {
+    let desired_proxy = proxy("shared", "alpha", None);
+    let mut spec_proxy = desired_proxy.clone();
+    spec_proxy.api_spec_id = Some("spec-a".to_string());
+    let desired = GatewayConfig {
+        proxies: vec![desired_proxy],
+        upstreams: vec![upstream("unrelated", "beta")],
+        ..Default::default()
+    };
+    let actuals = BTreeMap::from([
+        (
+            "alpha".to_string(),
+            GatewayConfig {
+                proxies: vec![spec_proxy],
+                ..Default::default()
+            },
+        ),
+        ("beta".to_string(), GatewayConfig::default()),
+    ]);
+    let (url, requests) = spawn_recording_gateway(vec![
+        ("GET /health".into(), 200, HEALTHY.into(), vec![]),
+        (
+            "POST /restore?confirm=true".into(),
+            200,
+            "{}".into(),
+            vec![],
+        ),
+    ]);
+    let client = stub_client(url);
+
+    let result = apply_api(
+        &desired,
+        &client,
+        &["alpha".to_string(), "beta".to_string()],
+        OwnershipScope::Exclusive,
+        Some(&actuals),
+        Some(&no_extras(&actuals)),
+        &ApplyOptions {
+            strategy: gitforgeops::config::ApplyStrategy::FullReplace,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("the conflict rides on the result as a per-namespace error");
+
+    assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
+    assert!(
+        result.errors[0].starts_with("[alpha]") && result.errors[0].contains("API-spec-owned"),
+        "{:?}",
+        result.errors
+    );
+    assert!(result.fatal_error.is_none(), "{:?}", result.fatal_error);
+    assert_eq!(result.fully_replaced_namespaces, vec!["beta"]);
+    let requests = requests.lock().unwrap();
+    let restores: Vec<&String> = requests
+        .iter()
+        .filter(|request| request.contains("POST /restore"))
+        .collect();
+    assert_eq!(restores.len(), 1, "{restores:?}");
+    assert!(restores[0].contains("x-ferrum-namespace: beta"));
+    drop(requests);
+
+    assert!(result.into_result().is_err());
+}
+
+#[tokio::test]
 async fn three_xx_batch_response_never_records_an_applied_operation() {
     let desired = GatewayConfig {
         upstreams: vec![upstream("u1", "team-alpha")],

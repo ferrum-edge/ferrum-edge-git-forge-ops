@@ -23,7 +23,12 @@ Apply works one namespace at a time (`apply_api` over
 - **`full_replace`** (exclusive mode only) builds and validates every
   namespace payload from `GET /backup?conditional=true` first, then calls
   `POST /restore?confirm=true` once per namespace with that original snapshot's
-  namespace `If-Match`. Deterministic errors in any namespace mean no restore is sent.
+  namespace `If-Match`. An incomplete API-spec graph, a cached backup or an
+  unknown top-level backup section in any namespace means no restore is sent.
+  A refusal over one namespace's rows blocks only that namespace, and the run
+  exits non-zero after replacing the others: a repository declaration that
+  collides with a [spec-owned row](ownership.md#spec-owned-resources), or a
+  [live field this build does not model](resources.md#apply-refuses-to-drop-live-only-fields).
   Each restore is atomic for its namespace, but **not across namespaces**: a
   runtime failure on `beta` after `alpha` succeeded leaves `alpha` replaced.
   Scope `full_replace` to one namespace if you need environment-wide

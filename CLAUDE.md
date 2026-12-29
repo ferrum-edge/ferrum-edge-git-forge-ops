@@ -481,8 +481,10 @@ namespace payload is built before the first mutation.
   preserves concurrent updates.
 - `--confirm-api-spec-deletion` is the only way to drop the spec graph. Trust
   bundles always survive.
-- Refused before mutation: a spec graph that cannot be proven complete, a
-  repo/spec ID conflict, cached data, or an unfamiliar top-level backup section.
+- Refused before any namespace is changed: a spec graph that cannot be proven
+  complete, cached data, or an unfamiliar top-level backup section. A repo/spec
+  ID conflict or an unmodeled live field blocks its own namespace only; the
+  others are still restored.
 - The original `GET /backup?conditional=true` supplies every row, four exact
   row-token maps and a namespace token from one primary transaction. Restore
   carries that original namespace `If-Match`, including empty namespaces and

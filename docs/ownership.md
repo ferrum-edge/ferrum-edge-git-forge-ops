@@ -422,6 +422,7 @@ Two sections are always left out of the body:
 
 `--confirm-api-spec-deletion` is the only way to drop the spec graph. An
 incomplete graph (a spec with no tagged rows, a tagged row whose spec is
-missing, a cross-namespace row), a cached backup, a repository/spec id
-collision, or an unknown top-level backup section fails before any namespace is
-changed.
+missing, a cross-namespace row), a cached backup, or an unknown top-level backup
+section fails before any namespace is changed. A repository/spec id collision
+blocks only its own namespace, as under **Never modified** above: the other
+namespaces are still replaced, and the run exits non-zero.
