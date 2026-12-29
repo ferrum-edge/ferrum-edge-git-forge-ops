@@ -5,6 +5,10 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+To update a template copy from 1.5.0 or older, follow
+[When the supply-chain check refuses the update](docs/template-updates.md#when-the-supply-chain-check-refuses-the-update):
+the old checker refuses the new `validate-pr.yml`.
+
 ### Added
 
 - The agent launchers accept `--allow-agent-config-changes`, for a worktree whose

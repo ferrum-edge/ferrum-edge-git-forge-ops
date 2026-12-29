@@ -397,11 +397,13 @@ names the remedy.
 `check_supply_chain.py` on your `main`, not with the one in the pull request.
 The checker pins the exact text of some jobs. When upstream changed such a job,
 your old checker refuses the new text, and the update stays red whatever you do
-in it. Updating from `v1.2.0` or older to `v1.4.0` or later is such a case: the
-check names `validate-pr.yml`. Updating from `v1.4.0` to `v1.5.0` is not: the
-checker and the workflows are the same in both.
+in it. Updating from `v1.2.0` or older to `v1.4.0` or later is such a case, and
+so is updating from `v1.5.0` or older to a later release: the check names
+`validate-pr.yml`. Updating from `v1.4.0` to `v1.5.0` is not: the checker and
+the workflows are the same in both.
 
-Do not merge past the red check. Update in two pull requests:
+Do not merge past the red check. Update in two pull requests, with the tag of
+the release you adopt:
 
 1. Take only the new checker, on its own branch:
 
@@ -413,17 +415,19 @@ Do not merge past the red check. Update in two pull requests:
    ```
 
    Read the difference first; it decides what your repository accepts. The
-   required checks pass. `security-workflow-scripts` fails, because the new
-   checker does not accept your old workflows yet. It is not a required check,
-   unless an organization ruleset requires `security.yml` by path
+   required checks pass. From `v1.2.0` or older, `security-workflow-scripts`
+   fails, because the new checker does not accept your old workflows yet. It is
+   not a required check, unless an organization ruleset requires `security.yml`
+   by path
    ([launch controls §2a](github-launch-controls.md#2a-require-the-trusted-workflows-by-path)).
    Then ask the ruleset's owner how to land this step.
 2. Merge it, update your branch from `main`, and run `apply --to v1.5.0` as
    above. The updater sees that the checker is already adopted. The rest now
    passes.
 
-Merge both soon after each other. Between them, the check refuses every other
-pull request, because `main` still has the old workflows.
+Merge both soon after each other. From `v1.2.0` or older, the check refuses
+every other pull request between them, because `main` still has the old
+workflows.
 
 ## Then merge it like any other change
 
