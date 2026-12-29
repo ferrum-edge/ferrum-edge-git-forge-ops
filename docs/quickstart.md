@@ -382,6 +382,9 @@ spec:
   backend_host: "orders.prod.internal"
 ```
 
+An overlay file must match a resource under `resources/`. It cannot add one; see
+[Overlays](resources.md#overlays).
+
 Delete the `_example.yaml` files the template ships under `resources/` once
 your own resources are in place.
 

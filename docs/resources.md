@@ -100,11 +100,12 @@ the privileged boundary.
 
 ## Overlays
 
-Overlay object fields deep-merge onto the resource with the same `kind` and
-`spec.id`. Arrays replace by default, so an environment can narrow lists such
-as `allowed_methods`, `hosts`, `allowed_ws_origins` or `acl_groups`. The
-exceptions merge by item identity; a same-named array on any other kind
-(for example an unknown passthrough field) replaces like every other array:
+Overlay object fields deep-merge onto the resource with the same `kind`,
+namespace and `spec.id`. Arrays replace by default, so an environment can
+narrow lists such as `allowed_methods`, `hosts`, `allowed_ws_origins` or
+`acl_groups`. The exceptions merge by item identity; a same-named array on any
+other kind (for example an unknown passthrough field) replaces like every other
+array:
 
 | List | Merged by |
 |---|---|
@@ -117,6 +118,15 @@ An overlay that names the other variant replaces the base's backoff (including
 the default `fixed: {delay_ms: 100}` of a base that sets only other retry
 fields); one that names the base's own variant deep-merges into it, so it can
 change a single delay. Naming both variants is an error.
+
+An overlay only patches. A file that matches no resource under `resources/`
+(same kind, namespace and id) is an error, so an overlay cannot add a resource.
+Mesh fragments follow the same rule. Every resource under `resources/` belongs
+to each environment that covers its namespace. To give a resource to one
+environment only, put it in a namespace of its own, and set `namespace_filter`
+in `.gitforgeops/config.yaml` so that no other environment covers that
+namespace. A `PluginConfig` can also stay in the shared namespace with
+`enabled: false`, and one overlay can set `enabled: true`.
 
 ## Plugin configs and proxy associations
 
