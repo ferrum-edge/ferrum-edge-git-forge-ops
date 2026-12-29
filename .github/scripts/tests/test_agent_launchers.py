@@ -749,11 +749,24 @@ CONFIG_FILES = (
     "opencode.jsonc",
 )
 
+# The only inherited variables the launchers run with here, so the developer's or
+# the runner's credentials never reach the stub or a failure message.
+INHERITED_ENVIRONMENT = ("PATH", "LANG", "LC_ALL", "LC_CTYPE")
+
 CLI_STUB = """#!/usr/bin/env python3
 import json, os, sys
+LOGGED = (
+    "ALIBABA_TOKEN_PLAN_API_KEY",
+    "OPENCODE_CONFIG",
+    "OPENCODE_CONFIG_CONTENT",
+    "OPENCODE_CONFIG_DIR",
+    "OPENCODE_DISABLE_EXTERNAL_SKILLS",
+    "OPENCODE_DISABLE_PROJECT_CONFIG",
+)
 args = sys.argv[1:]
+env = {name: os.environ[name] for name in LOGGED if name in os.environ}
 with open(os.environ["AGENT_STUB_LOG"], "a", encoding="utf-8") as log:
-    log.write(json.dumps({"args": args, "cwd": os.getcwd(), "env": dict(os.environ)}) + "\\n")
+    log.write(json.dumps({"args": args, "cwd": os.getcwd(), "env": env}) + "\\n")
 if args == ["run", "--help"]:
     print(os.environ["AGENT_STUB_HELP"])
 """
@@ -767,8 +780,8 @@ def contains_run(haystack: list[str], needle: list[str]) -> bool:
 
 @unittest.skipUnless(shutil.which("git"), "git is required")
 class WorktreeConfigurationTests(unittest.TestCase):
-    """Every launcher runs against a stub that records its arguments,
-    environment and working directory."""
+    """Every launcher runs against a stub that records its arguments, its
+    working directory and the variables the assertions read."""
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="worktree-configuration-")
@@ -783,7 +796,7 @@ class WorktreeConfigurationTests(unittest.TestCase):
         (self.root / "tmp").mkdir()
 
         self.env = {
-            name: value for name, value in os.environ.items() if not name.startswith("GIT_")
+            name: os.environ[name] for name in INHERITED_ENVIRONMENT if name in os.environ
         }
         self.env.update(
             HOME=str(self.root),
@@ -800,7 +813,9 @@ class WorktreeConfigurationTests(unittest.TestCase):
         self.git(self.primary, "init", "--quiet")
         for key, value in (("maintenance.auto", "false"), ("gc.auto", "0")):
             self.git(self.primary, "config", key, value)
-        self.write(self.primary, ".agents/skills/base/SKILL.md", "base\n")
+        self.write(self.primary, ".agents/skills/base/SKILL.md", "base $Id$\n")
+        self.write(self.primary, ".agents/skills/base/run me.sh", "#!/bin/sh\n").chmod(0o755)
+        (self.primary / ".agents/skills/alias").symlink_to("base", target_is_directory=True)
         self.write(self.primary, ".claude/rules/testing.md", "base\n")
         self.write(self.primary, ".claude/launch.json", "{}\n")
         self.write(self.primary, "AGENTS.md", "base\n")
@@ -935,6 +950,48 @@ class WorktreeConfigurationTests(unittest.TestCase):
         self.git(self.worktree, "update-index", "--assume-unchanged", ".claude/launch.json")
         self.write(self.worktree, ".claude/launch.json", '{"changed": true}\n')
         self.assert_refused("opus-agents", ".claude/launch.json")
+
+    def test_converted_line_endings_are_a_change(self):
+        launch = self.worktree / ".claude/launch.json"
+        launch.write_bytes(b"{}\r\n")
+        self.git(self.primary, "config", "core.autocrlf", "input")
+        self.assert_refused("opus-agents", ".claude/launch.json")
+
+    def test_attributes_of_the_branch_do_not_hide_a_change(self):
+        self.write(self.worktree, ".gitattributes", "* text ident\n")
+        self.commit(self.worktree, "Add attributes")
+        self.assert_started_isolated("sol-agents")
+        for content in (b"base $Id$\r\n", b"base $Id: extra$\n"):
+            with self.subTest(content=content):
+                (self.worktree / ".agents/skills/base/SKILL.md").write_bytes(content)
+                self.assert_refused("sol-agents", ".agents/skills/base/SKILL.md")
+
+    def test_file_type_and_mode_changes_are_refused(self):
+        def link_with_the_same_content(path):
+            path.rename(self.worktree / "copy.json")
+            path.symlink_to("../copy.json")
+
+        def link_with_the_same_files(path):
+            path.rename(self.worktree / "copy")
+            path.symlink_to("../../copy", target_is_directory=True)
+
+        def link_elsewhere(path):
+            path.unlink()
+            path.symlink_to("../../src", target_is_directory=True)
+
+        for relative, change in (
+            (".claude/launch.json", link_with_the_same_content),
+            (".agents/skills/base", link_with_the_same_files),
+            (".agents/skills/alias", link_elsewhere),
+            (".claude/launch.json", lambda path: path.chmod(0o755)),
+            (".agents/skills/base/run me.sh", lambda path: path.chmod(0o644)),
+        ):
+            with self.subTest(file=relative, change=change.__name__):
+                change(self.worktree / relative)
+                self.assert_refused("sol-agents", relative.rpartition("/")[2].replace(" ", "\\ "))
+                self.git(self.worktree, "reset", "--quiet", "--hard")
+                self.git(self.worktree, "clean", "--quiet", "-ffdx")
+                self.assert_started_isolated("sol-agents")
 
     def test_configuration_directory_symlink_is_refused(self):
         self.write(self.worktree, "tools/plugins/extra.js", "\n")
