@@ -57,9 +57,10 @@ Non-negotiables:
   danger-full-access --cd <worktree> -`. Worktree isolation prevents git collisions; it is not a
   host sandbox.
 - The launcher exits 2 when the worktree adds or changes agent configuration (`.agents/`,
-  `.claude/`, `.mcp.json` and similar) compared with `origin/main`. Read the listed files, and pass
-  `--allow-agent-config-changes` only for a branch you wrote yourself or have fully reviewed; see
-  "Keep worktree configuration out" in `.agents/skills/sol-agents/SKILL.md`.
+  `.claude/`, `.mcp.json` and similar) compared with the commit where it left the default branch.
+  Read the listed files, and pass `--allow-agent-config-changes` only for a branch you wrote
+  yourself or have fully reviewed; see "Keep worktree configuration out" in
+  `.agents/skills/sol-agents/SKILL.md`.
 - Run each dispatch as a **background task** (`run_in_background`); prefer one task
   per agent (separate completion notifications) over one wrapper with `&`.
 - **Liveness ground truth: `pgrep -x codex | wc -l`** — never trust stale output-file

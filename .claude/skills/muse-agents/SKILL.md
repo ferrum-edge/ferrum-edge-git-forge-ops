@@ -55,9 +55,10 @@ Non-negotiables:
   automatic project-rule channel and keeps Muse's own agent delegation off. It is not a host
   sandbox; the worker keeps the filesystem and network access required by its mandatory gates.
 - The launcher exits 2 when the worktree adds or changes agent configuration (`.agents/`,
-  `.claude/`, `.mcp.json` and similar) compared with `origin/main`. Read the listed files, and pass
-  `--allow-agent-config-changes` only for a branch you wrote yourself or have fully reviewed; see
-  "Keep worktree configuration out" in `.agents/skills/muse-agents/SKILL.md`.
+  `.claude/`, `.mcp.json` and similar) compared with the commit where it left the default branch.
+  Read the listed files, and pass `--allow-agent-config-changes` only for a branch you wrote
+  yourself or have fully reviewed; see "Keep worktree configuration out" in
+  `.agents/skills/muse-agents/SKILL.md`.
 - Run each dispatch as a **background / long-lived task**; prefer one task per agent.
 - **Parallel cap: 7** unless the user sets a lower limit.
 

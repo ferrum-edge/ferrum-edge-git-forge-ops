@@ -85,14 +85,16 @@ and skills from the worktree stay off while the operator's global provider block
 `AGENTS.md` and `CLAUDE.md` are not loaded either: the bundled brief tells the worker which files to
 read, so keep that step in every prompt.
 
-The launcher also compares the worktree with the commit where it left `origin/main` and exits 2 when
-the worktree adds or changes a file an agent CLI can load at startup: anything under `.agent/`,
-`.agents/`, `.claude/` (except `rules/**/*.md`, `worktrees/` and `*.lock` there), `.codex/`,
-`.gemini/`, `.muse/` or `.opencode/`, or a root `.mcp.json`, `opencode.json` or `opencode.jsonc`.
-Fetch `origin` first so that the comparison is current, and run the launcher from your own checkout,
-never the copy in the worker's worktree. When it refuses, read the listed files. Pass
-`--allow-agent-config-changes` only for a branch you wrote yourself or have fully reviewed, such as
-your own change to these skills. The flag skips only this comparison.
+The launcher also compares the worktree with the commit where it left the default branch
+(`origin/HEAD`, or `origin/main` when that is not set) and exits 2 when the worktree adds or changes
+one of these files, which an agent CLI can load at startup: anything under `.agent/`, `.agents/`,
+`.claude/` (except `rules/**/*.md`, `worktrees/` and `*.lock` there), `.codex/`, `.gemini/`,
+`.muse/` or `.opencode/`, or a root `.mcp.json`, `opencode.json` or `opencode.jsonc`. Instruction
+files such as the root `AGENTS.md` and `CLAUDE.md` are not compared, because the briefs tell every
+worker to read them. Fetch `origin` first so that the comparison is current, and run the launcher
+from your own checkout, never the copy in the worker's worktree. When it refuses, read the listed
+files. Pass `--allow-agent-config-changes` only for a branch you wrote yourself or have fully
+reviewed, such as your own change to these skills. The flag skips only this comparison.
 
 ## Dispatch with the exact model contract
 
