@@ -497,8 +497,9 @@ namespace payload is built before the first mutation.
   confirmed spec deletion. The server checks it inside replacement and detects
   ABA across resources, specs, trust and registry metadata. A `412` abandons the
   body; never acquire a fresh token to replay it. The spec-only reread is removed.
-- Only proven precommit refusals (`http_client::proves_never_started`) are retried,
-  with the identical body and token.
+- A restore is retried only after a connection that was never established or a
+  proven precommit refusal (`http_client::proves_never_started`), with the
+  identical body and token.
   Unsupported topology, audit/fence failure, cached or malformed evidence,
   `applied:false` and uncertain commit refuse rather than downgrade.
 
