@@ -426,7 +426,7 @@ To publish your own image instead of using upstream's, see
   its review-by date passes, the canary fails on every weekday until it is
   renewed. In a template copy, a [template update](docs/template-updates.md)
   normally brings the new `Dockerfile`; if you edit yours instead, a later
-  update that changes the file reports a conflict.
+  update that changes the file differently reports a conflict.
 - **Merge Dependabot PRs** for Actions, crates and base images. One for the
   Rust builder image fails a unit test until the Git assessment is redone for
   the new image.
