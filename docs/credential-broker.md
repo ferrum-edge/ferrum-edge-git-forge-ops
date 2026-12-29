@@ -76,8 +76,9 @@ A `basicauth` entry has no `username`: Edge keys basicauth on the consumer's
 
 Plan and apply check these before any GitHub call or secret write:
 
-- A secret the gateway wants at least 32 characters long, with `len` under 24
-  bytes: `jwt` and `hmac_auth`, and these plugin-config secrets:
+- A secret for which the gateway requires at least 32 characters or bytes, with
+  `len` under 24, the smallest that encodes to 32 ASCII characters: `jwt` and
+  `hmac_auth`, and these plugin-config secrets:
   `ai_semantic_cache` `redis_integrity_key`, `ai_transcript_audit`
   `redaction.hash_secret`, `load_testing` `key`, and `oidc_relying_party`
   `session.encryption_secret` and `session.encryption_secret_previous`.

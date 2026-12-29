@@ -101,11 +101,12 @@ the privileged boundary.
 ## Overlays
 
 Overlay object fields deep-merge onto the resource with the same `kind`,
-namespace and `spec.id`. Arrays replace by default, so an environment can
-narrow lists such as `allowed_methods`, `hosts`, `allowed_ws_origins` or
-`acl_groups`. The exceptions merge by item identity; a same-named array on any
-other kind (for example an unknown passthrough field) replaces like every other
-array:
+namespace and `spec.id`. A mesh fragment has no `spec.id`: it matches by its
+top-level `id`, or else its file stem, in the same namespace directory. Arrays
+replace by default, so an environment can narrow lists such as
+`allowed_methods`, `hosts`, `allowed_ws_origins` or `acl_groups`. The exceptions
+merge by item identity; a same-named array on any other kind (for example an
+unknown passthrough field) replaces like every other array:
 
 | List | Merged by |
 |---|---|
