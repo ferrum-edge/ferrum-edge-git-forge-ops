@@ -7,6 +7,7 @@ provider scrubbing, opencode `--pure` probing, agent configuration kept out of
 the worktree). They make no model requests.
 """
 
+import contextlib
 import json
 import os
 import shutil
@@ -20,6 +21,26 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def end_dispatch(launcher: subprocess.Popen, worker_pid_file: Path) -> None:
+    """End what is left of a dispatch, whether or not it was cancelled.
+
+    The launcher runs the worker in a process group of its own, so killing the
+    launcher's group does not reach it. The lock holder ends with the launcher.
+    """
+    groups = []
+    if worker_pid_file.exists():
+        groups.append(int(worker_pid_file.read_text(encoding="utf-8")))
+    running = launcher.poll() is None
+    if running:
+        groups.append(launcher.pid)
+    for group in groups:
+        # macOS answers EPERM for a group that holds only zombies.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(group, signal.SIGKILL)
+    if running:
+        launcher.communicate(timeout=5)
 
 
 def init_repo_with_linked_worktree(root: Path, linked: Path) -> None:
@@ -220,6 +241,8 @@ class AgentLauncherTests(unittest.TestCase):
                 "import subprocess\n"
                 "import sys\n"
                 "import time\n"
+                "with open(os.environ['FAKE_WORKER'], 'w', encoding='utf-8') as output:\n"
+                "    output.write(str(os.getpid()))\n"
                 "child = subprocess.Popen(['sleep', '300'])\n"
                 "with open(os.environ['FAKE_GRANDCHILD'], 'w', encoding='utf-8') as output:\n"
                 "    output.write(str(child.pid))\n"
@@ -247,6 +270,7 @@ class AgentLauncherTests(unittest.TestCase):
             ):
                 marker = temp / f"terminated-{sent_signal.value}"
                 grandchild_file = temp / f"grandchild-{sent_signal.value}"
+                worker_file = temp / f"worker-{sent_signal.value}"
                 launcher = subprocess.Popen(
                     [
                         "bash",
@@ -264,34 +288,38 @@ class AgentLauncherTests(unittest.TestCase):
                         **os.environ,
                         "FAKE_MARKER": str(marker),
                         "FAKE_GRANDCHILD": str(grandchild_file),
+                        "FAKE_WORKER": str(worker_file),
                     },
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
                     start_new_session=True,
                 )
-                self.assertEqual(launcher.stdout.readline(), "worker-ready\n")
-                grandchild = int(grandchild_file.read_text(encoding="utf-8"))
-                os.kill(launcher.pid, sent_signal)
-                stdout, stderr = launcher.communicate(timeout=5)
-                self.assertEqual(launcher.returncode, expected_status, stdout + stderr)
-                self.assertEqual(
-                    marker.read_text(encoding="utf-8"), str(sent_signal.value)
-                )
-                for _ in range(50):
-                    state = subprocess.run(
-                        ["ps", "-o", "stat=", "-p", str(grandchild)],
-                        check=False,
-                        capture_output=True,
-                        text=True,
-                    ).stdout.strip()
-                    if not state or "Z" in state:
-                        break
-                    time.sleep(0.02)
-                self.assertTrue(
-                    not state or "Z" in state,
-                    f"grandchild {grandchild} survived {sent_signal.name}: {state}",
-                )
+                try:
+                    self.assertEqual(launcher.stdout.readline(), "worker-ready\n")
+                    grandchild = int(grandchild_file.read_text(encoding="utf-8"))
+                    os.kill(launcher.pid, sent_signal)
+                    stdout, stderr = launcher.communicate(timeout=5)
+                    self.assertEqual(launcher.returncode, expected_status, stdout + stderr)
+                    self.assertEqual(
+                        marker.read_text(encoding="utf-8"), str(sent_signal.value)
+                    )
+                    for _ in range(50):
+                        state = subprocess.run(
+                            ["ps", "-o", "stat=", "-p", str(grandchild)],
+                            check=False,
+                            capture_output=True,
+                            text=True,
+                        ).stdout.strip()
+                        if not state or "Z" in state:
+                            break
+                        time.sleep(0.02)
+                    self.assertTrue(
+                        not state or "Z" in state,
+                        f"grandchild {grandchild} survived {sent_signal.name}: {state}",
+                    )
+                finally:
+                    end_dispatch(launcher, worker_file)
 
                 reacquire = subprocess.run(
                     [
