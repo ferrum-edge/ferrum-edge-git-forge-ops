@@ -1079,9 +1079,10 @@ mode, or exit 5 because `SmokeConfig::declared_checks` finds nothing for the
 env) does not. The verify step maps exit 5 to a green step with
 `result=skipped`; a green step without `result=passed` records `failure`.
 
-`apply` with `FERRUM_CREDS_JSON_OUTPUT_FILE` clears that path first and writes
-`per_shard` there only on completion (`secrets::write_bundle_handoff`: wrapper
-shape, 0600, temp + fsync + rename, regular files only, never the input path).
+`apply` with `FERRUM_CREDS_JSON_OUTPUT_FILE` clears that path as soon as
+the environment is resolved, and writes `per_shard` there only on completion
+(`secrets::write_bundle_handoff`: wrapper shape, 0600, temp + fsync + rename,
+regular files only, never the input path).
 The verify step points `FERRUM_CREDS_JSON_FILE` at it and fails if it is
 missing, so a slot allocated by the same apply resolves.
 
