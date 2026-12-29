@@ -1161,11 +1161,15 @@ security.
 Create a GitHub Environment named **`settings-audit`** with a custom deployment
 branch policy that admits only the exact default branch (`main`), not the
 "protected branches" option (§3), and **no required reviewer**. Create a
-fine-grained PAT or read-only GitHub App token with **Administration: read**
-(plus **Secrets: read** and **Environments: read** where release publishing is
-enabled: the first lists repository and organization secret names, the second
-the `release` environment's secret names), and store it as a secret *of that
-environment*:
+fine-grained PAT or read-only GitHub App token with these permissions, and store
+it as a secret *of that environment*:
+
+| Permission | When | What the audit reads with it |
+| --- | --- | --- |
+| **Administration: read** | always | the repository's Actions permissions |
+| **Environments: read** | always | the secret names of `settings-audit`, of each audited `<env>-monitor` environment and, where release publishing is enabled, of `release` |
+| **Actions: read** | on a private or internal repository | the environments, their reviewers and branch policies, and the runs of `drift-check.yml`; GitHub serves these on a public repository without the permission |
+| **Secrets: read** | where release publishing is enabled | repository and organization secret names |
 
 ```bash
 gh secret set SETTINGS_AUDIT_TOKEN --repo owner/repo --env settings-audit
@@ -1208,10 +1212,8 @@ preflight refuses it as a dispatch input.
   `DOCKERHUB_*` and `CARGO_REGISTRY_TOKEN` secrets (and, upstream, does hold
   `CARGO_REGISTRY_TOKEN`), and that no such secret is a repository or
   organization secret (section 2). A secret listing that cannot be read in
-  full fails the audit. Listing secret names needs
-  **Secrets: read** (repository and organization secrets) and
-  **Environments: read** (the `release` environment's secrets) on the audit
-  token there; values are never read;
+  full fails the audit. Listing repository and organization secret names needs
+  **Secrets: read** on the audit token there; values are never read;
 - every environment's reviewer, self-review and branch policy (exactly the
   default branch, plus `v*` tags for `release`);
 - gateway monitoring coverage, once any environment opts into unattended drift

@@ -273,7 +273,7 @@ gh secret set SETTINGS_AUDIT_TOKEN      --repo OWNER/REPO --env settings-audit
 | `GITFORGEOPS_STATE_APP_PRIVATE_KEY` | `production` | PEM key of the App from step 2 |
 | `FERRUM_GH_PROVISIONER_TOKEN` | `production` | writes the credential-broker bundle secrets; needed as soon as a consumer uses `alloc=generate` |
 | `FERRUM_ADMIN_JWT_VIEWER_SECRET` | `production`, or `production-monitor` with `monitoring.unattended: true` | the gateway's distinct viewer key (Ferrum Edge v0.9.9+). The scheduled drift check binds only this key, so without it the check fails authentication and reports nothing. |
-| `SETTINGS_AUDIT_TOKEN` | `settings-audit` | fine-grained PAT or App token with **Administration: read** |
+| `SETTINGS_AUDIT_TOKEN` | `settings-audit` | fine-grained PAT or App token with **Administration: read** and **Environments: read**, plus **Actions: read** if the repository is private or internal |
 
 Four more are optional, but must match the gateway if it sets them:
 `FERRUM_ADMIN_JWT_ISSUER` (default `ferrum-edge`), `FERRUM_ADMIN_JWT_ROLE`

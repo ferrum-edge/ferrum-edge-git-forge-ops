@@ -1139,6 +1139,32 @@ class ReleaseEnvironmentTests(unittest.TestCase):
                     self.assertIn(f"needs {permission} on the audit token", message)
                     self.assertNotIn(audit_settings.AUDIT_SUCCESS_LINE, stdout.getvalue())
 
+    def test_a_refused_environment_read_names_the_permission(self):
+        # GitHub serves these reads without a permission only on a public
+        # repository, and its refusal names only the endpoint.
+        environment = f"repos/acme/repo/environments/{audit_settings.SETTINGS_AUDIT_ENVIRONMENT}"
+        for key in (
+            "repos/acme/repo/environments?per_page=100",
+            environment,
+            f"{environment}/deployment-branch-policies?per_page=100",
+        ):
+            with self.subTest(key=key):
+                responses = secure_responses()
+                self.assertIn(key, responses)
+
+                def refused(path, paginate=False, key=key):
+                    if path == key:
+                        raise RuntimeError(f"GitHub API request failed for {path}: HTTP 403")
+                    return responses[path]
+
+                with patch.object(audit_settings, "gh_json", side_effect=refused):
+                    with self.assertRaisesRegex(
+                        RuntimeError, r"HTTP 403; .*needs Actions: read on the audit token"
+                    ):
+                        audit_settings.run(
+                            "acme/repo", "main", REQUIRED_CHECKS, 99, "refs/tags/v*"
+                        )
+
     def test_metadata_without_an_owner_type_fails_closed(self):
         # Without it the organization-secret listing could be skipped on an
         # organization repository.
@@ -1713,7 +1739,11 @@ class MonitoringCoverageTests(unittest.TestCase):
                 unattended_monitoring_bases={"production"},
             )
         self.assertTrue(
-            any("run history could not be read" in item for item in audit.violations),
+            any(
+                "run history could not be read" in item
+                and "needs Actions: read on the audit token" in item
+                for item in audit.violations
+            ),
             audit.violations,
         )
 

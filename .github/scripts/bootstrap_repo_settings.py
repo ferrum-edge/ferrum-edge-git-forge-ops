@@ -94,7 +94,8 @@ OVERRIDE_LABELS = (
 # environment, whose branch policy admits only the protected default branch.
 AUDIT_TOKEN_SECRET = (
     "SETTINGS_AUDIT_TOKEN",
-    "fine-grained PAT or App token with Administration: read",
+    "fine-grained PAT or App token with Administration: read and Environments: "
+    "read, plus Actions: read on a private or internal repository",
 )
 # Registry push credentials for `release.yml`'s docker job. Secrets of the
 # `release` environment, never of the repository or organization: those are

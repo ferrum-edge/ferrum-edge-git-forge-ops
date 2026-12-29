@@ -210,6 +210,22 @@ def gh_json(path: str, *, paginate: bool = False):
     return json.loads(result.stdout)
 
 
+def gh_actions_json(path: str, *, paginate: bool = False):
+    """Read an environment, or a workflow's runs.
+
+    GitHub serves these reads without a permission only for public resources.
+    A refusal names the permission, because the error itself names only the
+    endpoint, and nothing in the path says that an environment needs it.
+    """
+    try:
+        return gh_json(path, paginate=True) if paginate else gh_json(path)
+    except RuntimeError as error:
+        raise RuntimeError(
+            f"{error}; on a private or internal repository this read needs "
+            "Actions: read on the audit token"
+        ) from error
+
+
 def flatten_pages(value):
     if not isinstance(value, list):
         raise RuntimeError("paginated GitHub response was not an array")
@@ -1097,7 +1113,7 @@ def audit_monitoring_coverage(
         return
     listed = ", ".join(sorted(monitoring_names))
     try:
-        runs = gh_json(
+        runs = gh_actions_json(
             f"repos/{repo}/actions/workflows/{MONITORING_WORKFLOW_FILE}/runs"
             "?status=success&per_page=1"
         )
@@ -1157,7 +1173,7 @@ def audit_environment(
         return
     all_names = all_names or set()
     encoded_name = quote(name, safe="")
-    detail = gh_json(f"repos/{repo}/environments/{encoded_name}")
+    detail = gh_actions_json(f"repos/{repo}/environments/{encoded_name}")
     rules = detail.get("protection_rules", [])
     reviewer_rules = [rule for rule in rules if rule.get("type") == "required_reviewers"]
     has_reviewers = any(rule.get("reviewers") for rule in reviewer_rules)
@@ -1213,7 +1229,7 @@ def audit_environment(
     release_environment = is_release_environment_name(name) and release_tag is not None
     policy_refs: list[tuple[object, object]] = []
     if policy.get("custom_branch_policies") is True:
-        pages = gh_json(
+        pages = gh_actions_json(
             f"repos/{repo}/environments/{encoded_name}/deployment-branch-policies?per_page=100",
             paginate=True,
         )
@@ -1327,7 +1343,9 @@ def run(
     if len(tag_matching) == 1:
         audit_tag_ruleset(audit, tag_matching[0])
 
-    environments = gh_json(f"repos/{repo}/environments?per_page=100", paginate=True)
+    environments = gh_actions_json(
+        f"repos/{repo}/environments?per_page=100", paginate=True
+    )
     if not isinstance(environments, list) or not all(
         isinstance(page, dict) for page in environments
     ):

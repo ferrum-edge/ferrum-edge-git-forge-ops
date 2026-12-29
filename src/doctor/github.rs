@@ -145,8 +145,9 @@ pub fn run(root: &Path, context: &GithubContext) -> Vec<Check> {
         )
         .remedy(
             "Export GH_TOKEN=$(gh auth token) (or a fine-grained token with \
-             Administration: read) and re-run. This is reported as unknown rather \
-             than passed on purpose.",
+             Administration: read and Environments: read, plus Actions: read on a \
+             private or internal repository) and re-run. This is reported as \
+             unknown rather than passed on purpose.",
         )];
     }
 
@@ -284,16 +285,17 @@ pub fn audit_checks(success: bool, stdout: &str, stderr: &str) -> Vec<Check> {
         // The auditor exits non-zero for two different reasons, and
         // collapsing them is the mistake this whole scope is built to
         // avoid. Violations are a finding about the repository; an
-        // API error, a token without Administration: read, or a
+        // API error, a token without a needed permission, or a
         // missing App id means the audit *did not happen*. Reporting
         // the second as a failed control would be inventing a result,
         // and reporting it as a pass would be worse.
         let reason = failure_line(stderr);
         let remedy = if reason.is_some_and(looks_like_token_failure) {
             "This is not a finding about the repository — the audit did not \
-             run. Check that GH_TOKEN carries Administration: read for this \
-             repository, plus Secrets: read and Environments: read where \
-             release.yml publishes (the upstream repository, or \
+             run. Check that GH_TOKEN carries Administration: read and \
+             Environments: read for this repository, plus Actions: read when it \
+             is private or internal and Secrets: read where release.yml \
+             publishes (the upstream repository, or \
              GITFORGEOPS_RELEASE_ENABLED=true), then re-run."
         } else {
             "This is not a finding about the repository — the audit did not \

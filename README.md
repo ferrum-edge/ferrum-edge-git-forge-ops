@@ -299,9 +299,9 @@ with [Add staging in front of production](#add-staging-in-front-of-production).
    `gh variable set FERRUM_VERIFY_PROBE_CONSUMERS --env staging --body ferrum/orders-probe`.
    See [Probe credentials](docs/promotion.md#probe-credentials).
 
-7. **Add `SETTINGS_AUDIT_TOKEN`** (a token with **Administration: read** only;
-   add **Secrets: read** and **Environments: read** if this repository
-   publishes its own image, see
+7. **Add `SETTINGS_AUDIT_TOKEN`** (a token with **Administration: read** and
+   **Environments: read**; add **Actions: read** if this repository is private
+   or internal, and **Secrets: read** if it publishes its own image, see
    [Publishing your own image](#publishing-your-own-image))
    to the `settings-audit` environment, never as a repository secret. The
    environment has no reviewer, because it deploys nothing, and is limited to
@@ -920,7 +920,7 @@ gitforgeops doctor --format json
 | Scope | Needs | Checks |
 | --- | --- | --- |
 | `local` (default) | nothing | config and overlays (including `FERRUM_OVERLAY`), template vs deployment repository, resource tree and whether it loads and assembles for each environment (offline, as every command does first), policy file, validator binary (present and executable), that the digest allowlist (`.github/ferrum-edge-checksums.txt`) is populated, and whether the binary's SHA-256 is in it (`WARN` when it is not: CI validates only with an allowlisted Linux x86_64 build, so a macOS or ARM64 build always warns), per-mode requirements (file mode: the output location is writable), environment variables |
-| `github` (default) | `GH_TOKEN` with Administration: read; `python3` and the `gh` CLI on `PATH` | runs `audit_settings.py` (the same audit the bootstrap and `settings-audit.yml` use): rulesets, App bypass, environments, labels, required checks. Template mode follows `GITFORGEOPS_TEMPLATE_REPO=true`, as the scheduled audit does; otherwise export `GITFORGEOPS_STATE_APP_ID`. Export `GITFORGEOPS_RELEASE_ENABLED=true` on a repository that publishes its own image to audit the `release` environment too (the token then needs Secrets: read and Environments: read) |
+| `github` (default) | `GH_TOKEN` with Administration: read and Environments: read, plus Actions: read on a private or internal repository; `python3` and the `gh` CLI on `PATH` | runs `audit_settings.py` (the same audit the bootstrap and `settings-audit.yml` use): rulesets, App bypass, environments, labels, required checks. Template mode follows `GITFORGEOPS_TEMPLATE_REPO=true`, as the scheduled audit does; otherwise export `GITFORGEOPS_STATE_APP_ID`. Export `GITFORGEOPS_RELEASE_ENABLED=true` on a repository that publishes its own image to audit the `release` environment too (the token then also needs Secrets: read) |
 | `gateway` (opt-in) | the environment's credentials | `GET /health` (connectivity, TLS, readiness, writes enabled) and `GET /cluster` (proves the JWT secret and claims are accepted). On Ferrum Edge v0.9.16 and later, `GET /cluster` refuses a namespace-scoped token. The token is then proven on `GET /namespaces`, and the cluster view is skipped; see [Namespace-scoped admin tokens](docs/reference.md#namespace-scoped-admin-tokens). Skipped in file mode and on a template |
 
 Each check is `PASS`, `FAIL`, `WARN`, `UNKNOWN` (could not be performed, for
@@ -1241,7 +1241,7 @@ publish anyway:
    `--release-publishing`, which `settings-audit.yml` passes when the variable
    is set) fails on a `DOCKERHUB_*` repository or organization secret and on a
    wider deployment policy, and on any other secret in `release`; its token
-   then also needs **Secrets: read** and **Environments: read**. `release`
+   then also needs **Secrets: read**. `release`
    (in any letter case) is reserved: it cannot be a deployment environment in
    `.gitforgeops/config.yaml`.
 4. Keep default workflow permissions read-only; `release.yml` grants
