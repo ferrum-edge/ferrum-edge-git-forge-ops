@@ -5,6 +5,10 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- `curve25519-dalek` 4.1.3 moves to 4.1.4, which fixes RUSTSEC-2026-0620. The
+  `cargo-audit` exception for it is removed. gitforgeops was not affected: the flaw
+  needs a build with a nightly toolchain, and releases use a stable one.
+
 ## [1.6.0] - 2026-12-30
 
 - **Template copies from 1.5.0 or older update in two pull requests.** The old
