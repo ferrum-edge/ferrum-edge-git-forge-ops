@@ -284,36 +284,17 @@ Its hosted regressions still exercise the gate machinery the verifier runs
 through (candidate isolation, the offline-registry graph check and the source
 scan), so they stay.
 
-## Current curve25519-dalek exception
+## curve25519-dalek and the retired RUSTSEC-2026-0620 exception
 
-`curve25519-dalek 4.1.3` is affected by RUSTSEC-2026-0620 (incorrect scalar
-multiplication in the AVX-512 backend). The only patched release is 5.1.0.
-Two dependency paths remain on 4.1.3, and neither has a stable release on
-`curve25519-dalek` >= 5.1.0 (`crypto_box` 0.10.0-pre.0 pins the affected
-5.0.0-pre.1). `age` 0.13.0 is on the patched 5.1.0, so it no longer has a
-path to the finding:
+`curve25519-dalek` 4.1.4 fixes RUSTSEC-2026-0620 (incorrect scalar
+multiplication in the AVX-512 backend) for the 4.x line, so the policy no
+longer carries an exception for it. Two dependency paths use 4.1.4. `age`
+0.13.0 uses 5.1.0, which is patched too:
 
 ```text
-gitforgeops -> crypto_box 0.9.1 (seal) -> curve25519-dalek 4.1.3
-gitforgeops -> ssh-key 0.6.7 (ed25519) -> ed25519-dalek 2.2.0 -> curve25519-dalek 4.1.3
+gitforgeops -> crypto_box 0.9.1 (seal) -> curve25519-dalek 4.1.4
+gitforgeops -> ssh-key 0.6.7 (ed25519) -> ed25519-dalek 2.2.0 -> curve25519-dalek 4.1.4
 ```
-
-Two independent premises keep the flaw unreachable:
-
-- In 4.0.0-4.1.3 the AVX-512 backend is selected only by a nightly build.
-  `rust-toolchain.toml` pins stable 1.100.1, and `check_supply_chain.py`
-  accepts only a numeric `x.y.z` channel and requires every
-  `dtolnay/rust-toolchain` step and the Dockerfile's Rust builder to match it.
-  Nothing sets `RUSTFLAGS`, `target-cpu` or a `curve25519_dalek_backend` cfg.
-- No path multiplies an attacker-chosen Edwards or Ristretto point.
-  `crypto_box` seals GitHub secrets with `Scalar * MontgomeryPoint` (x-only)
-  and a fixed-base `MontgomeryPoint::mul_base`. `ssh-key` is used only to parse GitHub public
-  keys and compute their SHA-256 fingerprint; nothing verifies an Ed25519
-  signature. The advisory states that x-only multiplication is unaffected.
-
-The exception owner must re-review or remove the entry by 2027-03-01. The
-finding disappears once `crypto_box` and `ssh-key` have stable releases on
-`curve25519-dalek` >= 5.1.0, or once those uses are replaced.
 
 ## age 0.13 and SSH recipients
 
