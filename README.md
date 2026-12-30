@@ -1397,7 +1397,9 @@ with 1.5.0 can therefore fail with 1.6.0:
 
 Edge 1.6.0 stores `https` for a proxy with `listen_path` and `listen_port` but no
 `backend_scheme`; 1.5.0 refuses it. Merge such a proxy only after the gateway runs
-1.6.0 ([Proxy backend scheme](docs/resources.md#proxy-backend-scheme)). Edge 1.6.0
+1.6.0. With a field that only stream proxies use, such as `frontend_tls: true`, the
+scheme is still required
+([Proxy backend scheme](docs/resources.md#proxy-backend-scheme)). Edge 1.6.0
 also keeps a `proxy_group` config that no proxy lists yet; older releases delete it
 with the next proxy write
 ([Sharing a namespace](docs/ownership.md#sharing-a-namespace-with-other-tools)).
