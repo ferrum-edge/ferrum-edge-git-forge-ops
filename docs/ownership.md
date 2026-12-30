@@ -85,13 +85,14 @@ GitForgeOps classifies them as unmanaged unless its ledger records them.
   its declaration is removed, and shared mode then deletes it: for an
   existing deployment, follow step 4 below. In either mode, Edge also
   cleans up rows on its own when an apply updates or deletes a proxy, and no
-  plan shows it. For example, it removes every `proxy_group` config in the
-  namespace that no proxy references, and can remove an upstream (other than
-  a spec-owned one) that the change leaves without a reference, an
-  operator's deliberately unattached config or upstream included. Before
-  applying, look for unattached `proxy_group` configs in the namespace and
-  check each proxy `MODIFY` or `DELETE` for an `upstream_id` or group config
-  it stops referencing (step 4 says how to keep one).
+  plan shows it. It removes a `proxy_group` config that loses its last proxy
+  in that write, and can remove an upstream (other than a spec-owned one) that
+  the change leaves without a reference. Before applying, check each proxy
+  `MODIFY` or `DELETE` for an `upstream_id` or group config it stops
+  referencing (step 4 says how to keep one). Edge 1.5.0 and older remove every
+  `proxy_group` config in the namespace that no proxy references, one that you
+  left unattached on purpose included: look for such configs too while your
+  gateway runs one of them.
 - **`exclusive` mode** prunes them on the next apply, like any other
   undeclared row that is eligible for pruning (rows an API spec import owns are
   kept unless the apply passes `--confirm-api-spec-deletion`; see

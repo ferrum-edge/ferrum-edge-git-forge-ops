@@ -1853,6 +1853,10 @@ def _schemeless_http_proxies() -> list[dict]:
          "backend_host": "127.0.0.1", "backend_port": 80},
         {"id": "contract-scheme-upstream", "listen_path": "/contract-scheme-upstream",
          "upstream_id": "orders-upstream"},
+        # Only an HTTP-family proxy can have a path, so Edge 1.6.0 and later
+        # apply the default although the port is set.
+        {"id": "contract-scheme-port", "listen_path": "/contract-scheme-port",
+         "listen_port": 18924, "backend_host": "127.0.0.1", "backend_port": 443},
     ]
 
 
@@ -1867,15 +1871,24 @@ def _stream_proxy(scheme: str | None) -> dict:
     return proxy
 
 
+def _proxies_without_a_default_scheme() -> list[dict]:
+    """A port without a path, and a path beside a field only stream proxies use."""
+    return [
+        _stream_proxy(None),
+        dict(_stream_proxy(None), listen_path=f"/{CONTRACT_STREAM_PROXY}", frontend_tls=True),
+    ]
+
+
 def _backend_scheme_derivation(harness: Harness) -> str:
     """`normalize_proxy_backend_schemes` (assembler.rs) against Edge's own derivation.
 
     GitForgeOps fills an omitted HTTP-family scheme before sending, so no
     other scenario sees what Edge derives (`Proxy::effective_scheme`). Here
     Edge stores each proxy written WITHOUT a scheme, and `diff` must find it
-    equal to the same proxy declared without one. A stream proxy without a
-    scheme is left alone by GitForgeOps; Edge and `gitforgeops validate` must
-    both refuse it, and both accept it with one.
+    equal to the same proxy declared without one. A proxy that could be a
+    stream proxy is left alone by GitForgeOps without a scheme; Edge and
+    `gitforgeops validate` must both refuse it, and both accept a stream proxy
+    with one.
     """
     files = []
     try:
@@ -1899,18 +1912,22 @@ def _backend_scheme_derivation(harness: Harness) -> str:
 
         stream = f"resources/{NAMESPACE}/proxies/{CONTRACT_STREAM_PROXY}.yaml"
         files.append(stream)
-        status, _, _ = _admin_exchange(harness, "POST", "/proxies", _stream_proxy(None))
-        if status != 400:
-            if status in (200, 201):
-                _admin(harness, "DELETE", f"/proxies/{CONTRACT_STREAM_PROXY}")
-            raise ScenarioFailure(f"a stream proxy without backend_scheme answered {status}, expected 400")
+        for proxy in _proxies_without_a_default_scheme():
+            status, _, body = _admin_exchange(harness, "POST", "/proxies", proxy)
+            if status != 400 or "backend_scheme" not in body:
+                if status in (200, 201):
+                    _admin(harness, "DELETE", f"/proxies/{CONTRACT_STREAM_PROXY}")
+                raise ScenarioFailure(
+                    f"{proxy} without backend_scheme answered {status}, expected a 400 that names the field"
+                )
         _admin(harness, "POST", "/proxies", _stream_proxy("tcp"))
         _admin(harness, "DELETE", f"/proxies/{CONTRACT_STREAM_PROXY}")
         harness.write(stream, json.dumps({"kind": "Proxy", "spec": _stream_proxy("tcp")}))
         harness.run("validate")
-        harness.write(stream, json.dumps({"kind": "Proxy", "spec": _stream_proxy(None)}))
-        if harness.run("validate", expect=None).returncode == 0:
-            raise ScenarioFailure("gitforgeops validate accepted a stream proxy without backend_scheme")
+        for proxy in _proxies_without_a_default_scheme():
+            harness.write(stream, json.dumps({"kind": "Proxy", "spec": proxy}))
+            if harness.run("validate", expect=None).returncode == 0:
+                raise ScenarioFailure(f"gitforgeops validate accepted {proxy} without backend_scheme")
     finally:
         for relative in files:
             harness.remove(relative)

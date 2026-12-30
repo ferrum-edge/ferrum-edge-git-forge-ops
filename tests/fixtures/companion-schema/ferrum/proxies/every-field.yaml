@@ -62,9 +62,8 @@ spec:
         max_ms: 4000
     retry_on_connect_failure: true
   response_body_mode: buffer
-  # `listen_port` makes this a stream proxy as far as the companion is
-  # concerned (`plugin_catalog::is_stream_proxy`), which is why the stream-only
-  # fields below are meaningful here.
+  # The stream-only fields below beside a `listen_path` are why
+  # `backend_scheme` must be set here (`plugin_catalog::needs_explicit_scheme`).
   listen_port: 15443
   frontend_tls: true
   passthrough: false

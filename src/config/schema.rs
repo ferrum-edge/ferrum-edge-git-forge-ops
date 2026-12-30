@@ -32,7 +32,7 @@ fn default_write_timeout() -> u64 {
     30000
 }
 
-fn default_udp_idle_timeout() -> u64 {
+pub(crate) fn default_udp_idle_timeout() -> u64 {
     60
 }
 
@@ -851,12 +851,13 @@ pub struct Proxy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listen_path: Option<String>,
     /// Backend wire scheme. Optional on HTTP-family proxies (the gateway
-    /// defaults it to `https`), required on stream proxies.
+    /// defaults it to `https`), required on stream proxies and on the other
+    /// proxies that `plugin_catalog::needs_explicit_scheme` names.
     ///
     /// `skip_serializing_if` matters here: a DB-backed gateway never returns
     /// `null` for this field (the column defaults to `https` and
     /// `Proxy::resolve_dispatch_kind_fields` canonicalizes `None` → `Some` for
-    /// every non-stream proxy on write). Emitting an explicit `backend_scheme:
+    /// every proxy that has a default on write). Emitting an explicit `backend_scheme:
     /// null` would therefore diff against the live value forever. Assembly
     /// applies the same normalization to the desired config — see
     /// `assembler::normalize_proxy_backend_schemes`.

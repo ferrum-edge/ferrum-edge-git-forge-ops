@@ -21,7 +21,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::schema::{BackendScheme, PluginConfig, PluginScope, Proxy};
+use crate::config::schema::{
+    default_udp_idle_timeout, BackendScheme, PluginConfig, PluginScope, Proxy,
+};
 use crate::config::GatewayConfig;
 
 /// Priority assigned to a plugin the gateway does not recognize. Matches
@@ -449,30 +451,49 @@ impl<'a> EnabledPlugins<'a> {
 
 // --- Backend scheme ---
 
-/// Is this a stream (L4) proxy? The gateway's discriminator is the presence of
-/// `listen_port`: a stream proxy binds its own listener, an HTTP-family proxy
-/// is routed by host/path on the shared HTTP listener.
-pub fn is_stream_proxy(proxy: &Proxy) -> bool {
-    proxy.listen_port.is_some()
+/// Can only `backend_scheme` tell which family this proxy belongs to?
+///
+/// Mirrors `Proxy::needs_explicit_scheme()` in ferrum-edge
+/// (`src/config/types.rs`, Ferrum Edge v1.6.0). Both families may set a
+/// `listen_port`, and only HTTP-family proxies a `listen_path`, so a port
+/// without a path could be either. A field that only stream proxies use
+/// contradicts the path. The gateway applies no default to such a proxy and
+/// refuses it without a scheme. Releases before 1.6.0 refused every proxy with
+/// a `listen_port` and no scheme.
+pub fn needs_explicit_scheme(proxy: &Proxy) -> bool {
+    proxy.listen_port.is_some() && (proxy.listen_path.is_none() || sets_stream_only_field(proxy))
+}
+
+/// Does a field that only stream proxies use differ from its default? The same
+/// fields as `Proxy::sets_stream_only_field()` in ferrum-edge.
+fn sets_stream_only_field(proxy: &Proxy) -> bool {
+    proxy.frontend_tls
+        || proxy.passthrough
+        || proxy.stream_proxy_protocol == Some(true)
+        || proxy.backend_proxy_protocol.is_some()
+        || proxy.stream_match.is_some()
+        || proxy.tcp_idle_timeout_seconds.is_some()
+        || proxy.udp_idle_timeout_seconds != default_udp_idle_timeout()
+        || proxy.udp_max_response_amplification_factor.is_some()
 }
 
 /// The scheme the gateway will actually dial.
 ///
 /// Mirrors `Proxy::effective_scheme()` in ferrum-edge (`src/config/types.rs`):
 /// an absent `backend_scheme` means `https` on the HTTP family, so `None` must
-/// never be read as "plaintext". On a *stream* proxy an absent scheme is not a
-/// default at all — the gateway rejects it in validation — and the upstream
-/// sentinel is `tcp`.
+/// never be read as "plaintext". On a proxy that [`needs_explicit_scheme`] an
+/// absent scheme is not a default at all — the gateway rejects it in
+/// validation — and the upstream sentinel is `tcp`.
 ///
 /// The gateway also writes this resolution back into the stored proxy
 /// (`resolve_dispatch_kind_fields` normalizes `None` → `Some(https)` for
-/// non-stream proxies), which is why
+/// every other proxy), which is why
 /// `config::assembler::normalize_proxy_backend_schemes` applies the same rule
 /// to the desired config: otherwise every schemeless proxy diffs forever
 /// against the value the gateway resolved for it.
 pub fn effective_scheme(proxy: &Proxy) -> BackendScheme {
     proxy.backend_scheme.unwrap_or({
-        if is_stream_proxy(proxy) {
+        if needs_explicit_scheme(proxy) {
             BackendScheme::Tcp
         } else {
             BackendScheme::Https
@@ -891,7 +912,7 @@ const SOAP_IDENTITY_CHECKS: &[&str] = &["username_token", "x509_signature", "sam
 ///
 /// `soap_ws_security` with none of its identity checks enabled only validates
 /// the message timestamp and media type. The gateway then keeps it out of the
-/// authentication phase (Ferrum Edge v1.5.0,
+/// authentication phase (Ferrum Edge v1.6.0,
 /// `src/plugins/soap_ws_security.rs` `is_auth_plugin()`), so it identifies
 /// nobody.
 fn checks_a_credential(plugin: &PluginConfig) -> bool {
@@ -904,7 +925,7 @@ fn checks_a_credential(plugin: &PluginConfig) -> bool {
 /// The setting that makes a built-in authenticator let a request through
 /// without an identity, or `None` when it refuses every such request.
 ///
-/// Read against each authenticator's options in Ferrum Edge v1.5.0:
+/// Read against each authenticator's options in Ferrum Edge v1.6.0:
 ///
 /// * `jwks_auth` with `allow_missing_token: true` forwards a request that
 ///   carries no token when no other authenticator applies to it
@@ -1178,7 +1199,7 @@ pub struct GuardrailSetting {
 }
 
 /// The built-in `ai_semantic_firewall` rule packs, with whether each inspects
-/// requests and responses (Ferrum Edge v1.5.0,
+/// requests and responses (Ferrum Edge v1.6.0,
 /// `src/plugins/ai_semantic_firewall.rs` `build_builtin_rules`).
 const FIREWALL_BUILTIN_PACKS: &[(&str, bool, bool)] = &[
     ("prompt_injection", true, false),
@@ -1192,7 +1213,7 @@ const FIREWALL_BUILTIN_PACKS: &[(&str, bool, bool)] = &[
 
 /// Does any active `ai_semantic_firewall` rule reject what it matches?
 ///
-/// Mirrors Ferrum Edge v1.5.0 (`src/plugins/ai_semantic_firewall.rs`). The
+/// Mirrors Ferrum Edge v1.6.0 (`src/plugins/ai_semantic_firewall.rs`). The
 /// built-in packs all run when `builtins` is omitted, otherwise only the ones
 /// it enables, and always take `default_action` (`reject` unless set).
 /// `deny_topics` and `custom_rules` entries inherit it unless they set

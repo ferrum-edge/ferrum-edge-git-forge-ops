@@ -4319,18 +4319,17 @@ fn comparison_value<T: serde::Serialize>(kind: &str, value: &T) -> Option<serde_
 
 /// Only canonicalize a documented server default for recovery equality.
 /// Typed decoding already fills non-optional defaults; other optional fields
-/// must remain visible, even when the sent row omitted them. HTTP-family
-/// proxies store an omitted backend scheme as `https` (as in assembly), while
-/// stream proxies have no such default. Timestamps and association order were
-/// already handled by `comparison_value`.
+/// must remain visible, even when the sent row omitted them. A proxy stores an
+/// omitted backend scheme as `https` (as in assembly), unless it is one that
+/// `needs_explicit_scheme`. Timestamps and association order were already
+/// handled by `comparison_value`.
 fn recovery_comparison_value(kind: &str, mut value: serde_json::Value) -> serde_json::Value {
     if kind == "Proxy"
         && value
-            .get("listen_port")
-            .is_none_or(serde_json::Value::is_null)
-        && value
             .get("backend_scheme")
             .is_none_or(serde_json::Value::is_null)
+        && serde_json::from_value::<Proxy>(value.clone())
+            .is_ok_and(|proxy| !crate::plugin_catalog::needs_explicit_scheme(&proxy))
     {
         value["backend_scheme"] = serde_json::json!("https");
     }
