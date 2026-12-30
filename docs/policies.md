@@ -260,7 +260,7 @@ the gateway no longer accepts.
 
 It also flags `ai_rate_limiter` with `on_unmetered_response: charge_estimate`,
 because the budget can then rest on an estimate instead of reported usage.
-Edge's [`ai_rate_limiter` reference](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/plugins/ai_rate_limiter.md)
+Edge's [`ai_rate_limiter` reference](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/plugins/ai_rate_limiter.md)
 says what each value does. Only a written value is flagged: a config that omits
 the key passes, although the gateway's default is also `charge_estimate`.
 

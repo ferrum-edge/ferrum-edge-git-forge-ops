@@ -29,14 +29,14 @@ The current 1.x pairing is GitForgeOps v1.6.0 with Ferrum Edge v1.6.0
 
 | Artifact | Digest |
 | --- | --- |
-| v1.6.0 Linux x86_64 binary: the approved validator and the lifecycle suite's gateway | `@@EDGE_SHA256_LINUX_X86_64@@` (SHA-256) |
-| v1.6.0 Linux aarch64 standalone gateway asset | `@@EDGE_SHA256_LINUX_AARCH64@@` (SHA-256) |
-| v1.6.0 macOS x86_64 standalone gateway asset | `@@EDGE_SHA256_MACOS_X86_64@@` (SHA-256) |
-| v1.6.0 macOS aarch64 standalone gateway asset | `@@EDGE_SHA256_MACOS_AARCH64@@` (SHA-256) |
-| v1.6.0 Windows x86_64 standalone gateway asset | `@@EDGE_SHA256_WINDOWS_X86_64@@` (SHA-256) |
-| Docker Hub v1.6.0 linux/amd64 image manifest | `sha256:@@EDGE_IMAGE_AMD64_SHA256@@` |
-| Docker Hub v1.6.0 linux/arm64 image manifest | `sha256:@@EDGE_IMAGE_ARM64_SHA256@@` |
-| Docker Hub & GHCR v1.6.0 multi-platform index, used by the Dockerfile's gateway stage | `sha256:@@EDGE_IMAGE_INDEX_SHA256@@` |
+| v1.6.0 Linux x86_64 binary: the approved validator and the lifecycle suite's gateway | `9b005745ecfcb8ec7ef2dca8187e70b45df44a949f226397c1dd88451db41a17` (SHA-256) |
+| v1.6.0 Linux aarch64 standalone gateway asset | `9e64bc170fd29bbd4d8079b2ae09be007ee37ab2ae6c12fbc287b1945cb20427` (SHA-256) |
+| v1.6.0 macOS x86_64 standalone gateway asset | `4f6c92b7c4d7b6d2a7f8b25ded420881851c8fe93c0c6ab1a12c8c53ab0e61f8` (SHA-256) |
+| v1.6.0 macOS aarch64 standalone gateway asset | `adddbae4e288f284a4e9acecece44a61238f1e56fae1cc268b9d2fafdaa18c95` (SHA-256) |
+| v1.6.0 Windows x86_64 standalone gateway asset | `1c0c6ebd68197c31ae892197b41f7b258145f6b7b04fc96cede3e99b250a4cfb` (SHA-256) |
+| Docker Hub v1.6.0 linux/amd64 image manifest | `sha256:9f929f27207ee54e4205d83fd07462578973fcd18af12d8311fe759ebaec6593` |
+| Docker Hub v1.6.0 linux/arm64 image manifest | `sha256:0fa82bfad27b7cfaf18bbb3544c9e40a0cee8e96d1917a9cb33fd3e8db311866` |
+| Docker Hub & GHCR v1.6.0 multi-platform index, used by the Dockerfile's gateway stage | `sha256:ee8f41fba300e079d6955a0a88442904db18722513c74c68d3636b6e3099e076` |
 
 Standalone binaries and OCI manifests are separate artifacts; the container
 copies its gateway from the pinned platform image, not the standalone asset. See the
@@ -44,9 +44,9 @@ copies its gateway from the pinned platform image, not the standalone asset. See
 and the [Docker Hub version tag](https://hub.docker.com/r/ferrumedge/ferrum-edge/tags?name=v1.6.0).
 Because the Dockerfile pins the index digest, the GitForgeOps image bundles
 this verified gateway candidate. Edge v1.6.0 was published on
-@@EDGE_PUBLISHED_DATE@@ at tag commit
-`@@EDGE_COMMIT@@` via a passing
-[release run](https://github.com/ferrum-edge/ferrum-edge/actions/runs/@@EDGE_RELEASE_RUN_ID@@). The
+2026-12-30 at tag commit
+`2c97e5870c91b6bef1e553496b6722a6fdb5f832` via a passing
+[release run](https://github.com/ferrum-edge/ferrum-edge/actions/runs/52691714001). The
 digests above match the published release assets, their `.sha256` files and the
 Docker Hub and GHCR registry APIs. These upstream release facts do not replace
 GitForgeOps hosted validation or exact-revision lifecycle acceptance against
@@ -54,14 +54,14 @@ these bytes; both remain required.
 
 The standard image's signed SLSA provenance binds the index above to that
 source commit, release workflow and `refs/tags/v1.6.0`.
-Review the [v1.6.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-160)
+Review the [v1.6.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-160)
 operator changes before rollout. Upgrading from any 1.x release since 1.0.1
 replaces the binary or image in place on the same database. Edge 1.6.0 refuses
 settings that 1.5.0 ignored or could not enforce, so check the repository and a
 `GET /backup` export of every namespace with the 1.6.0 binary first. It adds no
 database migration. From 1.4.0 or older, the first 1.6.0 gateway in `database` or
 `cp` mode still applies the one of
-[v1.5.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-150),
+[v1.5.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-150),
 which adds one index (the frozen `V001` baseline stays). 1.4.0 and older refuse
 to start on the migrated database, so back it up first; without that backup there
 is no way back. Restoring it loses every change made after it, so run no `apply`
@@ -70,16 +70,16 @@ identity moves to `1.6.0+configsync.r12` and CP and DP must match it exactly, so
 upgrade every CP and then every DP in one window, and native mesh nodes in the
 same window. The [README upgrade notes](../README.md#validator-pinning) list the
 changes that can affect a repository. From 1.3.0 or older, also take in the
-[v1.4.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-140),
-[v1.3.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-130)
-and [v1.2.1](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-121)
+[v1.4.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-140),
+[v1.3.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-130)
+and [v1.2.1](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-121)
 operator changes, and from 1.1.x or 1.0.1 the
-[v1.2.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-120),
-[v1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-111)
+[v1.2.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-120),
+[v1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-111)
 and
-[v1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-110)
+[v1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-110)
 operator changes. Upgrading from 0.9.x follows the
-[v1.0.0 operator changes](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-100)
+[v1.0.0 operator changes](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-100)
 with the 1.6.0 artifacts: it rebuilds the gateway database onto the frozen
 `V001` baseline and removes `health_checks.passive.gateway_error_codes`, which
 GitForgeOps does not model. `split_external_local_origin_errors`, removed in
@@ -246,12 +246,12 @@ formats from before the first release.
 ## Conditional API adoption qualification (#462)
 
 The candidate pairing pins published Edge v1.6.0 to owner commit
-`@@EDGE_COMMIT@@`, with content-pinned (SHA-256)
+`2c97e5870c91b6bef1e553496b6722a6fdb5f832`, with content-pinned (SHA-256)
 release artifacts, the verified x86_64 asset and default multi-platform image
 index listed above. The existing conditional API implementation is unchanged.
 Vendored Contracts are pinned to signed, published
-`contracts-edge-1.6.0` (tag object `@@CONTRACTS_TAG_OBJECT@@`,
-commit `@@CONTRACTS_COMMIT@@`);
+`contracts-edge-1.6.0` (tag object `93ada44d275bd689083e06132b649b6a29be878a`,
+commit `844e283df52724a5ca98255224d44b702e5bc9ac`);
 all scoped canonical copies and PIN hashes match that tag. The re-pin
 changes only provenance and plugin-catalog metadata this repository does not
 mirror, and does not change the conditional API implementation. See the

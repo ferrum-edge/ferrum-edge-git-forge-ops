@@ -8,7 +8,7 @@
     {
       "repo": "ferrum-edge/ferrum-edge",
       "ref": "v1.6.0",
-      "commit": "@@EDGE_COMMIT@@",
+      "commit": "2c97e5870c91b6bef1e553496b6722a6fdb5f832",
       "path": "src/admin/plugin_config_projection.rs",
       "symbols": [
         "FieldSensitivity",
@@ -25,7 +25,7 @@
     {
       "repo": "ferrum-edge/ferrum-edge",
       "ref": "v1.6.0",
-      "commit": "@@EDGE_COMMIT@@",
+      "commit": "2c97e5870c91b6bef1e553496b6722a6fdb5f832",
       "path": "src/plugins/utils/metadata_redaction.rs",
       "symbols": [
         "REDACTED_PLACEHOLDER",
@@ -37,7 +37,7 @@
     {
       "repo": "ferrum-edge/ferrum-edge",
       "ref": "v1.6.0",
-      "commit": "@@EDGE_COMMIT@@",
+      "commit": "2c97e5870c91b6bef1e553496b6722a6fdb5f832",
       "path": "src/admin/crud.rs",
       "symbols": [
         "masked_placeholder_sites"

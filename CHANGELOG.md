@@ -5,7 +5,7 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [1.6.0] - @@RELEASE_DATE@@
+## [1.6.0] - 2026-12-30
 
 - **Template copies from 1.5.0 or older update in two pull requests.** The old
   checker refuses the new `validate-pr.yml`. Follow

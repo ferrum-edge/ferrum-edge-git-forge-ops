@@ -21,8 +21,8 @@ acceptance run URL, and `gh attestation verify` commands.
 ## Gateway pairing
 
 GitForgeOps `v1.6.0` pairs with published Ferrum Edge v1.6.0
-(`@@EDGE_COMMIT@@`,
-[release run](https://github.com/ferrum-edge/ferrum-edge/actions/runs/@@EDGE_RELEASE_RUN_ID@@))
+(`2c97e5870c91b6bef1e553496b6722a6fdb5f832`,
+[release run](https://github.com/ferrum-edge/ferrum-edge/actions/runs/52691714001))
 and signed `contracts-edge-1.6.0`. The verified validator asset and
 multi-platform image index are recorded in
 [`release/baseline.json`](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/blob/v1.6.0/release/baseline.json).
@@ -83,12 +83,12 @@ migration runs. No repository setting changes.
   every DP immediately after the CPs. Upgrade native mesh nodes in the same window.
 - **Custom plugins:** rebuild them and test them with 1.6.0.
 - Review the
-  [v1.6.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-160)
+  [v1.6.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-160)
   before rollout. From an older release, also review the sections that the README
-  upgrade notes link: [v1.5.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-150)
+  upgrade notes link: [v1.5.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-150)
   from 1.4.0, and more from 1.3.0 or older.
 - **From Edge 0.9.x:** follow the
-  [v1.0.0 upgrade procedure](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-100)
+  [v1.0.0 upgrade procedure](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-100)
   with the 1.6.0 artifacts. It rebuilds the gateway database from a
   namespace-complete logical export after removing
   `health_checks.passive.gateway_error_codes` and

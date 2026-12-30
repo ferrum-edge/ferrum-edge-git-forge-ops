@@ -527,7 +527,7 @@ MySQL refuses values that are too long for their column),
 which adds one index; 1.4.0 does not start on a migrated database, so back up
 the database first; ConfigSync build identity `1.5.0+configsync.r12`; adds
 `restore_error_details` to the `500` answer of an unconditional `/restore`), and
-[v1.6.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-160)
+[v1.6.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-160)
 (no new database migration; ConfigSync build identity `1.6.0+configsync.r12`;
 refuses mesh and plugin settings that 1.5.0 ignored or could not enforce; a busy
 namespace answers `503` with `Retry-After: 1`; a proxy with `listen_path` and

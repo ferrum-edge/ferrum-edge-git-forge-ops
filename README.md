@@ -1402,7 +1402,7 @@ also keeps a `proxy_group` config that no proxy lists yet; older releases delete
 with the next proxy write
 ([Sharing a namespace](docs/ownership.md#sharing-a-namespace-with-other-tools)).
 See the
-[v1.6.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-160)
+[v1.6.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-160)
 for the full list and the steps.
 
 **Coming from Edge 1.4.0 or older,** the first 1.6.0 gateway also applies the
@@ -1423,7 +1423,7 @@ database migration of 1.5.0:
   build, and startup fails when the build takes longer.
 
 See the
-[v1.5.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-150)
+[v1.5.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-150)
 for the full steps.
 
 **Coming from Edge 1.3.0 or older,** also check what Edge 1.2.1, 1.3.0 and 1.4.0
@@ -1460,8 +1460,8 @@ Edge 1.3.0 adds two plugin settings, `cache_verified_tokens` of `jwks_auth` and
 `redis_local_copy_max_bytes` of `ai_semantic_cache`. Plugin `config` is passed
 through as written, so GitForgeOps needs no change for them. Edge 1.2.x refuses
 both, so merge them only after the gateway runs 1.6.0. See the
-[v1.4.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-140), [v1.3.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-130)
-and [v1.2.1](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-121)
+[v1.4.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-140), [v1.3.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-130)
+and [v1.2.1](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-121)
 upgrade guides for the full list.
 
 **Coming from Edge 1.1.x or older,** also check what Edge 1.2.0 changed:
@@ -1493,11 +1493,11 @@ Edge 1.1.x refuses these fields and `allow_id_tokens`, so merge them only after
 the gateway runs 1.2.0 or later.
 It also adds PagerDuty and Opsgenie channels to `proxy_alerts`; `import`
 brokers their `routing_key`, `api_key` and `api_url`. See the
-[v1.2.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-120)
+[v1.2.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-120)
 for the full list, and, from 1.1.0 or 1.0.1, the
-[v1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-111)
+[v1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-111)
 and
-[v1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-110)
+[v1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-110)
 sections before rollout.
 
 **Edge 1.x upgrade notes (from 0.9.x gateways).** Since v1.0.1, GitForgeOps no
@@ -1528,7 +1528,7 @@ procedure, reading every `1.0.1` in it as `1.6.0`. When upgrading:
   `FERRUM_NAMESPACE=<ns> ferrum-edge validate -m database --backup <file>`
   (or `-m cp` for a control plane), using the destination deployment's
   environment settings and target `FERRUM_NAMESPACE` (see Edge's
-  [backup and restore guide](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/admin_backup_restore.md#checking-a-backup-offline--ferrum-edge-validate---backup)).
+  [backup and restore guide](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/admin_backup_restore.md#checking-a-backup-offline--ferrum-edge-validate---backup)).
 - Edge 1.6.0 speaks ConfigSync revision 12 (`1.6.0+configsync.r12`) and refuses
   any peer with another build identity, so CP and DP gateways in any test or
   acceptance setup must run the same 1.6.0 build.

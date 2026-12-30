@@ -25,11 +25,11 @@ strict loader refuses each of them. The contract test fails on a re-pin to any r
 envelope is open again.
 
 The published [contracts-edge-1.6.0 release](https://github.com/ferrum-edge/ferrum-contracts/releases/tag/contracts-edge-1.6.0)
-is a signed annotated tag (`@@CONTRACTS_TAG_OBJECT@@`) that resolves to commit
-`@@CONTRACTS_COMMIT@@`. Its Edge vocabulary provenance identifies published
-Edge v1.6.0 at `@@EDGE_COMMIT@@`; the plugin catalog
+is a signed annotated tag (`93ada44d275bd689083e06132b649b6a29be878a`) that resolves to commit
+`844e283df52724a5ca98255224d44b702e5bc9ac`. Its Edge vocabulary provenance identifies published
+Edge v1.6.0 at `2c97e5870c91b6bef1e553496b6722a6fdb5f832`; the plugin catalog
 pins that source's `openapi.yaml` SHA-256 to
-`@@EDGE_OPENAPI_SHA256@@`.
+`9fc22497782a392b0f22697671780485f25dde34f599c8668f6de7aa0f826b40`.
 
 The re-pin goes from `contracts-edge-1.5.0` to 1.6.0. It changes no schema major. In the
 vendored set:
@@ -49,20 +49,20 @@ vendored set:
 - The resource envelope schema and its 14 fixtures are byte-identical.
 
 Operators should review the Edge
-[v1.6.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-160)
+[v1.6.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-160)
 before rollout. 1.6.0 adds no database migration, but refuses settings that 1.5.0 ignored or could
 not enforce. The ConfigSync build identity is `1.6.0+configsync.r12`, so CP and DP move together.
 From 1.4.0 or older, back up the gateway database first: the first database migration of the 1.x
-line, in [1.5.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-150),
+line, in [1.5.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-150),
 still applies. Upgrading from an older release also takes in the changes of
-[1.4.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-140),
-[1.3.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-130),
-[1.2.1](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-121),
-[1.2.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-120),
-[1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-111)
-and [1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-110).
+[1.4.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-140),
+[1.3.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-130),
+[1.2.1](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-121),
+[1.2.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-120),
+[1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-111)
+and [1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-110).
 Upgrading from 0.9.x follows the
-[v1.0.0 procedure](https://github.com/ferrum-edge/ferrum-edge/blob/@@EDGE_COMMIT@@/docs/upgrade_guide.md#upgrading-to-100)
+[v1.0.0 procedure](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-100)
 with 1.6.0 artifacts: it rebuilds the gateway database onto the frozen `V001` baseline and
 removes `health_checks.passive.gateway_error_codes`.
 Other new contract surfaces remain outside this repository's adopted scope.
