@@ -510,12 +510,12 @@ pub fn normalize_consumer_credentials(config: &mut GatewayConfig) {
     }
 }
 
-/// Resolve every HTTP-family proxy's `backend_scheme` to the value the gateway
-/// will store for it.
+/// Resolve an omitted `backend_scheme` to the value the gateway will store for
+/// the proxy.
 ///
 /// ferrum-edge canonicalizes the field on write:
 /// `Proxy::resolve_dispatch_kind_fields` (`src/config/types.rs`) sets
-/// `backend_scheme = Some(effective_scheme())` for every **non-stream** proxy,
+/// `backend_scheme = Some(effective_scheme())` for every proxy with a default,
 /// and the DB column defaults to `https` besides. So a proxy that omits the
 /// field in the repo comes back from `GET /backup` as `backend_scheme: https`.
 /// Without normalizing here, `compare_fields` sees desired `null` versus live
@@ -523,18 +523,18 @@ pub fn normalize_consumer_credentials(config: &mut GatewayConfig) {
 /// "backend_scheme changed" on every PR that touches such a proxy — drift and a
 /// breaking-change banner that no edit can clear.
 ///
-/// **Stream proxies are deliberately left alone.** The gateway does *not*
-/// default a stream proxy's scheme (its `effective_scheme` returns a `tcp`
+/// **A proxy that could be a stream proxy is deliberately left alone.** The
+/// gateway does *not* default its scheme (`effective_scheme` returns a `tcp`
 /// sentinel that is never dispatched on); it rejects the config in validation
-/// instead. Inventing `tcp` here would convert a clear "stream proxy is missing
+/// instead. Inventing `tcp` here would convert a clear "must set
 /// backend_scheme" validation error into a silently-wrong `tcp` proxy that may
-/// have meant `tcps` or `udp`. The stream discriminator is `listen_port`, the
-/// same one the gateway uses.
+/// have meant `tcps` or `udp`. `plugin_catalog::needs_explicit_scheme` is the
+/// gateway's own test for such a proxy.
 ///
 /// Idempotent: a proxy that already names a scheme keeps it, whatever it is.
 pub fn normalize_proxy_backend_schemes(config: &mut GatewayConfig) {
     for proxy in config.proxies.iter_mut() {
-        if proxy.backend_scheme.is_none() && !crate::plugin_catalog::is_stream_proxy(proxy) {
+        if proxy.backend_scheme.is_none() && !crate::plugin_catalog::needs_explicit_scheme(proxy) {
             proxy.backend_scheme = Some(BackendScheme::Https);
         }
     }
@@ -542,7 +542,7 @@ pub fn normalize_proxy_backend_schemes(config: &mut GatewayConfig) {
 
 /// The response amplification budget ferrum-edge stores for a UDP or DTLS
 /// proxy that names none: `DEFAULT_UDP_AMPLIFICATION_FACTOR` in Edge's
-/// `src/udp_amplification.rs` (8.0 from v1.1.0 to the pinned v1.5.0).
+/// `src/udp_amplification.rs` (8.0 from v1.1.0 to the pinned v1.6.0).
 pub const EDGE_DEFAULT_UDP_AMPLIFICATION_FACTOR: f32 = 8.0;
 
 /// Give every UDP or DTLS proxy that omits

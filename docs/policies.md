@@ -67,7 +67,9 @@ overrides:
 
 Compares against the six canonical schemes (`http`, `https`, `tcp`, `tcps`,
 `udp`, `dtls`). A proxy with no `backend_scheme` is evaluated as `https`, as
-the gateway does.
+the gateway does. A proxy that must set the field
+([Proxy backend scheme](resources.md#proxy-backend-scheme)) is evaluated as
+`tcp` without it, and `validate` refuses it.
 
 ### `require_auth_plugin`
 
@@ -258,7 +260,7 @@ the gateway no longer accepts.
 
 It also flags `ai_rate_limiter` with `on_unmetered_response: charge_estimate`,
 because the budget can then rest on an estimate instead of reported usage.
-Edge's [`ai_rate_limiter` reference](https://github.com/ferrum-edge/ferrum-edge/blob/bb0ac8d7ef7b4730503da236ac2ec4ede0a83366/docs/plugins/ai_rate_limiter.md)
+Edge's [`ai_rate_limiter` reference](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/plugins/ai_rate_limiter.md)
 says what each value does. Only a written value is flagged: a config that omits
 the key passes, although the gateway's default is also `charge_estimate`.
 

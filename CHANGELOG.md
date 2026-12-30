@@ -5,9 +5,15 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-To update a template copy from 1.5.0 or older, follow
-[When the supply-chain check refuses the update](docs/template-updates.md#when-the-supply-chain-check-refuses-the-update):
-the old checker refuses the new `validate-pr.yml`.
+## [1.6.0] - 2026-12-30
+
+- **Template copies from 1.5.0 or older update in two pull requests.** The old
+  checker refuses the new `validate-pr.yml`. Follow
+  [When the supply-chain check refuses the update](docs/template-updates.md#when-the-supply-chain-check-refuses-the-update).
+- **Check your configuration before you upgrade the gateway.** Ferrum Edge 1.6.0
+  refuses settings that 1.5.0 accepted. The README upgrade notes list what can
+  affect a repository. From Edge 1.4.0 or older, also back up the database first:
+  the migration of 1.5.0 still applies.
 
 ### Added
 
@@ -16,6 +22,18 @@ the old checker refuses the new `validate-pr.yml`.
 
 ### Changed
 
+- GitForgeOps pairs with Ferrum Edge v1.6.0 and `contracts-edge-1.6.0`. The
+  validator, the lifecycle suite's gateway and the gateway in the container image
+  move from v1.5.0 to v1.6.0. No resource field, sensitivity rule or plugin name
+  changes.
+- A proxy with a `listen_path` and a `listen_port` but no `backend_scheme` is
+  assembled as `https`, as Ferrum Edge 1.6.0 stores it. The `backend_scheme`
+  policy reads it as `https` too, no longer as `tcp`. The scheme is still required
+  for a `listen_port` without a `listen_path`, or with a field that only stream
+  proxies use, such as `frontend_tls: true`. Edge 1.5.0 and older refuse all of
+  these without a scheme.
+- `docs/ownership.md` says which `proxy_group` configs a proxy write removes:
+  since Edge 1.6.0 only those that lose their last proxy in that write.
 - `apply --help` describes `--auto-approve`. An api-mode preview ends with
   "Nothing was applied" when it lists a change or anything else that needs
   attention, such as a refused namespace or an unmanaged resource. Otherwise it
@@ -40,9 +58,9 @@ the old checker refuses the new `validate-pr.yml`.
 - `apply` with `full_replace` retries a restore that Ferrum Edge refuses because
   another writer holds the namespace, with `503` and
   `{"error":"Namespace mutation is temporarily unavailable; retry later"}`. Edge
-  versions after 1.5.0 always answer this way, older ones only in some cases. The
-  run used to stop with an ambiguous outcome, but Edge sends this answer only
-  before it changes anything. If every attempt is refused, the namespace fails
+  1.6.0 and later always answer this way, older ones only in some cases. GitForgeOps
+  1.5.0 and older do not retry this answer and stop with an ambiguous outcome, but
+  Edge sends it only before it changes anything. If every attempt is refused, the namespace fails
   with "nothing was written" and other namespaces continue. Edge can wait 120
   seconds or longer for another writer before it answers. With the default
   `FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS` of 60 the request usually ends first and

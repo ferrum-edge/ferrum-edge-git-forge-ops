@@ -83,7 +83,7 @@ sets no minimum version and proves nothing about a released binary. The
 qualify it, including the CLI's namespace and credential checks. This
 qualification also covers the gateway's backup and consumer representations.
 The consumer-verification and coherent replacement scenarios target published
-Edge v1.5.0 at `bb0ac8d7ef7b4730503da236ac2ec4ede0a83366`, with the exact approved
+Edge v1.6.0 at `2c97e5870c91b6bef1e553496b6722a6fdb5f832`, with the exact approved
 x86_64 binary recorded in `release/baseline.json`. The release gate requires
 automated hosted qualification of the exact client revision against those bytes.
 No automated scenario may be skipped to make an older pin pass, and the
@@ -229,7 +229,7 @@ before Edge releases it.
 | Copy | What the scenario does |
 | --- | --- |
 | JSON-object rules (`src/config/json_object.rs`) | For every trigger position that must be an object, Edge (`POST /plugins/config`, a `stdout_logging` instance) and `gitforgeops validate` accept the object, and refuse the same values written as the object's positional array: Edge with `400`, gitforgeops with its own "a JSON object" diagnostic. Without the guard the array would build the same trigger, so only the guard can refuse it. |
-| Backend scheme normalization (`normalize_proxy_backend_schemes` in `src/config/assembler.rs`) | HTTP-family proxies written to Edge without `backend_scheme` (direct on port 443, direct on port 80, through an upstream) diff in sync with the same proxies declared without one, so Edge's derived scheme is GitForgeOps' `https`. A stream proxy without a scheme is refused by Edge (`400`) and by `gitforgeops validate`, and accepted by both with one. |
+| Backend scheme normalization (`normalize_proxy_backend_schemes` in `src/config/assembler.rs`) | HTTP-family proxies written to Edge without `backend_scheme` (direct on port 443, direct on port 80, through an upstream, with a `listen_path` and a `listen_port`) diff in sync with the same proxies declared without one, so Edge's derived scheme is GitForgeOps' `https`. Without a scheme, a stream proxy and a proxy with a `listen_path` and a stream-only field are refused by Edge (`400`) and by `gitforgeops validate`; both accept the stream proxy with one. |
 | Restore handling (`src/apply/api_target.rs`, `src/http_client.rs`) | `POST /restore` without `?confirm=true`, with a batch-shaped row (conditionally and not) and with a mistyped field answers `400`; a body without `api_specs` while the namespace holds a spec answers `409` with `api_specs_at_risk` and `confirmation_required`. The namespace ETag proves none of them wrote anything. |
 | `GET /backup` decode (`BackupSnapshot`, the conditional decode) | After the namespace gets a registry row, `gitforgeops import --from-api` reports no unsupported section, and a `full_replace` apply carries the backup through `POST /restore` and converges. |
 | Brokered credentials through pre-apply validation (`src/validate/standin.rs`) | A consumer whose keyauth key, jwt and hmac_auth secrets and basicauth password are all brokered and resolved validates and applies through `gitforgeops` together with a declared `basic_auth` route, and the basicauth password then authenticates through it (a wrong one, or none, is refused). |
@@ -322,5 +322,5 @@ The conditional trust fixture is public test material copied verbatim from
 `c764084b3b51c3f7ffde268c039688d35e49c553`; it contains no private key.
 `conditional-full-replace` seeds a real spec-owned proxy/upstream/plugin graph
 and trust bundle, verifies document and trust preservation, and then exercises
-client-confirmed spec deletion. These checks must run on the published v1.5.0
+client-confirmed spec deletion. These checks must run on the published v1.6.0
 release bytes, without skipping old-pin incompatibilities.

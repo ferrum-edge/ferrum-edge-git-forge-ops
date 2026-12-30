@@ -233,6 +233,38 @@ fn backend_scheme_policy_flags_http() {
     assert!(findings[0].is_blocking());
 }
 
+/// The rule names the scheme the gateway stores for a proxy without one, also
+/// on a configuration that assembly did not normalize.
+#[test]
+fn backend_scheme_policy_reads_a_path_and_a_port_as_https() {
+    let mut http = proxy("path-and-port", BackendScheme::Https, 30_000, true);
+    http.backend_scheme = None;
+    http.listen_port = Some(8443);
+    http.udp_idle_timeout_seconds = 60; // the default; the fixture sets another value
+    assert!(http.listen_path.is_some());
+    let mut stream = http.clone();
+    stream.id = "port-only".to_string();
+    stream.listen_path = None;
+    let cfg = GatewayConfig {
+        proxies: vec![http, stream],
+        ..Default::default()
+    };
+    let policies = PolicyConfig {
+        policies: PolicyRules {
+            backend_scheme: BackendSchemeRuleConfig {
+                enabled: true,
+                severity: Severity::Error,
+                allowed_protocols: vec!["https".to_string()],
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let findings = evaluate_policies(&cfg, &policies);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].id, "port-only");
+}
+
 #[test]
 fn allowed_proxy_plugins_flags_disallowed_associations() {
     let mut p = proxy("p1", BackendScheme::Https, 30_000, true);

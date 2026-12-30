@@ -2112,17 +2112,19 @@ async fn a_retried_put_does_not_claim_an_optional_addition_as_its_own_write_or_p
 async fn a_retried_proxy_put_recovers_only_its_exact_normalized_result() {
     // The server defaults a missing HTTP backend scheme to https. That known
     // normalization can prove our write landed; it cannot excuse a concurrent
-    // dns_override addition or invent a default for a stream proxy.
-    for (stream, added, applied) in [
-        (false, false, true),
-        (false, true, false),
-        (true, false, false),
+    // dns_override addition or invent a default for a stream proxy. A port beside
+    // a path is still an HTTP proxy.
+    for (path, port, added, applied) in [
+        (None, None, false, true),
+        (None, None, true, false),
+        (None, Some(9000), false, false),
+        (Some("/p1"), Some(9000), false, true),
     ] {
         let mut planned = document(Kind::Proxy, "p1", None, 1);
         let mut desired = document(Kind::Proxy, "p1", None, 2);
-        if stream {
-            planned.proxies[0].listen_port = Some(9000);
-            desired.proxies[0].listen_port = Some(9000);
+        for proxy in [&mut planned.proxies[0], &mut desired.proxies[0]] {
+            proxy.listen_path = path.map(str::to_string);
+            proxy.listen_port = port;
         }
         let mut reread = desired.clone();
         reread.proxies[0].backend_scheme = Some(BackendScheme::Https);
@@ -2161,7 +2163,7 @@ async fn a_retried_proxy_put_recovers_only_its_exact_normalized_result() {
         let requests = requests.lock().unwrap().clone();
         let run = Run { result, requests };
 
-        let context = format!("stream={stream} added={added}");
+        let context = format!("path={path:?} port={port:?} added={added}");
         assert_eq!(run.count("PUT /proxies/p1"), 2, "{context}");
         if applied {
             assert!(run.result.errors.is_empty(), "{context}: {:?}", run.result);

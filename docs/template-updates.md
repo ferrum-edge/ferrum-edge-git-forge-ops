@@ -11,6 +11,11 @@ That is deliberate: your repository runs code you can read and review. It also
 means an upstream security or correctness fix reaches you only when you adopt
 it. This page shows how, using `.github/scripts/template_update.py`.
 
+**From `v1.5.0` or older to `v1.6.0` or later, update in two pull requests.** Your
+old checker refuses the new `validate-pr.yml`. Read
+[When the supply-chain check refuses the update](#when-the-supply-chain-check-refuses-the-update)
+first.
+
 ## The model
 
 The tool keeps one recorded baseline and does a three-way comparison:
@@ -397,10 +402,10 @@ names the remedy.
 `check_supply_chain.py` on your `main`, not with the one in the pull request.
 The checker pins the exact text of some jobs. When upstream changed such a job,
 your old checker refuses the new text, and the update stays red whatever you do
-in it. Updating from `v1.2.0` or older to `v1.4.0` or later is such a case, and
-so is updating from `v1.5.0` or older to a release after `v1.5.0`: the check
-names `validate-pr.yml`. Updating from `v1.4.0` to `v1.5.0` is not: the checker
-and the workflows are the same in both.
+in it. Updating from `v1.5.0` or older to `v1.6.0` or later is such a case, and
+so is updating from `v1.2.0` or older to `v1.4.0` or later: the check names
+`validate-pr.yml`. Updating from `v1.4.0` to `v1.5.0` is not: the checker and the
+workflows are the same in both.
 
 Do not merge past the red check. Update in two pull requests, with the tag of
 the release you adopt in place of `<tag>`:
@@ -430,6 +435,15 @@ the release you adopt in place of `<tag>`:
 Merge both soon after each other. From `v1.2.0` or older, the check refuses
 every other pull request between them, because `main` still has the old
 workflows.
+
+### Agent launchers stop on changed agent configuration
+
+Since `v1.6.0`, the agent launchers under `.agents/skills/` and `.claude/skills/`
+exit `2` when a worktree adds or changes agent configuration, such as `.agents/`
+or `.claude/`. An update branch does that itself. Run `git fetch origin` first,
+so that the launcher compares with the current default branch. Read the files
+that it lists, and pass `--allow-agent-config-changes` only when you wrote the
+branch or have fully reviewed it.
 
 ## Then merge it like any other change
 

@@ -947,6 +947,56 @@ fn assembly_leaves_a_stream_proxy_scheme_unset() {
     );
 }
 
+/// Ferrum Edge 1.6.0 stores `https` for a proxy with a `listen_path` and a
+/// `listen_port`, which only an HTTP-family proxy can have. Fields written with
+/// their default value change nothing.
+#[test]
+fn assembly_resolves_a_schemeless_proxy_with_a_path_and_a_port_to_https() {
+    use gitforgeops::config::schema::BackendScheme;
+
+    for extra in [
+        "",
+        "  frontend_tls: false\n  passthrough: false\n  stream_proxy_protocol: false\n  \
+         udp_idle_timeout_seconds: 60\n",
+    ] {
+        let config = assemble_gateway(vec![proxy_resource_from_yaml(&format!(
+            "kind: Proxy\nspec:\n  id: api\n  listen_path: /api\n  listen_port: 8443\n{extra}"
+        ))]);
+        assert_eq!(
+            config.proxies[0].backend_scheme,
+            Some(BackendScheme::Https),
+            "{extra}"
+        );
+    }
+}
+
+/// A field that only stream proxies use contradicts the `listen_path`. The
+/// gateway applies no default then and refuses the proxy, so assembly must not
+/// hide the missing scheme.
+#[test]
+fn assembly_leaves_the_scheme_unset_beside_a_stream_only_field() {
+    for field in [
+        "frontend_tls: true",
+        "passthrough: true",
+        "stream_proxy_protocol: true",
+        "backend_proxy_protocol: v2",
+        "stream_match: {arms: []}",
+        "tcp_idle_timeout_seconds: 300",
+        "udp_idle_timeout_seconds: 61",
+        "udp_max_response_amplification_factor: 8.0",
+    ] {
+        let with_port = |port: &str| {
+            assemble_gateway(vec![proxy_resource_from_yaml(&format!(
+                "kind: Proxy\nspec:\n  id: api\n  listen_path: /api\n{port}  {field}\n"
+            ))])
+            .proxies[0]
+                .backend_scheme
+        };
+        assert_eq!(with_port("  listen_port: 8443\n"), None, "{field}");
+        assert!(with_port("").is_some(), "{field} without a listen_port");
+    }
+}
+
 #[test]
 fn assembly_never_rewrites_an_explicit_scheme() {
     use gitforgeops::config::schema::BackendScheme;

@@ -272,8 +272,8 @@ fn the_guide_names_shipped_doctor_commands_and_local_tool_prerequisites() {
     assert!(guide.contains("gitforgeops doctor --scope all --env production"));
     assert!(guide.contains("README: Setup doctor"));
     assert!(guide.contains("FERRUM_EDGE_BINARY_PATH=/path/to/ferrum-edge"));
-    assert!(guide.contains("v1.5.0 binary"));
-    assert!(guide.contains("925a094ef952708621b977ccbba7d69d4add5b013b05709d480574b98e3c4f2a"));
+    assert!(guide.contains("v1.6.0 binary"));
+    assert!(guide.contains("9b005745ecfcb8ec7ef2dca8187e70b45df44a949f226397c1dd88451db41a17"));
     assert!(guide.contains("Install `age`"));
     assert!(guide.contains("install `python3`"));
     assert!(guide.contains("gitforgeops-required-static-validation"));
