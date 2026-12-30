@@ -707,7 +707,8 @@ fn restore_500_with_dirty_rollback_is_never_retried() {
 
     // A clean rollback is safer than an incomplete one, but a destructive
     // restore is still not generally idempotent. Only the gateway's explicit
-    // pre-commit connectivity marker permits replay.
+    // precommit refusals (`failure_class: connectivity` and the busy-namespace
+    // 503) permit replay.
     let clean = body(r#"{"error":"restore failed","rollback":"completed"}"#);
     assert_eq!(
         classify_retry(500, &clean, RequestKind::Restore),
@@ -791,6 +792,86 @@ fn restore_503_connectivity_is_retryable() {
         classify_retry(503, &gate, RequestKind::Restore),
         RetryDecision::Retry
     );
+}
+
+/// Ferrum Edge's refusal while another writer holds the namespace.
+const NAMESPACE_BUSY: &str =
+    r#"{"error":"Namespace mutation is temporarily unavailable; retry later"}"#;
+
+#[test]
+fn restore_refused_for_a_busy_namespace_is_retryable_and_not_ambiguous() {
+    // Edge answers a restore this way only before it deletes or replaces
+    // anything, without `failure_class`.
+    let busy = body(NAMESPACE_BUSY);
+    assert_eq!(
+        classify_retry(503, &busy, RequestKind::Restore),
+        RetryDecision::Retry
+    );
+    match map_api_error(503, NAMESPACE_BUSY, RequestKind::Restore) {
+        gitforgeops::error::Error::RestoreNamespaceBusy(message) => {
+            assert!(message.contains("nothing was written"), "{message}");
+        }
+        other => panic!("expected RestoreNamespaceBusy, got {other:?}"),
+    }
+
+    // Other requests keep their rules: a create is sent once.
+    assert_eq!(
+        classify_retry(503, &busy, RequestKind::NonIdempotentMutation),
+        RetryDecision::NoRetry
+    );
+    assert_eq!(
+        classify_retry(503, &busy, RequestKind::Mutation),
+        RetryDecision::Retry
+    );
+
+    // Only that exact answer proves that the restore never started.
+    for (status, raw) in [
+        (500, NAMESPACE_BUSY),
+        (502, NAMESPACE_BUSY),
+        (504, NAMESPACE_BUSY),
+        (503, r#"{"error":"Config admission unavailable"}"#),
+        (
+            503,
+            r#"{"error":"namespace mutation is temporarily unavailable; retry later"}"#,
+        ),
+        (
+            503,
+            r#"{"error":"Namespace mutation is temporarily unavailable; retry later."}"#,
+        ),
+        (
+            503,
+            r#"{"error":"Namespace mutation is temporarily unavailable; retry later","reason":"reload_timeout"}"#,
+        ),
+        (
+            503,
+            r#"{"error":"Namespace mutation is temporarily unavailable; retry later","restore_errors":["x"]}"#,
+        ),
+        (
+            503,
+            r#"{"error":"Namespace mutation is temporarily unavailable; retry later","restore_error_details":null}"#,
+        ),
+        (
+            503,
+            r#"{"error":"Namespace mutation is temporarily unavailable; retry later","failure_class":"data_integrity"}"#,
+        ),
+        (
+            503,
+            r#"{"error":"Namespace mutation is temporarily unavailable; retry later","detail":null}"#,
+        ),
+    ] {
+        assert_eq!(
+            classify_retry(status, &body(raw), RequestKind::Restore),
+            RetryDecision::NoRetry,
+            "{status} {raw}"
+        );
+        assert!(
+            matches!(
+                map_api_error(status, raw, RequestKind::Restore),
+                gitforgeops::error::Error::AmbiguousMutation(_)
+            ),
+            "{status} {raw}"
+        );
+    }
 }
 
 /// Ferrum Edge's admin write gate while its config database is unavailable.
@@ -891,6 +972,37 @@ fn edge_database_unavailable_refusal_is_replayed_and_stops_every_mutation_kind()
     ));
 }
 
+/// Read one request, headers and body.
+fn read_whole_request(stream: &mut std::net::TcpStream) {
+    let mut bytes = Vec::new();
+    let mut byte = [0_u8];
+    while !bytes.ends_with(b"\r\n\r\n") {
+        stream.read_exact(&mut byte).unwrap();
+        bytes.push(byte[0]);
+    }
+    let length = String::from_utf8_lossy(&bytes)
+        .lines()
+        .find_map(|line| {
+            line.to_ascii_lowercase()
+                .strip_prefix("content-length: ")
+                .and_then(|length| length.parse::<usize>().ok())
+        })
+        .unwrap_or(0);
+    let mut request_body = vec![0_u8; length];
+    stream.read_exact(&mut request_body).unwrap();
+}
+
+fn answer_with_immediate_retry(stream: &mut std::net::TcpStream, status: u16, body: &[u8]) {
+    write!(
+        stream,
+        "HTTP/1.1 {status} STUB\r\ncontent-type: application/json\r\nconnection: close\r\n\
+         retry-after: 0\r\ncontent-length: {}\r\n\r\n",
+        body.len()
+    )
+    .unwrap();
+    stream.write_all(body).unwrap();
+}
+
 /// Answer exactly one request, then stop listening before replying, so every
 /// later attempt fails to connect and sends nothing.
 fn serve_one_then_refuse(status: u16, body: &'static [u8]) -> String {
@@ -898,33 +1010,65 @@ fn serve_one_then_refuse(status: u16, body: &'static [u8]) -> String {
     let addr = listener.local_addr().unwrap();
     std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        let mut bytes = Vec::new();
-        let mut byte = [0_u8];
-        while !bytes.ends_with(b"\r\n\r\n") {
-            stream.read_exact(&mut byte).unwrap();
-            bytes.push(byte[0]);
-        }
-        let length = String::from_utf8_lossy(&bytes)
-            .lines()
-            .find_map(|line| {
-                line.to_ascii_lowercase()
-                    .strip_prefix("content-length: ")
-                    .and_then(|length| length.parse::<usize>().ok())
-            })
-            .unwrap_or(0);
-        let mut request_body = vec![0_u8; length];
-        stream.read_exact(&mut request_body).unwrap();
+        read_whole_request(&mut stream);
         drop(listener);
-        write!(
-            stream,
-            "HTTP/1.1 {status} STUB\r\ncontent-type: application/json\r\nconnection: close\r\n\
-             retry-after: 0\r\ncontent-length: {}\r\n\r\n",
-            body.len()
-        )
-        .unwrap();
-        stream.write_all(body).unwrap();
+        answer_with_immediate_retry(&mut stream, status, body);
     });
     format!("http://{addr}")
+}
+
+/// Answer the first request, then read the second and close the connection
+/// without an answer.
+fn serve_one_then_hang_up(status: u16, body: &'static [u8]) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        read_whole_request(&mut stream);
+        answer_with_immediate_retry(&mut stream, status, body);
+        let (mut stream, _) = listener.accept().unwrap();
+        read_whole_request(&mut stream);
+    });
+    format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn a_restore_refused_for_a_busy_namespace_stays_refused_only_while_nothing_is_sent() {
+    async fn restore(url: String) -> gitforgeops::error::Error {
+        let mut env = base_env();
+        env.gateway_url = Some(url);
+        env.gateway_request_timeout_secs = 5;
+        env.gateway_max_retries = 2;
+        let client = AdminClient::new_scoped(&env, TEST_NAMESPACES).unwrap();
+        client
+            .post_restore(
+                &GatewayConfig::default(),
+                "team-alpha",
+                &super::conditional_fixtures::planned_extras(
+                    &GatewayConfig::default(),
+                    "team-alpha",
+                    BackupExtras::default(),
+                ),
+                false,
+            )
+            .await
+            .unwrap_err()
+    }
+
+    // Retries that cannot connect send nothing, so the refusal still stands.
+    match restore(serve_one_then_refuse(503, NAMESPACE_BUSY.as_bytes())).await {
+        gitforgeops::error::Error::RestoreNamespaceBusy(message) => {
+            assert!(message.contains("nothing was written"), "{message}");
+        }
+        other => panic!("expected RestoreNamespaceBusy, got {other:?}"),
+    }
+
+    // A retry that was sent and got no answer may have replaced the namespace.
+    let error = restore(serve_one_then_hang_up(503, NAMESPACE_BUSY.as_bytes())).await;
+    assert!(
+        matches!(error, gitforgeops::error::Error::AmbiguousMutation(_)),
+        "{error:?}"
+    );
 }
 
 #[tokio::test]

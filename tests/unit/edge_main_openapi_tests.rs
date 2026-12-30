@@ -21,8 +21,9 @@
 //! * GitForgeOps' copy of an Edge envelope no longer matches the spec: the
 //!   `GET /backup` sections both backup decodes accept, the `POST /restore`
 //!   body, success seal, response fields and `rollback` / `failure_class`
-//!   values, and the `GET /config/export` envelope with its closed Consumer
-//!   credential projection.
+//!   values, the `error` text for a busy namespace, and the
+//!   `GET /config/export` envelope with its closed Consumer credential
+//!   projection.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -375,8 +376,9 @@ fn edge_main_openapi_declares_every_field_gitforgeops_emits() {
 /// Reviewed against Edge v0.9.21 and Edge `main` at
 /// `27fbab8a2906801ebc3f8155ce850e37f8427e60` (1.0.0): the 400 `validation_errors`,
 /// the 501 `detail` / `rollback` and the 503 `applied` / `reason` / `rollback`
-/// that `main` adds keep a refused restore refused (no retry; a 503 carrying
-/// anything beside `failure_class: connectivity` is never replayed). Edge
+/// that `main` adds keep a refused restore refused (no retry; only a 503 with
+/// `failure_class: connectivity`, or with the busy-namespace `error` text, and no
+/// other field is replayed). Edge
 /// `main` at `aa22c6a8d80df3666e980df727474964fa7a12f7` (#7912) declares
 /// `failure_class` on the shared `Error` schema, so the 401, 403, 408, 412,
 /// 413 and 507 restore responses document it too. Edge sets it only on the
@@ -511,6 +513,7 @@ const RESTORE_RESPONSE_FIELDS_RELIED_ON: &[(&str, &str)] = &[
     ("409", "api_specs_at_risk"),
     ("500", "failure_class"),
     ("500", "rollback"),
+    ("503", "error"),
     ("503", "failure_class"),
 ];
 
@@ -914,7 +917,7 @@ fn edge_main_openapi_matches_the_backup_restore_and_export_copies() {
         HIDDEN_CREDENTIALS_FIELD, SECTIONS,
     };
     use gitforgeops::http_client::conditional::{CONDITIONAL_BACKUP_FIELDS, RESTORE_SEAL_SECTIONS};
-    use gitforgeops::http_client::BACKUP_TOP_LEVEL_FIELDS;
+    use gitforgeops::http_client::{BACKUP_TOP_LEVEL_FIELDS, BUSY_NAMESPACE_ERROR};
 
     let Some(spec) = edge_main_openapi() else {
         return;
@@ -1098,6 +1101,16 @@ fn edge_main_openapi_matches_the_backup_restore_and_export_copies() {
                  documents"
             ));
         }
+    }
+    // The `error` text that lets a refused restore be sent again.
+    let busy = spec
+        .pointer("/components/responses/NamespaceAdmissionUnavailable/content/application~1json/example/error")
+        .and_then(Value::as_str);
+    if busy != Some(BUSY_NAMESPACE_ERROR) {
+        problems.push(format!(
+            "responses.NamespaceAdmissionUnavailable: Edge documents the error {busy:?}, but \
+             GitForgeOps recognizes a busy namespace by {BUSY_NAMESPACE_ERROR:?}"
+        ));
     }
 
     // `GET /config/export` and its closed Consumer projection, resolved from `paths`.

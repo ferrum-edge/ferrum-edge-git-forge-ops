@@ -37,6 +37,16 @@ the old checker refuses the new `validate-pr.yml`.
 
 ### Fixed
 
+- `apply` with `full_replace` retries a restore that Ferrum Edge refuses because
+  another writer holds the namespace, with `503` and
+  `{"error":"Namespace mutation is temporarily unavailable; retry later"}`. Edge
+  versions after 1.5.0 always answer this way, older ones only in some cases. The
+  run used to stop with an ambiguous outcome, but Edge sends this answer only
+  before it changes anything. If every attempt is refused, the namespace fails
+  with "nothing was written" and other namespaces continue. Edge can wait 120
+  seconds or longer for another writer before it answers. With the default
+  `FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS` of 60 the request usually ends first and
+  the outcome stays ambiguous; set it well above 120 to get Edge's answer.
 - The bundled workflows pass `FERRUM_ALLOW_UNKNOWN_FIELDS`,
   `FERRUM_GATEWAY_CONNECT_TIMEOUT_SECS`, `FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS`,
   `FERRUM_GATEWAY_MAX_RETRIES`, `FERRUM_GITHUB_CONNECT_TIMEOUT_SECS` and

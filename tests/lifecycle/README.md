@@ -248,6 +248,7 @@ The static half of the same check compares each copy with Edge's
 `openapi.yaml` (`tests/unit/edge_main_openapi_tests.rs`): the
 `BackupResponse`, `RestoreRequest` and `RestoreResponse` fields, every
 `POST /restore` response field and `rollback` / `failure_class` value, the
+`error` text for a busy namespace, the
 `GET /config/export` envelope and its credential projection. Edge Main Drift
 runs it against Edge `main`'s spec, and `lifecycle.yml` against the pinned
 release's.

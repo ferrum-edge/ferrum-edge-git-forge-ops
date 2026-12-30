@@ -305,6 +305,10 @@ fn untrusted_error_variants_cannot_emit_a_workflow_command() {
         Error::RestoreDataIntegrity(bad.clone()),
     );
     check(
+        "RestoreNamespaceBusy",
+        Error::RestoreNamespaceBusy(bad.clone()),
+    );
+    check(
         "UnsupportedBackupSections",
         Error::UnsupportedBackupSections(bad.clone()),
     );

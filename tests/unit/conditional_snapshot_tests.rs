@@ -1465,41 +1465,96 @@ async fn malformed_batch_envelopes_never_authorize_success_fallback_or_replay() 
 
 #[tokio::test]
 async fn restore_retries_only_proven_precommit_failure_with_the_exact_original_body_and_token() {
-    for refusal in [412, 501, 503, 200] {
-        let (client, requests) = gateway(move |request, position| {
-            if position == 0 {
-                (
-                    503,
-                    json!({"failure_class": "connectivity"}).to_string(),
-                    vec![("Retry-After".to_string(), "0".to_string())],
-                )
-            } else if refusal == 200 {
-                (200, restore_seal(request), vec![])
-            } else {
-                (refusal, json!({"error": SECRET}).to_string(), vec![])
+    for first in [
+        json!({"failure_class": "connectivity"}),
+        // Another writer holds the namespace.
+        json!({"error": NAMESPACE_BUSY}),
+    ] {
+        for refusal in [412, 501, 503, 200] {
+            let first = first.to_string();
+            let (client, requests) = gateway(move |request, position| {
+                if position == 0 {
+                    (
+                        503,
+                        first.clone(),
+                        vec![("Retry-After".to_string(), "0".to_string())],
+                    )
+                } else if refusal == 200 {
+                    (200, restore_seal(request), vec![])
+                } else {
+                    (refusal, json!({"error": SECRET}).to_string(), vec![])
+                }
+            });
+            let extras = planned_extras(&GatewayConfig::default(), NS, BackupExtras::default());
+            let result = client
+                .post_restore(&GatewayConfig::default(), NS, &extras, true)
+                .await;
+            assert_eq!(result.is_ok(), refusal == 200);
+            let seen = requests.lock().unwrap();
+            assert_eq!(seen.len(), 2);
+            assert_eq!(
+                seen[0].split_once("\r\n\r\n").unwrap().1,
+                seen[1].split_once("\r\n\r\n").unwrap().1,
+            );
+            assert!(seen
+                .iter()
+                .all(|request| request.contains(&format!("if-match: {NS_TAG}\r\n"))));
+            assert!(seen
+                .iter()
+                .all(|request| request.starts_with("POST /restore")));
+            if let Err(error) = result {
+                assert!(!format!("{error:?} {error}").contains(SECRET));
             }
-        });
-        let extras = planned_extras(&GatewayConfig::default(), NS, BackupExtras::default());
-        let result = client
-            .post_restore(&GatewayConfig::default(), NS, &extras, true)
-            .await;
-        assert_eq!(result.is_ok(), refusal == 200);
-        let seen = requests.lock().unwrap();
-        assert_eq!(seen.len(), 2);
-        assert_eq!(
-            seen[0].split_once("\r\n\r\n").unwrap().1,
-            seen[1].split_once("\r\n\r\n").unwrap().1,
-        );
-        assert!(seen
-            .iter()
-            .all(|request| request.contains(&format!("if-match: {NS_TAG}\r\n"))));
-        assert!(seen
-            .iter()
-            .all(|request| request.starts_with("POST /restore")));
-        if let Err(error) = result {
-            assert!(!format!("{error:?} {error}").contains(SECRET));
         }
     }
+}
+
+/// Edge's `error` text while another writer holds the namespace.
+const NAMESPACE_BUSY: &str = "Namespace mutation is temporarily unavailable; retry later";
+
+#[tokio::test]
+async fn a_restore_refused_for_a_busy_namespace_every_time_says_nothing_was_written() {
+    let (client, requests) = gateway(|_, _| {
+        (
+            503,
+            json!({"error": NAMESPACE_BUSY}).to_string(),
+            vec![("Retry-After".to_string(), "0".to_string())],
+        )
+    });
+    let extras = planned_extras(&GatewayConfig::default(), NS, BackupExtras::default());
+    let error = client
+        .post_restore(&GatewayConfig::default(), NS, &extras, false)
+        .await
+        .unwrap_err();
+    assert_eq!(requests.lock().unwrap().len(), 2);
+    let advice = match &error {
+        gitforgeops::error::Error::RestoreNamespaceBusy(message) => message.clone(),
+        other => panic!("expected RestoreNamespaceBusy, got {other:?}"),
+    };
+    assert!(advice.contains("nothing was written"), "{advice}");
+    assert!(advice.contains("response details withheld"), "{advice}");
+    assert!(!advice.contains(NAMESPACE_BUSY), "{advice}");
+
+    // GitForgeOps' own words in a contradictory answer prove nothing.
+    let own_words = advice
+        .strip_prefix("response details withheld; ")
+        .unwrap()
+        .to_string();
+    let (client, requests) = gateway(move |_, _| {
+        (
+            503,
+            json!({"error": own_words, "failure_class": "connectivity", "applied": true})
+                .to_string(),
+            vec![],
+        )
+    });
+    let error = client
+        .post_restore(&GatewayConfig::default(), NS, &extras, false)
+        .await
+        .unwrap_err();
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    let rendered = format!("{error:?} {error}");
+    assert!(!rendered.contains("nothing was written"), "{rendered}");
 }
 
 #[tokio::test]
@@ -1572,10 +1627,11 @@ async fn restore_uncertain_admission_fence_and_bad_seal_responses_are_never_repl
 
 #[tokio::test]
 async fn restore_refusals_keep_the_tools_own_remedy_and_withhold_the_gateways_text() {
-    // #689: every restore error is withheld, but the five failures with a
-    // known next step keep GitForgeOps' fixed remedy. Nothing the gateway
-    // sent (its message, the at-risk spec names, the rollback details) is
-    // shown, and none of them is replayed.
+    // #689: every restore error is withheld, but the failures with a known
+    // next step keep GitForgeOps' fixed remedy. Nothing the gateway sent (its
+    // message, the at-risk spec names, the rollback details) is shown, and none
+    // of these five is replayed. The sixth, a busy namespace, is replayed; see
+    // `a_restore_refused_for_a_busy_namespace_every_time_says_nothing_was_written`.
     let cases: [(u16, Value, &str); 5] = [
         (
             400,

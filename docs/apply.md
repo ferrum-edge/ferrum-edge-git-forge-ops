@@ -81,7 +81,23 @@ Retried:
   below), with no verification read and no ambiguous-mutation stop. A `PUT` or
   `DELETE` whose earlier attempt got another retryable answer (a `502`, say)
   may have been applied by it, so it stays a per-resource error. A
-  `/restore` reports a per-namespace error and other namespaces continue.
+  `/restore` reports a per-namespace error and other namespaces continue;
+- HTTP 503 on `/restore` when Edge cannot get exclusive access to the namespace:
+  the body is
+  `{"error":"Namespace mutation is temporarily unavailable; retry later"}` with
+  no other field. Edge sends it only before the restore changes anything, so the
+  identical prepared body and namespace token are sent again. If every attempt is
+  refused, the namespace fails as `RestoreNamespaceBusy` with "nothing was
+  written", and other namespaces continue. Usually another write is running. An
+  earlier operation with an unknown outcome can also leave the namespace locked;
+  that needs the recovery described in Edge's `docs/admin_backup_restore.md`.
+
+  Edge waits for another writer before it answers: first for writes in its own
+  process, without a limit, then up to 120 seconds for the namespace's lease in
+  the database. With the default `FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS` of `60`,
+  the request usually times out first, which proves nothing: the run stops as
+  `AmbiguousMutation` and the restore is not sent again. To get Edge's answer,
+  set the timeout well above 120 seconds, for example `180`.
 
 Never retried:
 
@@ -116,7 +132,7 @@ Never retried:
   replay, pruning or ledger completion is authorized. Create and batch recovery
   may establish success through authoritative readback and conditional ownership
   assertions; rotation records completion only after confirmed live publication.
-- **`/restore` failures** other than the connectivity case. A 500 with
+- **`/restore` failures** other than the two 503 answers above. A 500 with
   `rollback: incomplete` or `unknown_outcome` is `RestoreNeedsManualRecovery`
   and says not to re-run apply. A 500 with `failure_class: data_integrity` and
   no `rollback` is `RestoreDataIntegrity`: the gateway aborted before deleting
