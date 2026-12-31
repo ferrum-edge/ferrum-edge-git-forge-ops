@@ -454,7 +454,7 @@ impl<'a> EnabledPlugins<'a> {
 /// Can only `backend_scheme` tell which family this proxy belongs to?
 ///
 /// Mirrors `Proxy::needs_explicit_scheme()` in ferrum-edge
-/// (`src/config/types.rs`, Ferrum Edge v1.6.0). Both families may set a
+/// (`src/config/types.rs`, Ferrum Edge v1.7.0). Both families may set a
 /// `listen_port`, and only HTTP-family proxies a `listen_path`, so a port
 /// without a path could be either. A field that only stream proxies use
 /// contradicts the path. The gateway applies no default to such a proxy and
@@ -912,7 +912,7 @@ const SOAP_IDENTITY_CHECKS: &[&str] = &["username_token", "x509_signature", "sam
 ///
 /// `soap_ws_security` with none of its identity checks enabled only validates
 /// the message timestamp and media type. The gateway then keeps it out of the
-/// authentication phase (Ferrum Edge v1.6.0,
+/// authentication phase (Ferrum Edge v1.7.0,
 /// `src/plugins/soap_ws_security.rs` `is_auth_plugin()`), so it identifies
 /// nobody.
 fn checks_a_credential(plugin: &PluginConfig) -> bool {
@@ -925,7 +925,7 @@ fn checks_a_credential(plugin: &PluginConfig) -> bool {
 /// The setting that makes a built-in authenticator let a request through
 /// without an identity, or `None` when it refuses every such request.
 ///
-/// Read against each authenticator's options in Ferrum Edge v1.6.0:
+/// Read against each authenticator's options in Ferrum Edge v1.7.0:
 ///
 /// * `jwks_auth` with `allow_missing_token: true` forwards a request that
 ///   carries no token when no other authenticator applies to it
@@ -1199,7 +1199,7 @@ pub struct GuardrailSetting {
 }
 
 /// The built-in `ai_semantic_firewall` rule packs, with whether each inspects
-/// requests and responses (Ferrum Edge v1.6.0,
+/// requests and responses (Ferrum Edge v1.7.0,
 /// `src/plugins/ai_semantic_firewall.rs` `build_builtin_rules`).
 const FIREWALL_BUILTIN_PACKS: &[(&str, bool, bool)] = &[
     ("prompt_injection", true, false),
@@ -1213,7 +1213,7 @@ const FIREWALL_BUILTIN_PACKS: &[(&str, bool, bool)] = &[
 
 /// Does any active `ai_semantic_firewall` rule reject what it matches?
 ///
-/// Mirrors Ferrum Edge v1.6.0 (`src/plugins/ai_semantic_firewall.rs`). The
+/// Mirrors Ferrum Edge v1.7.0 (`src/plugins/ai_semantic_firewall.rs`). The
 /// built-in packs all run when `builtins` is omitted, otherwise only the ones
 /// it enables, and always take `default_action` (`reject` unless set).
 /// `deny_topics` and `custom_rules` entries inherit it unless they set

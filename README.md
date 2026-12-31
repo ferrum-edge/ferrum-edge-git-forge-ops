@@ -47,7 +47,7 @@ repository shape.
 
 ## Development status
 
-Release baseline: [v1.6.0](release/README.md). Published releases live on
+Release baseline: [v1.7.0](release/README.md). Published releases live on
 [GitHub Releases](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases):
 
 - Each published GitHub Release is created automatically by `release.yml` on
@@ -460,7 +460,7 @@ fragments are covered in [Writing resources](docs/resources.md).
 shared vocabularies, JSON schemas and fixtures. GitForgeOps consumes its plugin catalog,
 plugin-config sensitivity vocabulary, `provisioned-by` vocabulary and resource fixtures, and
 publishes its `gitforgeops-resource` schema.
-These files are pinned to `contracts-edge-1.6.0` in
+These files are pinned to `contracts-edge-1.7.0` in
 [`contracts/ferrum-contracts/PIN`](contracts/ferrum-contracts/PIN) and vendored under
 `contracts/ferrum-contracts/`.
 See the [contracts guide](docs/contracts.md) for the pin and conformance checks.
@@ -1231,7 +1231,7 @@ or when the dated assessment of the image's Git is due
 
 | Trigger | Tags |
 |---|---|
-| tag `v1.6.0` | `:1.6.0`, `:1.6`, `:v1.6.0`, `:latest` |
+| tag `v1.7.0` | `:1.7.0`, `:1.7`, `:v1.7.0`, `:latest` |
 
 `:latest` comes from `docker/metadata-action`'s default for a release tag.
 There is no `:main` image: publication runs only on `v*` tags after verifying
@@ -1351,19 +1351,59 @@ Moving the pin is one reviewed change: append the new line, then set
 gateway stage and the contracts pin to the new release
 (`check_release_baseline.py` refuses a partial move).
 
-**Edge 1.6.0 upgrade notes (from Edge 1.5.0).** GitForgeOps v1.6.0 pins Ferrum
-Edge v1.6.0. A template copy from v1.5.0 or older moves to it in two pull
+**Edge 1.7.0 upgrade notes (from Edge 1.6.0).** GitForgeOps v1.7.0 pins Ferrum
+Edge v1.7.0. A template copy from v1.6.0 or older moves to it in two pull
 requests: see
-[When the supply-chain check refuses the update](docs/template-updates.md#when-the-supply-chain-check-refuses-the-update).
-Edge 1.6.0 adds no setting and no database migration, but it refuses settings
-that 1.5.0 accepted and ignored or could not enforce. A repository that validates
-with 1.5.0 can therefore fail with 1.6.0:
+[When the dependency audit refuses the update](docs/template-updates.md#when-the-dependency-audit-refuses-the-update).
+Edge 1.7.0 adds no setting and no database migration. A repository that validates
+with 1.6.0 also validates with 1.7.0. Only AI plugins change:
+
+- **Security fix.** In 1.6.0 and older, one AI request can use up the memory of the
+  gateway when its route has `ai_semantic_cache`, or `ai_semantic_firewall` with
+  request inspection. Upgrade soon if you use one of them. The
+  [advisory](https://github.com/ferrum-edge/ferrum-edge/security/advisories/GHSA-7qw3-mh9h-85g8)
+  has the details and a workaround.
+- **Your rules can match more.** `ai_response_guard`, `ai_semantic_firewall`,
+  `ai_prompt_shield` and `ai_request_guard` now read the sources that an answer
+  cites, and the input and results of tools that Google runs. A match there is
+  refused, redacted or reported like one in other text. `gitforgeops validate` and
+  `ferrum-edge validate` cannot see this, because it depends on the traffic. Try
+  your rules in a test environment first.
+- **`ai_semantic_firewall` sends this text to its embedding provider,** also with
+  `mode: dry_run`. Check that the provider may receive it.
+- **`ai_tool_governor` with `mode: enforce`** now also governs custom tool calls of
+  the OpenAI Responses API. With `default_action: deny` (the default), a call
+  without a key is refused. Add a key for each custom tool under its name; the key
+  `custom` is not enough.
+- **Length limits count more.** `max_completion_length` of `ai_response_guard`
+  counts the cited parts of a Bedrock answer, and `max_prompt_characters` of
+  `ai_request_guard` counts more of an earlier answer that a client sends back.
+- **Own list in `extraction.response_json_paths`:** add
+  `$.candidates[*].groundingMetadata` to let `ai_semantic_firewall` read the sources
+  of Gemini answers. Merge that only after the gateway runs 1.7.0, because 1.6.0
+  refuses the path.
+- **Upgrade in one window.** The build identity is now `1.7.0+configsync.r12`,
+  and CP and DP must match it exactly: upgrade every CP and then every DP. Upgrade
+  native mesh nodes in that window too, because 1.7.0 refuses a mesh peer of
+  another minor version. Run the same 1.7.0 build on every CP and DP gateway in a
+  test or acceptance setup.
+- **Going back to 1.6.0** needs no database change. Remove
+  `$.candidates[*].groundingMetadata` from your own lists first.
+- Rebuild custom plugins and test them with 1.7.0.
+
+See the
+[v1.7.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/upgrade_guide.md#upgrading-to-170)
+for the full list and the steps.
+
+**Coming from Edge 1.5.0 or older,** also check what Edge 1.6.0 changed. It refuses
+settings that 1.5.0 accepted and ignored or could not enforce, and so does 1.7.0. A
+repository that validates with 1.5.0 can therefore fail with 1.7.0:
 
 - **Check before you upgrade the gateway.** Run `gitforgeops validate` with the
-  1.6.0 binary, for every environment. Also run `ferrum-edge validate --backup`
+  1.7.0 binary, for every environment. Also run `ferrum-edge validate --backup`
   with it on a `GET /backup` export of every namespace: that covers the rows that
-  your repository does not declare. Correct what they refuse while 1.5.0 still
-  runs.
+  your repository does not declare. Correct what they refuse while the old gateway
+  still runs.
 - **Mesh documents and `mesh_authz`:** identity patterns with `?`, `[` or `]`,
   and method, path and port patterns that Edge cannot match, are refused. A node
   cannot start on such a document. Other values match more than before: a wildcard
@@ -1383,35 +1423,29 @@ with 1.5.0 can therefore fail with 1.6.0:
 - **Requests that no check finds:** AI plugins refuse more parameters, and a
   gRPC-Web request with an `x-forwarded-*` trailer is refused. The upgrade guide
   lists them.
-- **Upgrade in one window.** The build identity is now `1.6.0+configsync.r12`,
-  and CP and DP must match it exactly: upgrade every CP and then every DP. Upgrade
-  native mesh nodes in that window too, because 1.6.0 refuses a mesh peer of
-  another minor version. Run the same 1.6.0 build on every CP and DP gateway in a
-  test or acceptance setup.
 - **Update the copy soon after the gateway.** GitForgeOps v1.5.0 and older do not
-  retry a restore that Edge 1.6.0 refuses for a busy namespace. With
+  retry a restore that Edge 1.6.0 and later refuse for a busy namespace. With
   `FERRUM_GATEWAY_REQUEST_TIMEOUT_SECS` above 120 they stop with an ambiguous
   outcome, although nothing was written. See [Retries](docs/apply.md#retries).
-- **Going back to 1.5.0** needs no database change.
-- Rebuild custom plugins and test them with 1.6.0.
+- **Going back to 1.5.0** needs no database change either.
 
-Edge 1.6.0 stores `https` for a proxy with `listen_path` and `listen_port` but no
-`backend_scheme`; 1.5.0 refuses it. Merge such a proxy only after the gateway runs
-1.6.0. With a field that only stream proxies use, such as `frontend_tls: true`, the
-scheme is still required
-([Proxy backend scheme](docs/resources.md#proxy-backend-scheme)). Edge 1.6.0
-also keeps a `proxy_group` config that no proxy lists yet; older releases delete it
-with the next proxy write
+Edge 1.6.0 and later store `https` for a proxy with `listen_path` and `listen_port`
+but no `backend_scheme`; 1.5.0 refuses it. Merge such a proxy only after the gateway
+runs 1.7.0. With a field that only stream proxies use, such as `frontend_tls: true`,
+the scheme is still required
+([Proxy backend scheme](docs/resources.md#proxy-backend-scheme)). Edge 1.6.0 and
+later also keep a `proxy_group` config that no proxy lists yet; older releases delete
+it with the next proxy write
 ([Sharing a namespace](docs/ownership.md#sharing-a-namespace-with-other-tools)).
 See the
-[v1.6.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-160)
-for the full list and the steps.
+[v1.6.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/upgrade_guide.md#upgrading-to-160)
+for the full list.
 
-**Coming from Edge 1.4.0 or older,** the first 1.6.0 gateway also applies the
+**Coming from Edge 1.4.0 or older,** the first 1.7.0 gateway also applies the
 database migration of 1.5.0:
 
 - **Back up the database first,** with the tools of your database, and test
-  that you can restore it. The first 1.6.0 gateway in `database` or `cp` mode adds
+  that you can restore it. The first 1.7.0 gateway in `database` or `cp` mode adds
   one index to `config_changes` when it starts (SQL migration `V002`, MongoDB
   index plan version 2). The frozen `V001` core schema stays. File-mode gateways
   and data planes have no database.
@@ -1419,13 +1453,13 @@ database migration of 1.5.0:
   the migrated database. Restoring the backup loses every change made after it,
   so run no `apply` or `rotate` between the backup and the end of the upgrade.
 - **On PostgreSQL with many namespaces or a slow disk,** apply the migration
-  before you start the new gateways: run the 1.6.0 binary once with
+  before you start the new gateways: run the 1.7.0 binary once with
   `FERRUM_MODE=migrate` and `FERRUM_MIGRATE_ACTION=up`. At gateway startup,
   `FERRUM_DB_POOL_STATEMENT_TIMEOUT_SECONDS` (default 30) also limits the index
   build, and startup fails when the build takes longer.
 
 See the
-[v1.5.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-150)
+[v1.5.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/upgrade_guide.md#upgrading-to-150)
 for the full steps.
 
 **Coming from Edge 1.3.0 or older,** also check what Edge 1.2.1, 1.3.0 and 1.4.0
@@ -1461,9 +1495,9 @@ same migration. These changes can affect a repository or its gateway:
 Edge 1.3.0 adds two plugin settings, `cache_verified_tokens` of `jwks_auth` and
 `redis_local_copy_max_bytes` of `ai_semantic_cache`. Plugin `config` is passed
 through as written, so GitForgeOps needs no change for them. Edge 1.2.x refuses
-both, so merge them only after the gateway runs 1.6.0. See the
-[v1.4.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-140), [v1.3.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-130)
-and [v1.2.1](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-121)
+both, so merge them only after the gateway runs 1.7.0. See the
+[v1.4.0](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/upgrade_guide.md#upgrading-to-140), [v1.3.0](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/upgrade_guide.md#upgrading-to-130)
+and [v1.2.1](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/upgrade_guide.md#upgrading-to-121)
 upgrade guides for the full list.
 
 **Coming from Edge 1.1.x or older,** also check what Edge 1.2.0 changed:
@@ -1495,11 +1529,11 @@ Edge 1.1.x refuses these fields and `allow_id_tokens`, so merge them only after
 the gateway runs 1.2.0 or later.
 It also adds PagerDuty and Opsgenie channels to `proxy_alerts`; `import`
 brokers their `routing_key`, `api_key` and `api_url`. See the
-[v1.2.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-120)
+[v1.2.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/upgrade_guide.md#upgrading-to-120)
 for the full list, and, from 1.1.0 or 1.0.1, the
-[v1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-111)
+[v1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/upgrade_guide.md#upgrading-to-111)
 and
-[v1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-110)
+[v1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/upgrade_guide.md#upgrading-to-110)
 sections before rollout.
 
 **Edge 1.x upgrade notes (from 0.9.x gateways).** Since v1.0.1, GitForgeOps no
@@ -1507,10 +1541,10 @@ longer models the removed passive-health `gateway_error_codes` field, and
 verifies every nested Proxy/Upstream key it emits against the pinned Edge
 release's `openapi.yaml`. `split_external_local_origin_errors`, which 0.9.x
 stored without applying it, is back since 1.2.0 and takes effect there.
-An existing 0.9.x gateway goes straight to 1.6.0 through Edge's 1.0.0
-procedure, reading every `1.0.1` in it as `1.6.0`. When upgrading:
+An existing 0.9.x gateway goes straight to 1.7.0 through Edge's 1.0.0
+procedure, reading every `1.0.1` in it as `1.7.0`. When upgrading:
 
-- Run lifecycle jobs against a fresh 1.6.0 database, on every backend. The
+- Run lifecycle jobs against a fresh 1.7.0 database, on every backend. The
   bundled suite creates a throwaway SQLite file per run, but a gateway kept for
   acceptance (and any `LIFECYCLE_DB_URL`) must be rebuilt. On PostgreSQL, MySQL
   and SQLite, 1.x refuses a database created by a 0.9.x release on
@@ -1530,10 +1564,10 @@ procedure, reading every `1.0.1` in it as `1.6.0`. When upgrading:
   `FERRUM_NAMESPACE=<ns> ferrum-edge validate -m database --backup <file>`
   (or `-m cp` for a control plane), using the destination deployment's
   environment settings and target `FERRUM_NAMESPACE` (see Edge's
-  [backup and restore guide](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/admin_backup_restore.md#checking-a-backup-offline--ferrum-edge-validate---backup)).
-- Edge 1.6.0 speaks ConfigSync revision 12 (`1.6.0+configsync.r12`) and refuses
+  [backup and restore guide](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/admin_backup_restore.md#checking-a-backup-offline--ferrum-edge-validate---backup)).
+- Edge 1.7.0 speaks ConfigSync revision 12 (`1.7.0+configsync.r12`) and refuses
   any peer with another build identity, so CP and DP gateways in any test or
-  acceptance setup must run the same 1.6.0 build.
+  acceptance setup must run the same 1.7.0 build.
 
 `validator-pin-canary.yml` runs every weekday. When the pinned build no longer
 installs, the pinned binary rejects

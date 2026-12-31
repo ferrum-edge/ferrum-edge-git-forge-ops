@@ -2,21 +2,21 @@
   "schema_version": 1,
   "status": "pending",
   "gitforgeops": {
-    "version": "1.6.0",
-    "tag": "v1.6.0",
+    "version": "1.7.0",
+    "tag": "v1.7.0",
     "source_sha": null,
     "image_digest": null
   },
   "validator": {
-    "version": "v1.6.0",
+    "version": "v1.7.0",
     "asset": "ferrum-edge-linux-x86_64",
-    "sha256": "9b005745ecfcb8ec7ef2dca8187e70b45df44a949f226397c1dd88451db41a17"
+    "sha256": "8b655baea9fca4e5af35c5af99b531b91877fe395a27661454aa7a1ead8e1c13"
   },
   "tested_gateway": {
-    "version": "v1.6.0",
-    "binary_sha256": "9b005745ecfcb8ec7ef2dca8187e70b45df44a949f226397c1dd88451db41a17",
+    "version": "v1.7.0",
+    "binary_sha256": "8b655baea9fca4e5af35c5af99b531b91877fe395a27661454aa7a1ead8e1c13",
     "image": "docker.io/ferrumedge/ferrum-edge",
-    "image_digest": "sha256:ee8f41fba300e079d6955a0a88442904db18722513c74c68d3636b6e3099e076"
+    "image_digest": "sha256:e64576587891c0a674c8c998f2ad932443ecb86c7e76eb40bafa4fdc15c2da69"
   },
   "lifecycle": {
     "run_url": null

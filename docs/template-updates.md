@@ -11,8 +11,14 @@ That is deliberate: your repository runs code you can read and review. It also
 means an upstream security or correctness fix reaches you only when you adopt
 it. This page shows how, using `.github/scripts/template_update.py`.
 
-**From `v1.5.0` or older to `v1.6.0` or later, update in two pull requests.** Your
-old checker refuses the new `validate-pr.yml`. Read
+**From `v1.6.0` or older to `v1.7.0` or later, update in two pull requests.** Your
+old audit policy refuses the new `Cargo.lock`. Read
+[When the dependency audit refuses the update](#when-the-dependency-audit-refuses-the-update)
+first. From `v1.5.0` or older, your old checker refuses the update too, and the first
+pull request takes both files.
+
+**From `v1.5.0` or older to `v1.6.0`, update in two pull requests too.** Only your old
+checker refuses that update. Read
 [When the supply-chain check refuses the update](#when-the-supply-chain-check-refuses-the-update)
 first.
 
@@ -396,6 +402,48 @@ first. A `validate` failure tagged `validator-resource-labels` (an unknown
 `labels` field) means the validator predates resource labels; the message
 names the remedy.
 
+### When the dependency audit refuses the update
+
+The required check `security-cargo-audit` judges a pull request with the
+`.github/cargo-audit-policy.json` on your `main`, not with the one in the pull
+request. Up to `v1.6.0`, that policy has an exception for `curve25519-dalek` 4.1.3
+(RUSTSEC-2026-0620). `v1.7.0` has 4.1.4, which fixes the advisory. The exception is
+stale then, and the check refuses the update with
+`Stale cargo-audit exceptions (finding no longer present)`. So every update from
+`v1.6.0` or older to `v1.7.0` or later is such a case.
+
+Do not merge past the red check. Update in two pull requests, with the tag of
+the release you adopt in place of `<tag>`:
+
+1. Take only the new audit policy, on a branch of its own from an up-to-date
+   `main`:
+
+   ```bash
+   git switch main
+   git pull --ff-only
+   git switch -c chore/adopt-upstream-audit-policy
+   git fetch https://github.com/ferrum-edge/ferrum-edge-git-forge-ops.git <tag>
+   git checkout FETCH_HEAD -- .github/cargo-audit-policy.json
+   git commit -m 'Adopt the upstream audit policy'
+   ```
+
+   - **From `v1.5.0` or older,** also check out
+     `.github/scripts/check_supply_chain.py` before the commit. The next section
+     says why, and what differs from `v1.2.0` or older.
+   - **If you added exceptions of your own,** do not check out the policy. Remove
+     only its `RUSTSEC-2026-0620` entry, and run
+     `git add .github/cargo-audit-policy.json` before the commit. In step 2 the
+     updater then reports the file as a conflict; keep yours with
+     `--keep .github/cargo-audit-policy.json`.
+2. Merge it. Then create your update branch from the new `main`, or update an
+   existing one from it, and run `apply --to <tag>` as above. The updater sees that
+   the policy is already adopted. The rest now passes.
+
+Merge both soon after each other. Between them, `main` still has 4.1.3, now without
+an exception. So `security-cargo-audit` refuses every other pull request, and the
+`Security` run on `main` fails. 4.1.3 does not affect GitForgeOps: the flaw needs a
+build with a nightly toolchain, and the bundled workflows use a stable one.
+
 ### When the supply-chain check refuses the update
 
 `trusted-supply-chain-policy` judges a pull request with the
@@ -404,11 +452,12 @@ The checker pins the exact text of some jobs. When upstream changed such a job,
 your old checker refuses the new text, and the update stays red whatever you do
 in it. Updating from `v1.5.0` or older to `v1.6.0` or later is such a case, and
 so is updating from `v1.2.0` or older to `v1.4.0` or later: the check names
-`validate-pr.yml`. Updating from `v1.4.0` to `v1.5.0` is not: the checker and the
-workflows are the same in both.
+`validate-pr.yml`. Updating from `v1.4.0` to `v1.5.0`, or from `v1.6.0` to `v1.7.0`,
+is not: the checker and the workflows are the same in both.
 
 Do not merge past the red check. Update in two pull requests, with the tag of
-the release you adopt in place of `<tag>`:
+the release you adopt in place of `<tag>`. For `v1.7.0` or later, the first pull
+request also takes the new audit policy, as the section above says.
 
 1. Take only the new checker, on a branch of its own from an up-to-date `main`:
 
