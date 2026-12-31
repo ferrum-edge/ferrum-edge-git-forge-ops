@@ -4,7 +4,7 @@ GitForgeOps pins the shared Ferrum contracts release in
 [`contracts/ferrum-contracts/PIN`](../contracts/ferrum-contracts/PIN). The vendored plugin
 catalog, plugin-config sensitivity vocabulary, `provisioned-by` vocabulary, GitForgeOps
 resource-envelope fixtures, and the GitForgeOps-owned resource schema are byte-for-byte copies
-from `contracts-edge-1.6.0`. The contract test verifies every file's SHA-256, checks that the
+from `contracts-edge-1.7.0`. The contract test verifies every file's SHA-256, checks that the
 pinned Edge version maps to the contracts tag and appears in the validator checksum allowlist,
 compares plugin names and priorities plus retired and reserved names with the local catalog,
 compares every built-in plugin's sensitivity rules and `KAFKA_SAFE_PROPERTIES` with
@@ -16,7 +16,7 @@ invalid one with the strict production loader (`load_resources`, the same path `
 in [`release/baseline.json`](../release/baseline.json).
 
 The loader accepts only `kind` and `spec` (plus `id` on a MeshConfig) and refuses any other
-wrapper key. The `contracts-edge-1.6.0` envelope schema retains the closure introduced in
+wrapper key. The `contracts-edge-1.7.0` envelope schema retains the closure introduced in
 `contracts-edge-0.9.21`: it is closed (`additionalProperties: false`) and admits `id` only on
 a MeshConfig, resolving
 [ferrum-contracts#73](https://github.com/ferrum-edge/ferrum-contracts/issues/73). Three invalid
@@ -24,57 +24,60 @@ fixtures pin the closure (`proxy-unknown-wrapper-key`, `proxy-with-id`, `upstrea
 strict loader refuses each of them. The contract test fails on a re-pin to any release whose
 envelope is open again.
 
-The published [contracts-edge-1.6.0 release](https://github.com/ferrum-edge/ferrum-contracts/releases/tag/contracts-edge-1.6.0)
-is a signed annotated tag (`93ada44d275bd689083e06132b649b6a29be878a`) that resolves to commit
-`844e283df52724a5ca98255224d44b702e5bc9ac`. Its Edge vocabulary provenance identifies published
-Edge v1.6.0 at `2c97e5870c91b6bef1e553496b6722a6fdb5f832`; the plugin catalog
+The published [contracts-edge-1.7.0 release](https://github.com/ferrum-edge/ferrum-contracts/releases/tag/contracts-edge-1.7.0)
+is a signed annotated tag (`f452b5924887682f7b785e323c50ad77a67049a3`) that resolves to commit
+`bdc4689f733ce70b4fcd4c60344712774216f67e`. Its Edge vocabulary provenance identifies published
+Edge v1.7.0 at `4b510626b22ca87b3625f7d3db5a550a617899a8`; the plugin catalog
 pins that source's `openapi.yaml` SHA-256 to
-`9fc22497782a392b0f22697671780485f25dde34f599c8668f6de7aa0f826b40`.
+`866ca3b1bc55f23c66fda380393d06333cf0f3826022944eea4aeb750a712aa4`.
 
-The re-pin goes from `contracts-edge-1.5.0` to 1.6.0. It changes no schema major. In the
-vendored set:
+The re-pin goes from `contracts-edge-1.6.0` to 1.7.0. It changes no schema major and no
+vocabulary value. The schema files that this contracts release changes are not vendored here. In
+the vendored set:
 
 - `vocabularies/plugin-config-sensitivity.json` changes only its Edge provenance metadata. It
   holds 82 built-in plugins, 128 sensitivity rules and 32 `kafka_safe_producer_properties`, as
   before. `src/secrets/plugin_config.rs` declares the same rules, enforced by
   `local_plugin_config_sensitivity_matches_the_pinned_contract` in
   `tests/unit/contracts_tests.rs`.
-- `vocabularies/plugin-catalog.json` changes its Edge provenance, the `openapi.yaml` digest, a
-  note and the `active_phases` of two plugins: `rate_limiting` now also lists
-  `on_final_request_body`, and `ai_transcript_audit` lists `on_backend_path_resolved` and
-  `on_response_stream_selected`. The plugins ran these phases before. GitForgeOps does not mirror
-  the phases. Every plugin name, priority, retired and reserved name is unchanged, so the local
-  catalog does not move.
+- `vocabularies/plugin-catalog.json` changes its Edge provenance, the `openapi.yaml` digest and
+  a note. The note says that `ai_semantic_firewall` accepts one path more in
+  `extraction.response_json_paths`. GitForgeOps passes plugin `config` through as written, so it
+  needs no change for that. Every plugin name, priority, retired and reserved name is unchanged,
+  so the local catalog does not move.
 - `vocabularies/provisioned-by.json` changes only its Edge provenance metadata.
 - The resource envelope schema and its 14 fixtures are byte-identical.
 
 Operators should review the Edge
-[v1.6.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-160)
-before rollout. 1.6.0 adds no database migration, but refuses settings that 1.5.0 ignored or could
-not enforce. The ConfigSync build identity is `1.6.0+configsync.r12`, so CP and DP move together.
+[v1.7.0 upgrade guide](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/upgrade_guide.md#upgrading-to-170)
+before rollout. 1.7.0 adds no database migration and changes only AI plugins, which check more text
+of requests and answers. The ConfigSync build identity is `1.7.0+configsync.r12`, so CP and DP move
+together. From 1.5.0 or older, also read what
+[1.6.0](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/upgrade_guide.md#upgrading-to-160)
+changed: it refuses settings that 1.5.0 ignored or could not enforce.
 From 1.4.0 or older, back up the gateway database first: the first database migration of the 1.x
-line, in [1.5.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-150),
+line, in [1.5.0](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/upgrade_guide.md#upgrading-to-150),
 still applies. Upgrading from an older release also takes in the changes of
-[1.4.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-140),
-[1.3.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-130),
-[1.2.1](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-121),
-[1.2.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-120),
-[1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-111)
-and [1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-110).
+[1.4.0](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/upgrade_guide.md#upgrading-to-140),
+[1.3.0](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/upgrade_guide.md#upgrading-to-130),
+[1.2.1](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/upgrade_guide.md#upgrading-to-121),
+[1.2.0](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/upgrade_guide.md#upgrading-to-120),
+[1.1.1](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/upgrade_guide.md#upgrading-to-111)
+and [1.1.0](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/upgrade_guide.md#upgrading-to-110).
 Upgrading from 0.9.x follows the
-[v1.0.0 procedure](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-100)
-with 1.6.0 artifacts: it rebuilds the gateway database onto the frozen `V001` baseline and
+[v1.0.0 procedure](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/upgrade_guide.md#upgrading-to-100)
+with 1.7.0 artifacts: it rebuilds the gateway database onto the frozen `V001` baseline and
 removes `health_checks.passive.gateway_error_codes`.
 Other new contract surfaces remain outside this repository's adopted scope.
 
-The previous published pairing, GitForgeOps v1.5.0, pinned the
-[contracts-edge-1.5.0 release](https://github.com/ferrum-edge/ferrum-contracts/releases/tag/contracts-edge-1.5.0),
-a signed annotated tag (`ae1ac3b3fc966cf6ee340bbf110e5a8ca898f1da`) that resolves to
-`80d0953bc4bc35a27a6a1c84fd8b2db7ae4cdce1`, with Edge v1.5.0 provenance at
-`bb0ac8d7ef7b4730503da236ac2ec4ede0a83366`.
+The previous published pairing, GitForgeOps v1.6.0, pinned the
+[contracts-edge-1.6.0 release](https://github.com/ferrum-edge/ferrum-contracts/releases/tag/contracts-edge-1.6.0),
+a signed annotated tag (`93ada44d275bd689083e06132b649b6a29be878a`) that resolves to
+`844e283df52724a5ca98255224d44b702e5bc9ac`, with Edge v1.6.0 provenance at
+`2c97e5870c91b6bef1e553496b6722a6fdb5f832`.
 
 The attribution vocabulary keeps its values from the prior pin; its Edge release and
-source metadata now identify v1.6.0. Attribution still grants no ownership or
+source metadata now identify v1.7.0. Attribution still grants no ownership or
 authorization.
 
 This repository vendors only the resource schema, its fixtures and the three

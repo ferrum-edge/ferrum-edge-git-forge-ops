@@ -5,9 +5,31 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-31
+
+- **Template copies from 1.6.0 or older update in two pull requests.** The old audit
+  policy refuses the new `Cargo.lock`. Follow
+  [When the dependency audit refuses the update](docs/template-updates.md#when-the-dependency-audit-refuses-the-update).
+- **Upgrade the gateway soon if a route has `ai_semantic_cache`, or
+  `ai_semantic_firewall` with request inspection.** In Ferrum Edge 1.6.0 and older,
+  one AI request to such a route can use up the memory of the gateway
+  ([GHSA-7qw3-mh9h-85g8](https://github.com/ferrum-edge/ferrum-edge/security/advisories/GHSA-7qw3-mh9h-85g8)).
+- **Check the rules of your AI plugins before you upgrade the gateway.** Ferrum Edge
+  1.7.0 checks text of AI requests and answers that 1.6.0 let through. The README
+  upgrade notes list what changes. From Edge 1.5.0 or older, also check your
+  configuration, and from 1.4.0 or older back up the database first.
+
+### Changed
+
+- GitForgeOps pairs with Ferrum Edge v1.7.0 and `contracts-edge-1.7.0`. The
+  validator, the lifecycle suite's gateway and the gateway in the container image
+  move from v1.6.0 to v1.7.0. No resource field, sensitivity rule or plugin name
+  changes.
 - `curve25519-dalek` 4.1.3 moves to 4.1.4, which fixes RUSTSEC-2026-0620. The
   `cargo-audit` exception for it is removed. gitforgeops was not affected: the flaw
   needs a build with a nightly toolchain, and releases use a stable one.
+- `docs/template-updates.md` says what to do when the dependency audit refuses an
+  update.
 
 ### Fixed
 

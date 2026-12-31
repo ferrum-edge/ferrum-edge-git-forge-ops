@@ -150,7 +150,7 @@ Never retried:
   `(id unavailable)` in the text), or with an id outside that grammar, only the
   type is named. Any other text names nothing, and neither does a malformed
   `restore_error_details`, more than one entry in it, or one that differs from a
-  documented text beside it. Edge up to 1.6.0 gives this `500` only to a restore
+  documented text beside it. Edge up to 1.7.0 gives this `500` only to a restore
   without `If-Match`. GitForgeOps always sends `If-Match`, and Edge then answers
   `503` and names no row. A `400` means the gateway's own checks refused the
   payload before it deleted anything, so the namespace is unchanged. The
@@ -469,7 +469,7 @@ capability refuses the operation that needs it. Ordinary diff, plan, review and
 viewer drift reads retain their current endpoints and explain these runtime
 requirements. The conditional API owner contract was published at Edge
 `c764084b3b51c3f7ffde268c039688d35e49c553`. The paired gateway is published
-v1.6.0, with exact binary and image pins in the
+v1.7.0, with exact binary and image pins in the
 [release baseline](../release/baseline.json). The release gate requires
 GitForgeOps enforcement qualification against those bytes; each published
 [GitHub Release](https://github.com/ferrum-edge/ferrum-edge-git-forge-ops/releases)
@@ -526,13 +526,16 @@ MySQL refuses values that are too long for their column),
 (the first 1.x database migration, SQL `V002` / MongoDB index plan version 2,
 which adds one index; 1.4.0 does not start on a migrated database, so back up
 the database first; ConfigSync build identity `1.5.0+configsync.r12`; adds
-`restore_error_details` to the `500` answer of an unconditional `/restore`), and
+`restore_error_details` to the `500` answer of an unconditional `/restore`),
 [v1.6.0](https://github.com/ferrum-edge/ferrum-edge/blob/2c97e5870c91b6bef1e553496b6722a6fdb5f832/docs/upgrade_guide.md#upgrading-to-160)
 (no new database migration; ConfigSync build identity `1.6.0+configsync.r12`;
 refuses mesh and plugin settings that 1.5.0 ignored or could not enforce; a busy
 namespace answers `503` with `Retry-After: 1`; a proxy with `listen_path` and
 `listen_port` may omit `backend_scheme`; a proxy write keeps a `proxy_group`
-config that no proxy lists yet).
+config that no proxy lists yet), and
+[v1.7.0](https://github.com/ferrum-edge/ferrum-edge/blob/4b510626b22ca87b3625f7d3db5a550a617899a8/docs/upgrade_guide.md#upgrading-to-170)
+(no database migration; ConfigSync build identity `1.7.0+configsync.r12`; AI
+plugins check more text of requests and answers; no Admin API change).
 
 **Proxies and their plugins.** Ferrum Edge rewrites a proxy's association list
 itself when a scoped plugin is created, retargeted or removed. A proxy this
