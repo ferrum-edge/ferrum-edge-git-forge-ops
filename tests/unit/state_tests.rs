@@ -1543,3 +1543,107 @@ fn state_validates_basicauth_bindings_on_load_and_save() {
         StateFile::load_in_dir(dir.path(), "valid-bindings").expect("valid state reloads");
     assert_eq!(reloaded.basicauth_bindings, valid.basicauth_bindings);
 }
+
+/// One row of every kind in each of `namespaces`.
+fn every_kind_in(namespaces: &[&str]) -> GatewayConfig {
+    let rows = |fields: serde_json::Value| -> Vec<serde_json::Value> {
+        namespaces
+            .iter()
+            .map(|namespace| {
+                let mut row = fields.clone();
+                row["namespace"] = (*namespace).into();
+                row
+            })
+            .collect()
+    };
+    serde_json::from_value(serde_json::json!({
+        "proxies": rows(serde_json::json!({
+            "id": "row", "listen_path": "/row", "backend_host": "b", "backend_port": 80,
+        })),
+        "consumers": rows(serde_json::json!({"id": "row", "username": "row"})),
+        "upstreams": rows(serde_json::json!({"id": "row", "targets": []})),
+        "plugin_configs": rows(serde_json::json!({
+            "id": "row", "plugin_name": "cors", "config": {}, "scope": "global",
+        })),
+    }))
+    .expect("one row of every kind")
+}
+
+/// A ledger with a managed row, an unfinished create and a basicauth binding
+/// in each of `team` and `other`.
+fn two_namespace_ledger() -> StateFile {
+    let mut state = StateFile::default();
+    for namespace in ["team", "other"] {
+        let stale = state_key(namespace, "Consumer", "stale");
+        state.resources.insert(stale.clone(), "prior".to_string());
+        state
+            .pending_creates
+            .insert(state_key(namespace, "Proxy", "unfinished"));
+        state
+            .basicauth_bindings
+            .insert(stale, vec![format!("binding-{namespace}")]);
+    }
+    state
+}
+
+fn assert_only_team_was_rebuilt(state: &StateFile) {
+    let mut expected: Vec<_> = ["Proxy", "Consumer", "Upstream", "PluginConfig"]
+        .iter()
+        .map(|kind| state_key("team", kind, "row"))
+        .collect();
+    let untouched = state_key("other", "Consumer", "stale");
+    expected.push(untouched.clone());
+    expected.sort();
+    let mut recorded: Vec<_> = state.resources.keys().cloned().collect();
+    recorded.sort();
+    assert_eq!(recorded, expected);
+    assert_eq!(state.resources[&untouched], "prior");
+    assert_eq!(
+        state.pending_creates.iter().collect::<Vec<_>>(),
+        [&state_key("other", "Proxy", "unfinished")]
+    );
+    assert_eq!(
+        state.basicauth_bindings.keys().collect::<Vec<_>>(),
+        [&untouched]
+    );
+}
+
+/// `/restore` is atomic per namespace, so its ledger update rebuilds that
+/// namespace and leaves every other one alone, including rows the desired
+/// document declares there: their own restore may have failed.
+#[test]
+fn full_replace_record_rebuilds_only_the_restored_namespace() {
+    let mut state = two_namespace_ledger();
+    state.record_full_replace("team", &every_kind_in(&["team", "other"]));
+    assert_only_team_was_rebuilt(&state);
+
+    // An emptied namespace keeps no row that a later run could prune by.
+    state.record_full_replace("team", &GatewayConfig::default());
+    assert_eq!(
+        state.resources.keys().collect::<Vec<_>>(),
+        [&state_key("other", "Consumer", "stale")]
+    );
+}
+
+#[test]
+fn scoped_record_covers_every_kind_and_the_pending_and_binding_maps() {
+    let mut state = two_namespace_ledger();
+    state.record(&every_kind_in(&["team", "other"]), &["team".to_string()]);
+    assert_only_team_was_rebuilt(&state);
+}
+
+/// A binding outlives its Consumer only where this run did not read the
+/// gateway: elsewhere a recreated Consumer would inherit stale evidence.
+#[test]
+fn absent_consumer_loses_its_binding_only_in_a_namespace_that_was_read() {
+    let mut state = two_namespace_ledger();
+    let read = BTreeMap::from([("team".to_string(), GatewayConfig::default())]);
+
+    assert_eq!(
+        state.reconcile_absent_managed_resources(&GatewayConfig::default(), &read),
+        1
+    );
+    let kept = state_key("other", "Consumer", "stale");
+    assert_eq!(state.resources.keys().collect::<Vec<_>>(), [&kept]);
+    assert_eq!(state.basicauth_bindings.keys().collect::<Vec<_>>(), [&kept]);
+}

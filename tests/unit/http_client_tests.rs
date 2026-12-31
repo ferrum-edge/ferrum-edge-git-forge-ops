@@ -210,6 +210,64 @@ fn admin_client_mtls_handles_cert_without_trailing_newline() {
     }
 }
 
+/// `FERRUM_GATEWAY_CA_CERT` pins the gateway: its certificate is accepted,
+/// another one is refused before the admin token is sent, and a value that is
+/// not a certificate never falls back to unpinned trust.
+#[tokio::test]
+async fn admin_client_trusts_only_the_configured_gateway_ca() {
+    use super::promotion_tests::{replica, serve_replicas};
+    use gitforgeops::error::Error;
+
+    let tickets = rustls::crypto::ring::Ticketer::new().unwrap();
+    let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let (pinned, trusted) = replica(&tickets);
+    let (_, untrusted) = replica(&tickets);
+    let ca = encode(
+        format!(
+            "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+            encode(&pinned)
+        )
+        .as_bytes(),
+    );
+    let env = |url: String, ca: Option<&str>| EnvConfig {
+        gateway_url: Some(url),
+        gateway_max_retries: 0,
+        ca_cert: ca.map(str::to_string),
+        ..base_env()
+    };
+    let health = |config, ca| {
+        let env = env(serve_replicas(vec![(config, 401)]), ca);
+        async move {
+            AdminClient::new_scoped(&env, TEST_NAMESPACES)
+                .expect("client builds")
+                .get_health()
+                .await
+                .expect_err("the stub never answers ready")
+        }
+    };
+
+    // Only a completed handshake can deliver the stub's 401.
+    let answered = health(Arc::clone(&trusted), Some(ca.as_str())).await;
+    assert!(
+        matches!(answered, Error::ApiError { status: 401, .. }),
+        "{answered}"
+    );
+    for (case, config, ca) in [
+        ("another certificate", untrusted, Some(ca.as_str())),
+        ("no pinned CA", trusted, None),
+    ] {
+        let refused = health(config, ca).await;
+        assert!(matches!(refused, Error::HttpClient(_)), "{case}: {refused}");
+    }
+
+    let malformed = env("https://gateway.example:9000".into(), Some("not base64!"));
+    let error = AdminClient::new_scoped(&malformed, TEST_NAMESPACES)
+        .err()
+        .expect("a malformed CA is refused")
+        .to_string();
+    assert!(error.contains("CA cert decode"), "{error}");
+}
+
 #[tokio::test]
 async fn admin_client_honors_the_configured_request_timeout() {
     // A gateway that accepts the request and never answers: only the

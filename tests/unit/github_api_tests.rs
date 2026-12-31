@@ -1844,6 +1844,60 @@ async fn rotate_and_deliver_discovers_the_recipient_against_the_api_base() {
     assert_eq!(header_value(&recorded[1], "Authorization"), None);
 }
 
+/// A rotation that cannot be delivered writes nothing: the live credential
+/// stays the one its owner still holds, on GitHub and in the staged shards.
+#[tokio::test]
+async fn rotation_for_a_recipient_without_a_usable_key_writes_nothing() {
+    let slot = slot_path("ferrum", "app", "keyauth/key");
+    for (status, keys, reason) in [
+        (200, "[]", "no compatible SSH public key"),
+        (
+            200,
+            "[{\"key\":\"unsupported-public-key\"}]",
+            "no compatible SSH public key",
+        ),
+        (404, "{\"message\":\"Not Found\"}", "Not Found"),
+    ] {
+        let mut routes = vec![(keys_path(), status, keys.to_string())];
+        routes.extend(success_routes(204));
+        let (api_base, requests) = spawn_github_stub(routes);
+        let original = BTreeMap::from([(
+            0,
+            BTreeMap::from([(slot.clone(), "existing-sensitive-value".to_string())]),
+        )]);
+        let mut shards = original.clone();
+        let mut shard_count = 1;
+        let failure = rotate_and_deliver_at(
+            &test_client(),
+            &api_base,
+            REPO,
+            ENVIRONMENT,
+            TOKEN,
+            Some(RECIPIENT),
+            None,
+            &slot,
+            32,
+            &mut shards,
+            &mut shard_count,
+        )
+        .await
+        .expect_err("an undeliverable rotation is refused");
+        assert!(failure.to_string().contains(reason), "{failure}");
+        assert!(!failure.to_string().contains("existing-sensitive-value"));
+        assert!(failure.partial.allocated.is_empty());
+        assert_eq!(shards, original);
+        assert_eq!(shard_count, 1);
+        assert!(
+            requests
+                .lock()
+                .expect("recorded")
+                .iter()
+                .all(|request| request.starts_with("GET ")),
+            "no Environment Secret write"
+        );
+    }
+}
+
 /// #384: a key listing that spans two pages is walked once for the whole
 /// batch: each page is requested exactly once however many slots it serves.
 #[tokio::test]
@@ -2470,6 +2524,109 @@ async fn override_permission_unreadable_during_final_pass_is_inactive() {
     let (decision, permission_reads) = run_override_check(&[(200, "write"), (500, "write")]).await;
     assert!(decision.verified().is_none(), "{}", decision.reason());
     assert_eq!(permission_reads, 2);
+}
+
+/// Every missing or unreadable piece of evidence refuses the override and
+/// says which one, and an insufficient labeler is refused at the first read.
+#[tokio::test]
+async fn override_refuses_each_missing_or_unreadable_piece_of_evidence() {
+    let pr_without_label = serde_json::json!({
+        "labels": [{"name": "unrelated"}],
+        "head": {"sha": "a".repeat(40)},
+        "merged": false,
+        "merge_commit_sha": null,
+    })
+    .to_string();
+    let unavailable = || vec![(500, "{}".to_string())];
+    // (route index in `override_routes`, its answers, reason, permission reads)
+    for (route, responses, reason, expected_reads) in [
+        (0, vec![(200, pr_without_label)], "not present", 0),
+        (0, unavailable(), "fetch PR", 0),
+        (1, vec![(200, "[]".to_string())], "no labeling event", 0),
+        (3, unavailable(), "override review history", 1),
+        (3, vec![(200, "[]".to_string())], "fresh review", 1),
+        (4, unavailable(), "authorized input tree", 1),
+    ] {
+        let mut routes = override_routes(&[(200, "write")]);
+        routes[route].1 = responses;
+        let (decision, permission_reads) = run_override_routes(routes).await;
+        assert!(decision.verified().is_none(), "{reason}");
+        assert!(
+            decision.reason().contains(reason),
+            "expected `{reason}`, got `{}`",
+            decision.reason()
+        );
+        assert_eq!(permission_reads, expected_reads, "{reason}");
+    }
+
+    let (decision, permission_reads) = run_override_check(&[(200, "read")]).await;
+    assert!(decision.verified().is_none());
+    assert_eq!(
+        decision.reason(),
+        "@maintainer has permission 'read', override requires 'write'"
+    );
+    assert_eq!(permission_reads, 1);
+}
+
+/// The PR is read again after the evidence: a push or a removed label in that
+/// window revokes an override that was valid when collection started.
+#[tokio::test]
+async fn override_is_inactive_when_the_pr_changes_during_verification() {
+    for (change, pointer, value) in [
+        ("push", "/head/sha", serde_json::json!("c".repeat(40))),
+        ("label removed", "/labels", serde_json::json!([])),
+        ("merge", "/merged", serde_json::json!(true)),
+    ] {
+        let mut routes = override_routes(&[(200, "write")]);
+        let mut later: serde_json::Value = serde_json::from_str(&routes[0].1[0].1).unwrap();
+        *later.pointer_mut(pointer).expect("PR field") = value;
+        routes[0].1.push((200, later.to_string()));
+        let (decision, _) = run_override_routes(routes).await;
+        assert!(decision.verified().is_none(), "{change}");
+        assert_eq!(
+            decision.reason(),
+            "PR changed during override verification",
+            "{change}"
+        );
+    }
+}
+
+/// The local checkout has the last word on what was reviewed: its verdict gets
+/// the PR's merge evidence, and a refusal is the reason of the decision.
+#[tokio::test]
+async fn override_is_inactive_when_the_checkout_does_not_match_the_review() {
+    use gitforgeops::policy::github_override::check_override_at;
+    let merge = "d".repeat(40);
+    let mut routes = override_routes(&[(200, "write")]);
+    let mut pr: serde_json::Value = serde_json::from_str(&routes[0].1[0].1).unwrap();
+    pr["merged"] = true.into();
+    pr["merge_commit_sha"] = merge.clone().into();
+    routes[0].1 = vec![(200, pr.to_string())];
+    let (api_base, _) = spawn_sequenced_github_stub(routes);
+    let cfg = gitforgeops::policy::OverrideConfig {
+        require_label: OVERRIDE_LABEL.into(),
+        required_permission: "write".into(),
+    };
+    let decision = check_override_at(
+        &test_client(),
+        &api_base,
+        REPO,
+        TOKEN,
+        &cfg,
+        7,
+        |tree, merged, revision| {
+            assert_eq!(tree["truncated"], false);
+            assert_eq!((merged, revision), (true, Some(merge.as_str())));
+            Err("uncommitted executable or repository input".to_string())
+        },
+    )
+    .await
+    .expect("override check");
+    assert!(decision.verified().is_none());
+    assert_eq!(
+        decision.reason(),
+        "uncommitted executable or repository input"
+    );
 }
 
 /// `Link` header lines the strict parser reads as a next page at `{base}/x`

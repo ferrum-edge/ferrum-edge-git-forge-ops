@@ -830,3 +830,96 @@ fn actual_input_refuses_a_deleted_tracked_gitforgeops_file() {
     std::fs::remove_file(dir.path().join(".gitforgeops/smoke.yaml")).unwrap();
     assert!(verify_input(&tree, dir.path(), dir.path(), false, None).is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn actual_input_refuses_an_executable_bit_the_review_did_not_show() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (dir, _, tree) = fixture();
+    let file = dir.path().join("src/main.rs");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        verify_input(&tree, dir.path(), dir.path(), false, None),
+        Err("executable input mode differs from reviewed revision".into())
+    );
+}
+
+/// A reviewed symlink is evidence for its target text only: the same link
+/// passes, another target or a regular file in its place does not.
+#[cfg(unix)]
+#[test]
+fn actual_input_binds_a_reviewed_source_symlink_to_its_target() {
+    use std::os::unix::fs::symlink;
+
+    let (dir, _, _) = fixture();
+    let link = dir.path().join("tool");
+    symlink("src/main.rs", &link).unwrap();
+    let head = commit(dir.path());
+    let tree = head_tree(dir.path());
+    let verdict = || verify_input(&tree, dir.path(), dir.path(), false, None);
+    assert_eq!(verdict(), Ok(head));
+
+    std::fs::remove_file(&link).unwrap();
+    symlink("/bin/sh", &link).unwrap();
+    assert_eq!(
+        verdict(),
+        Err("uncommitted executable or repository input".into())
+    );
+
+    std::fs::remove_file(&link).unwrap();
+    std::fs::write(&link, "src/main.rs").unwrap();
+    assert_eq!(
+        verdict(),
+        Err("unsupported or changed executable input type".into())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn desired_input_must_be_regular_files_in_real_directories() {
+    use std::os::unix::fs::symlink;
+
+    // A link below `resources/` names bytes nobody reviewed.
+    let (dir, _, tree) = fixture();
+    symlink(
+        "app.yaml",
+        dir.path().join("resources/team/proxies/alias.yaml"),
+    )
+    .unwrap();
+    git(dir.path(), &["add", "."]);
+    assert_eq!(
+        verify_input(&tree, dir.path(), dir.path(), false, None),
+        Err("symlink in desired input".into())
+    );
+
+    // So does a link that was itself part of the reviewed tree.
+    commit(dir.path());
+    assert_eq!(
+        verify_input(&head_tree(dir.path()), dir.path(), dir.path(), false, None),
+        Err("authorized desired input is not a regular file".into())
+    );
+
+    let (source, _, tree) = fixture();
+    let data = tempfile::tempdir().unwrap();
+    write(data.path(), "resources", "not a directory\n");
+    assert_eq!(
+        verify_input(&tree, source.path(), data.path(), false, None),
+        Err("desired input root is not a directory".into())
+    );
+}
+
+/// `ls-tree --full-tree` and `ls-files` disagree below the root, so a
+/// subdirectory cannot stand in for the inspected checkout.
+#[test]
+fn override_source_must_be_the_repository_root() {
+    let (dir, head, tree) = fixture();
+    assert_eq!(
+        verify_input(&tree, &dir.path().join("src"), dir.path(), false, None),
+        Err("override source must be a repository root".into())
+    );
+    assert_eq!(
+        verify_input(&tree, dir.path(), dir.path(), false, None),
+        Ok(head)
+    );
+}
