@@ -733,6 +733,12 @@ impl StateFile {
     /// Without this garbage collection, externally deleted rows remain in the
     /// large-prune denominator forever and can dilute a later destructive
     /// change. Entries outside the current namespace read scope are untouched.
+    ///
+    /// A `basicauth` binding goes with its Consumer, not with the ledger entry:
+    /// in exclusive mode `rotate` certifies a live Consumer the ledger does not
+    /// name yet. Its binding stays while the Consumer is both declared and
+    /// live, so the apply that adopts the Consumer does not turn the password
+    /// it just compared into drift.
     pub fn reconcile_absent_managed_resources(
         &mut self,
         desired: &GatewayConfig,
@@ -761,10 +767,15 @@ impl StateFile {
             let Some(namespace) = state_key_namespace(key) else {
                 return true;
             };
-            if !actual_by_namespace.contains_key(&namespace) {
+            let Some(actual) = actual_by_namespace.get(&namespace) else {
                 return true;
-            }
+            };
             resources.contains_key(key)
+                || (desired.contains(key)
+                    && live_keys
+                        .entry(namespace)
+                        .or_insert_with(|| ResourceKeys::from_config(actual))
+                        .contains(key))
         });
         before.saturating_sub(self.resources.len())
     }

@@ -576,11 +576,12 @@ domain || namespace || consumer || index || desired_password)`) in
 hash, or reading `FERRUM_BASIC_AUTH_HMAC_SECRET`. If post-write verification
 fails or shows an intervening revision, or after `full_replace` (`POST /restore`
 returns counts only without a per-row revision receipt), bindings are cleared
-fail-closed so the next admin comparison surfaces drift. On subsequent admin
-`GET /backup` comparisons (`diff`, `plan`, `review`, `apply`), an entry
-converges only when that binding verifies; reseeding the bundle, recovering
-from a failed rotation push, or editing the Consumer out-of-band on the gateway
-breaks the binding and surfaces drift immediately.
+fail-closed so the next admin comparison surfaces drift. `apply` also drops the
+binding of a Consumer that is neither in the ledger nor both declared and live.
+On subsequent admin `GET /backup` comparisons (`diff`, `plan`, `review`,
+`apply`), an entry converges only when that binding verifies; reseeding the
+bundle, recovering from a failed rotation push, or editing the Consumer
+out-of-band on the gateway breaks the binding and surfaces drift immediately.
 
 **A `basic_auth` plugin is validated with a stand-in key.** Edge checks a
 plugin config by building the plugin, and `basic_auth` will not build without

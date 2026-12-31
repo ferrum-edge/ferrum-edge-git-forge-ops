@@ -2180,6 +2180,72 @@ fn admin_diff_uses_cryptographic_basicauth_bindings_and_catches_reseed_and_oob_d
     );
 }
 
+/// Exclusive mode may `rotate` a live Consumer the ledger does not name yet.
+/// The next apply adopts it without a write, and must keep the binding that
+/// showed there was nothing to write: without it the following diff reports a
+/// password change nobody made.
+#[cfg(unix)]
+#[test]
+fn adopting_a_rotated_consumer_keeps_the_binding_that_proved_its_password() {
+    use gitforgeops::diff::{basicauth_password_binding, state_key};
+    use gitforgeops::state::StateFile;
+
+    const PASSWORD: &str = "rotated-password-0001";
+    let live_hash = format!("hmac_sha256:{}", "a".repeat(64));
+    let mut document: serde_json::Value =
+        serde_json::from_str(&backup(serde_json::json!([]))).unwrap();
+    document["consumers"] = serde_json::json!([{
+        "id": "app",
+        "labels": {"provisioned-by": "ferrum-edge-git-forge-ops"},
+        "namespace": "ferrum",
+        "username": "app",
+        "credentials": {"basicauth": [{"password_hash": live_hash}]},
+    }]);
+    let repo = Repo::new(
+        &[
+            (
+                ".gitforgeops/config.yaml",
+                "version: 1\ndefault_environment: staging\nenvironments:\n  staging:\n    apply_strategy: incremental\n    ownership:\n      mode: exclusive\n      namespaces: [ferrum]\n",
+            ),
+            (
+                "resources/ferrum/consumers/app.yaml",
+                "kind: Consumer\nspec:\n  id: app\n  username: app\n  credentials:\n    basicauth:\n      - password: \"${gh-env-secret:alloc=require}\"\n",
+            ),
+        ],
+        vec![("ferrum".to_string(), document.to_string())],
+    );
+    // What `rotate` leaves after its verified write: a binding, no ownership.
+    let mut state = StateFile {
+        environment: "staging".to_string(),
+        ..StateFile::default()
+    };
+    let binding = basicauth_password_binding("ferrum", "app", 0, PASSWORD, &live_hash);
+    state.update_consumer_basicauth_binding_at_index("ferrum", "app", 0, 1, Some(binding));
+    state.save_in_dir(repo.dir.path()).unwrap();
+    let slot = gitforgeops::secrets::slot_path("ferrum", "app", "basicauth/password");
+    let bundle = serde_json::json!({ "FERRUM_CREDS_BUNDLE": { slot: PASSWORD } }).to_string();
+    let env = [("FERRUM_CREDS_JSON", bundle.as_str())];
+
+    let before = repo.run_with_env(&["diff", "--exit-on-drift"], &env);
+    assert_eq!(before.status.code(), Some(0), "{}", stdout(&before));
+
+    let apply = repo.run_with_env(&["apply", "--auto-approve"], &env);
+    assert_eq!(apply.status.code(), Some(0), "{}", stderr(&apply));
+    for request in repo.requests.lock().unwrap().iter() {
+        assert!(request.starts_with("GET "), "nothing to write: {request}");
+    }
+    let saved = StateFile::load_in_dir(repo.dir.path(), "staging").unwrap();
+    let key = state_key("ferrum", "Consumer", "app");
+    assert!(saved.resources.contains_key(&key), "adopted");
+    assert_eq!(
+        saved.basicauth_bindings.get(&key),
+        state.basicauth_bindings.get(&key)
+    );
+
+    let after = repo.run_with_env(&["diff", "--exit-on-drift"], &env);
+    assert_eq!(after.status.code(), Some(0), "{}", stdout(&after));
+}
+
 /// A gateway that, like Ferrum Edge, loads one export at a time and answers any
 /// other from its cache. Each export stays open until another request arrives
 /// or a short wait ends, so a client that overlaps them gets a cached one.

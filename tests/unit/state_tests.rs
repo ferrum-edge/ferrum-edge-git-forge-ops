@@ -663,6 +663,54 @@ fn authoritative_absence_removes_stale_managed_denominator_entries() {
     );
 }
 
+/// `rotate` in exclusive mode records a binding for a live Consumer the ledger
+/// does not name yet. It stays while the Consumer is declared and live, and
+/// goes as soon as either ends; an unread namespace proves neither.
+#[test]
+fn an_unrecorded_consumers_binding_lives_as_long_as_the_consumer() {
+    let consumer: gitforgeops::config::schema::Consumer = serde_json::from_value(
+        serde_json::json!({"id": "app", "namespace": "ferrum", "username": "app"}),
+    )
+    .unwrap();
+    let present = GatewayConfig {
+        consumers: vec![consumer],
+        ..GatewayConfig::default()
+    };
+    let absent = GatewayConfig::default();
+    for (case, desired, actual, kept) in [
+        ("declared and live", &present, Some(&present), true),
+        ("gone from the gateway", &present, Some(&absent), false),
+        ("no longer declared", &absent, Some(&present), false),
+        ("gone from both", &absent, Some(&absent), false),
+        ("namespace not read", &absent, None, true),
+    ] {
+        let mut state = StateFile::default();
+        state.update_consumer_basicauth_binding_at_index(
+            "ferrum",
+            "app",
+            0,
+            1,
+            Some(format!("hmac_sha256_binding:v1:{}", "a".repeat(64))),
+        );
+        let actual: BTreeMap<_, _> = actual
+            .map(|config| ("ferrum".to_string(), config.clone()))
+            .into_iter()
+            .collect();
+        assert_eq!(
+            state.reconcile_absent_managed_resources(desired, &actual),
+            0
+        );
+        assert_eq!(
+            state
+                .basicauth_bindings
+                .contains_key(&state_key("ferrum", "Consumer", "app")),
+            kept,
+            "{case}"
+        );
+        assert!(state.resources.is_empty(), "a binding is not ownership");
+    }
+}
+
 #[test]
 fn state_load_uses_requested_environment_name() {
     // The selected environment path is authoritative. Loading a file through

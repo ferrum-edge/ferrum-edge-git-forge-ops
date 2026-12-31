@@ -9,6 +9,18 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `cargo-audit` exception for it is removed. gitforgeops was not affected: the flaw
   needs a build with a nightly toolchain, and releases use a stable one.
 
+### Fixed
+
+- In `exclusive` ownership mode, the first `apply` after `rotate` changed a basic
+  auth password of a Consumer that the ledger did not name yet dropped the proof
+  of that password. The next comparison reported the password as changed, and the
+  next `apply` wrote it again. The proof now stays while the Consumer is both
+  declared and live.
+- The trusted pull request review prepares and accepts an input manifest of up to
+  4 MiB. Its verification refused one over 1 MiB, which a pull request within the
+  5,000 file limit could reach. Input that needs a larger manifest is now refused
+  when it is prepared.
+
 ## [1.6.0] - 2026-12-30
 
 - **Template copies from 1.5.0 or older update in two pull requests.** The old
