@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::config::{validate_env_name_is_safe_path_component, GatewayConfig};
+use crate::config::{validate_env_name_is_safe_path_component, GatewayConfig, OwnershipMode};
 use crate::diff::resource_diff::{state_key, state_key_namespace};
 
 pub const STATE_DIR: &str = ".state";
@@ -733,10 +733,20 @@ impl StateFile {
     /// Without this garbage collection, externally deleted rows remain in the
     /// large-prune denominator forever and can dilute a later destructive
     /// change. Entries outside the current namespace read scope are untouched.
+    ///
+    /// A `basicauth` binding normally goes with its ledger entry. Exclusive
+    /// `rotate` also certifies a live Consumer the ledger does not name yet, so
+    /// in that mode the binding stays while the Consumer is both declared and
+    /// live: the incremental apply that adopts the Consumer must not turn the
+    /// password it just compared into drift. ([`Self::record_full_replace`]
+    /// still clears it.) Shared mode drops it, because a shared claim compares
+    /// the declared password with the raw live row and would refuse the
+    /// unrecorded Consumer on every apply.
     pub fn reconcile_absent_managed_resources(
         &mut self,
         desired: &GatewayConfig,
         actual_by_namespace: &BTreeMap<String, GatewayConfig>,
+        ownership: &OwnershipMode,
     ) -> usize {
         let before = self.resources.len();
         let desired = ResourceKeys::from_config(desired);
@@ -761,10 +771,16 @@ impl StateFile {
             let Some(namespace) = state_key_namespace(key) else {
                 return true;
             };
-            if !actual_by_namespace.contains_key(&namespace) {
+            let Some(actual) = actual_by_namespace.get(&namespace) else {
                 return true;
-            }
+            };
             resources.contains_key(key)
+                || (matches!(ownership, OwnershipMode::Exclusive)
+                    && desired.contains(key)
+                    && live_keys
+                        .entry(namespace)
+                        .or_insert_with(|| ResourceKeys::from_config(actual))
+                        .contains(key))
         });
         before.saturating_sub(self.resources.len())
     }

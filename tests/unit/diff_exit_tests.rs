@@ -2180,6 +2180,166 @@ fn admin_diff_uses_cryptographic_basicauth_bindings_and_catches_reseed_and_oob_d
     );
 }
 
+#[cfg(unix)]
+const ROTATED_PASSWORD: &str = "rotated-password-0001";
+
+/// A declared Consumer that is live with a rotated password, and the state an
+/// exclusive `rotate` leaves for it: a binding, no ownership. Returns the live
+/// row, that state and the credential bundle.
+#[cfg(unix)]
+fn rotated_unrecorded_consumer(
+    mode: &str,
+) -> (
+    Repo,
+    serde_json::Value,
+    gitforgeops::state::StateFile,
+    String,
+) {
+    let live_hash = format!("hmac_sha256:{}", "a".repeat(64));
+    let row = serde_json::json!({
+        "id": "app",
+        "labels": {"provisioned-by": "ferrum-edge-git-forge-ops"},
+        "namespace": "ferrum",
+        "username": "app",
+        "credentials": {"basicauth": [{"password_hash": live_hash}]},
+    });
+    let mut document: serde_json::Value =
+        serde_json::from_str(&backup(serde_json::json!([]))).unwrap();
+    document["consumers"] = serde_json::json!([row]);
+    let config = format!(
+        "version: 1\ndefault_environment: staging\nenvironments:\n  staging:\n    apply_strategy: incremental\n    ownership:\n      mode: {mode}\n      namespaces: [ferrum]\n"
+    );
+    let repo = Repo::new(
+        &[
+            (".gitforgeops/config.yaml", config.as_str()),
+            (
+                "resources/ferrum/consumers/app.yaml",
+                "kind: Consumer\nspec:\n  id: app\n  username: app\n  credentials:\n    basicauth:\n      - password: \"${gh-env-secret:alloc=require}\"\n",
+            ),
+        ],
+        vec![("ferrum".to_string(), document.to_string())],
+    );
+    let mut state = gitforgeops::state::StateFile {
+        environment: "staging".to_string(),
+        ..Default::default()
+    };
+    let binding = gitforgeops::diff::basicauth_password_binding(
+        "ferrum",
+        "app",
+        0,
+        ROTATED_PASSWORD,
+        &live_hash,
+    );
+    state.update_consumer_basicauth_binding_at_index("ferrum", "app", 0, 1, Some(binding));
+    state.save_in_dir(repo.dir.path()).unwrap();
+    let slot = gitforgeops::secrets::slot_path("ferrum", "app", "basicauth/password");
+    let bundle =
+        serde_json::json!({ "FERRUM_CREDS_BUNDLE": { slot: ROTATED_PASSWORD } }).to_string();
+    (repo, row, state, bundle)
+}
+
+/// Exclusive mode may `rotate` a live Consumer the ledger does not name yet.
+/// The next apply adopts it without a write, and must keep the binding that
+/// showed there was nothing to write: without it the following diff reports a
+/// password change nobody made.
+#[cfg(unix)]
+#[test]
+fn adopting_a_rotated_consumer_keeps_the_binding_that_proved_its_password() {
+    use gitforgeops::diff::state_key;
+    use gitforgeops::state::StateFile;
+
+    let (repo, _, state, bundle) = rotated_unrecorded_consumer("exclusive");
+    let env = [("FERRUM_CREDS_JSON", bundle.as_str())];
+
+    let before = repo.run_with_env(&["diff", "--exit-on-drift"], &env);
+    assert_eq!(before.status.code(), Some(0), "{}", stdout(&before));
+
+    let apply = repo.run_with_env(&["apply", "--auto-approve"], &env);
+    assert_eq!(apply.status.code(), Some(0), "{}", stderr(&apply));
+    for request in repo.requests.lock().unwrap().iter() {
+        assert!(request.starts_with("GET "), "nothing to write: {request}");
+    }
+    let saved = StateFile::load_in_dir(repo.dir.path(), "staging").unwrap();
+    let key = state_key("ferrum", "Consumer", "app");
+    assert!(saved.resources.contains_key(&key), "adopted");
+    assert_eq!(
+        saved.basicauth_bindings.get(&key),
+        state.basicauth_bindings.get(&key)
+    );
+
+    let after = repo.run_with_env(&["diff", "--exit-on-drift"], &env);
+    assert_eq!(after.status.code(), Some(0), "{}", stdout(&after));
+}
+
+/// The environment may switch to shared ownership between that `rotate` and the
+/// first apply. A shared claim compares the declared password with the raw live
+/// row, so a binding kept for the unrecorded Consumer would make every apply
+/// refuse the claim. An unchanged retry has to converge.
+#[cfg(unix)]
+#[test]
+fn a_switch_to_shared_ownership_after_rotate_converges_on_an_unchanged_retry() {
+    use super::conditional_snapshot_tests::{gateway_env, healthy, verified};
+    use gitforgeops::diff::state_key;
+    use gitforgeops::state::StateFile;
+
+    let (mut repo, row, _, bundle) = rotated_unrecorded_consumer("shared");
+    // (row, revision): a write stores a new hash under a new revision.
+    let live = Mutex::new((row, 0));
+    let (gateway, requests) = gateway_env(move |request, _| {
+        let mut live = live.lock().unwrap();
+        let tag = format!("\"consumers-app-{}\"", live.1);
+        if request.starts_with("GET /health") {
+            healthy()
+        } else if request.starts_with("GET /backup") {
+            let mut document: serde_json::Value =
+                serde_json::from_str(&backup(serde_json::json!([]))).unwrap();
+            document["consumers"] = serde_json::json!([live.0]);
+            (200, document.to_string(), vec![])
+        } else if request.starts_with("GET /consumers/app/verification ") {
+            verified(&live.0, &tag)
+        } else if request.starts_with("PUT /consumers/app ") {
+            assert!(request
+                .to_ascii_lowercase()
+                .contains(&format!("if-match: {tag}")));
+            live.1 += 1;
+            live.0["updated_at"] = format!("2026-01-01T00:00:0{}Z", live.1).into();
+            live.0["credentials"]["basicauth"][0]["password_hash"] =
+                format!("hmac_sha256:{}", live.1.to_string().repeat(64)).into();
+            (200, live.0.to_string(), vec![])
+        } else if request.starts_with("GET /cluster ") {
+            // Read by `diff` for a note only.
+            (404, "{}".to_string(), vec![])
+        } else {
+            panic!("unexpected request: {:?}", request.lines().next())
+        }
+    });
+    repo.url = gateway.gateway_url.unwrap();
+    let env = [("FERRUM_CREDS_JSON", bundle.as_str())];
+
+    let first = repo.run_with_env(&["apply", "--auto-approve"], &env);
+    let retry = repo.run_with_env(&["apply", "--auto-approve"], &env);
+    assert_eq!(
+        retry.status.code(),
+        Some(0),
+        "first: {}\nretry: {}",
+        stderr(&first),
+        stderr(&retry)
+    );
+    let writes = requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| !request.starts_with("GET "))
+        .count();
+    assert_eq!(writes, 1, "one conditional write settles the password");
+    let saved = StateFile::load_in_dir(repo.dir.path(), "staging").unwrap();
+    let key = state_key("ferrum", "Consumer", "app");
+    assert!(saved.resources.contains_key(&key), "recorded");
+
+    let after = repo.run_with_env(&["diff", "--exit-on-drift"], &env);
+    assert_eq!(after.status.code(), Some(0), "{}", stdout(&after));
+}
+
 /// A gateway that, like Ferrum Edge, loads one export at a time and answers any
 /// other from its cache. Each export stays open until another request arrives
 /// or a short wait ends, so a client that overlaps them gets a cached one.

@@ -19,6 +19,10 @@ MAX_ARCHIVE_MEMBERS = 100_000
 MAX_FILES = 5_000
 MAX_FILE_BYTES = 1024 * 1024
 MAX_TOTAL_BYTES = 50 * 1024 * 1024
+# The manifest grows with the number of files and the length of their paths, so
+# it has its own bound: room for MAX_FILES entries of about 800 bytes each.
+# `prepare` and `verify` both apply it.
+MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 MAX_CHANGED_PATHS = 10_000
 MAX_LIVE_REVIEW_TARGETS = 256
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -198,17 +202,14 @@ def prepare(archive: Path, output: Path, head_sha: str) -> dict[str, object]:
                 raise InputError(f"archive size mismatch for declarative file: {relative}")
             selected[relative] = data
 
-    entries: list[dict[str, object]] = []
-    for relative in sorted(selected):
-        data = selected[relative]
-        _safe_write(output, relative, data)
-        entries.append(
-            {
-                "path": relative,
-                "size": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
-            }
-        )
+    entries: list[dict[str, object]] = [
+        {
+            "path": relative,
+            "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+        for relative, data in sorted(selected.items())
+    ]
 
     manifest: dict[str, object] = {
         "schema_version": 1,
@@ -221,6 +222,13 @@ def prepare(archive: Path, output: Path, head_sha: str) -> dict[str, object]:
         "files": entries,
     }
     encoded = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
+    if len(encoded) > MAX_MANIFEST_BYTES:
+        raise InputError(
+            f"declarative input needs a manifest of {len(encoded)} bytes; limit is "
+            f"{MAX_MANIFEST_BYTES} (use fewer files or shorter paths)"
+        )
+    for relative, data in sorted(selected.items()):
+        _safe_write(output, relative, data)
     _safe_write(output, MANIFEST_NAME, encoded)
     return manifest
 
@@ -259,7 +267,7 @@ def verify(root: Path, expected_head_sha: str) -> dict[str, object]:
     manifest_path = observed.pop(MANIFEST_NAME, None)
     if manifest_path is None:
         raise InputError(f"review artifact is missing {MANIFEST_NAME}")
-    if manifest_path.stat().st_size > MAX_FILE_BYTES:
+    if manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
         raise InputError("review artifact manifest is unreasonably large")
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))

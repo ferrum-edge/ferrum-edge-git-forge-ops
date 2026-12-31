@@ -3,6 +3,7 @@ use std::sync::Mutex;
 use std::collections::BTreeMap;
 
 use gitforgeops::config::schema::GatewayConfig;
+use gitforgeops::config::OwnershipMode;
 use gitforgeops::diff::resource_diff::{state_key, state_key_namespace, DiffAction, ResourceDiff};
 use gitforgeops::state::{AllocationBinding, PendingCreateScope, StateFile};
 use tempfile::TempDir;
@@ -653,7 +654,11 @@ fn authoritative_absence_removes_stale_managed_denominator_entries() {
     let actual = BTreeMap::from([("ferrum".to_string(), GatewayConfig::default())]);
 
     assert_eq!(
-        state.reconcile_absent_managed_resources(&GatewayConfig::default(), &actual),
+        state.reconcile_absent_managed_resources(
+            &GatewayConfig::default(),
+            &actual,
+            &OwnershipMode::Shared
+        ),
         1
     );
     assert!(!state.resources.contains_key(&stale_key));
@@ -661,6 +666,102 @@ fn authoritative_absence_removes_stale_managed_denominator_entries() {
         state.resources.get(&outside_scope_key),
         Some(&"sha256:keep".to_string())
     );
+}
+
+/// `rotate` in exclusive mode records a binding for a live Consumer the ledger
+/// does not name yet. It stays while the Consumer is declared and live and
+/// ownership is exclusive, and goes as soon as one of these ends; an unread
+/// namespace proves nothing.
+#[test]
+fn an_unrecorded_consumers_binding_lives_as_long_as_the_consumer() {
+    let consumer: gitforgeops::config::schema::Consumer = serde_json::from_value(
+        serde_json::json!({"id": "app", "namespace": "ferrum", "username": "app"}),
+    )
+    .unwrap();
+    let present = GatewayConfig {
+        consumers: vec![consumer],
+        ..GatewayConfig::default()
+    };
+    let absent = GatewayConfig::default();
+    use OwnershipMode::{Exclusive, Shared};
+    for (case, ownership, desired, actual, kept) in [
+        (
+            "declared and live",
+            Exclusive,
+            &present,
+            Some(&present),
+            true,
+        ),
+        ("now shared", Shared, &present, Some(&present), false),
+        (
+            "gone from the gateway",
+            Exclusive,
+            &present,
+            Some(&absent),
+            false,
+        ),
+        (
+            "no longer declared",
+            Exclusive,
+            &absent,
+            Some(&present),
+            false,
+        ),
+        ("gone from both", Exclusive, &absent, Some(&absent), false),
+        ("namespace not read", Exclusive, &absent, None, true),
+    ] {
+        let mut state = StateFile::default();
+        state.update_consumer_basicauth_binding_at_index(
+            "ferrum",
+            "app",
+            0,
+            1,
+            Some(format!("hmac_sha256_binding:v1:{}", "a".repeat(64))),
+        );
+        let actual: BTreeMap<_, _> = actual
+            .map(|config| ("ferrum".to_string(), config.clone()))
+            .into_iter()
+            .collect();
+        assert_eq!(
+            state.reconcile_absent_managed_resources(desired, &actual, &ownership),
+            0
+        );
+        assert_eq!(
+            state
+                .basicauth_bindings
+                .contains_key(&state_key("ferrum", "Consumer", "app")),
+            kept,
+            "{case}"
+        );
+        assert!(state.resources.is_empty(), "a binding is not ownership");
+    }
+}
+
+/// A binding outlives its Consumer only where this run did not read the
+/// gateway: elsewhere a recreated Consumer would inherit stale evidence.
+#[test]
+fn absent_consumer_loses_its_binding_only_in_a_namespace_that_was_read() {
+    let gone = state_key("team", "Consumer", "stale");
+    let kept = state_key("other", "Consumer", "stale");
+    let mut state = StateFile::default();
+    for key in [&gone, &kept] {
+        state.resources.insert(key.clone(), "prior".to_string());
+        state
+            .basicauth_bindings
+            .insert(key.clone(), vec!["binding".to_string()]);
+    }
+    let read = BTreeMap::from([("team".to_string(), GatewayConfig::default())]);
+
+    assert_eq!(
+        state.reconcile_absent_managed_resources(
+            &GatewayConfig::default(),
+            &read,
+            &OwnershipMode::Exclusive
+        ),
+        1
+    );
+    assert_eq!(state.resources.keys().collect::<Vec<_>>(), [&kept]);
+    assert_eq!(state.basicauth_bindings.keys().collect::<Vec<_>>(), [&kept]);
 }
 
 #[test]

@@ -7,6 +7,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 SCRIPT = Path(__file__).parents[1] / "pr_input.py"
@@ -347,6 +348,38 @@ class PrInputTests(unittest.TestCase):
             pr_input.prepare(archive, output, HEAD_SHA)
             with self.assertRaisesRegex(pr_input.InputError, "head SHA"):
                 pr_input.verify(output, "b" * 40)
+
+    def test_a_manifest_that_prepare_writes_is_one_that_verify_reads(self):
+        # As many files as `prepare` accepts, with 94-character paths: the
+        # manifest is larger than any single input file may be.
+        def extra(bundle):
+            for index in range(pr_input.MAX_FILES - 1):
+                name = f"resources/team/proxies/{index:04}-{'p' * 61}.yaml"
+                self.assertEqual(len(name), 94)
+                add_file(bundle, f"repo-root/{name}", "kind: Proxy\n")
+
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            archive = temp / "pr.tar.gz"
+            make_archive(archive, extra)
+            manifest = pr_input.prepare(archive, temp / "output", HEAD_SHA)
+            size = (temp / "output" / pr_input.MANIFEST_NAME).stat().st_size
+            self.assertGreater(size, pr_input.MAX_FILE_BYTES)
+            self.assertEqual(len(manifest["files"]), pr_input.MAX_FILES)
+            self.assertEqual(
+                pr_input.verify(temp / "output", HEAD_SHA), manifest
+            )
+
+            # Both sides stop at the same byte, and `prepare` before it writes.
+            with mock.patch.object(pr_input, "MAX_MANIFEST_BYTES", size):
+                pr_input.prepare(archive, temp / "at-limit", HEAD_SHA)
+                pr_input.verify(temp / "at-limit", HEAD_SHA)
+            with mock.patch.object(pr_input, "MAX_MANIFEST_BYTES", size - 1):
+                with self.assertRaisesRegex(pr_input.InputError, "needs a manifest of"):
+                    pr_input.prepare(archive, temp / "over", HEAD_SHA)
+                self.assertEqual(list((temp / "over").iterdir()), [])
+                with self.assertRaisesRegex(pr_input.InputError, "unreasonably large"):
+                    pr_input.verify(temp / "output", HEAD_SHA)
 
     def test_trusted_targets_are_a_protected_environment_namespace_product(self):
         with tempfile.TemporaryDirectory() as temp:
