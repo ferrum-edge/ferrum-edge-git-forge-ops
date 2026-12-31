@@ -554,10 +554,9 @@ fn full_replace_refuses_malformed_api_spec_evidence() {
             with("namespace", "team-beta".into()),
             "declares namespace `team-beta`",
         ),
-        // Without a namespace the document belongs to `ferrum`, not here.
         (
             with("namespace", serde_json::Value::Null),
-            "declares namespace `ferrum`",
+            "API spec `spec-a`",
         ),
         (
             serde_json::json!({"section_version": "2", "items": [valid, valid]}),
@@ -4849,7 +4848,18 @@ fn run_cli_apply(root: &std::path::Path, url: &str, flags: &[&str]) -> (bool, St
             command.env(name, value);
         }
     }
+    // As in `diff_exit_tests`: the coverage collector's destination survives
+    // env_clear() and the checkout, which is deleted after the test.
+    let profile_dir = tempfile::tempdir().unwrap();
+    let profile_path = std::env::var_os("LLVM_PROFILE_FILE")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| profile_dir.path().join("default_%m_%p.profraw"));
     let output = command
+        .env(
+            "LLVM_PROFILE_FILE",
+            std::env::current_dir().unwrap().join(profile_path),
+        )
         .args(["apply", "--auto-approve"])
         .args(flags)
         .env("FERRUM_GATEWAY_MODE", "api")
@@ -4998,13 +5008,40 @@ fn partial_full_replace_cli_records_only_the_restored_namespace() {
     let (ok, shown) = run_cli_apply(repo.path(), &url, &[]);
     assert!(!ok, "{shown}");
     assert!(shown.contains("[beta] API request failed (400)"), "{shown}");
-    let restores = requests
+    // Each restore carries its own namespace's rows and nothing else; the stub
+    // seals whatever it is sent, so the ledger alone would not show that.
+    let restores: Vec<_> = requests
         .lock()
         .unwrap()
         .iter()
         .filter(|request| request.starts_with("POST /restore"))
-        .count();
-    assert_eq!(restores, 2, "both namespaces were attempted: {shown}");
+        .map(|request| {
+            let (head, body) = request.split_once("\r\n\r\n").unwrap();
+            let namespace = head
+                .lines()
+                .find_map(|line| line.strip_prefix("x-ferrum-namespace: "))
+                .unwrap_or_default();
+            let body: GatewayConfig = serde_json::from_str(body).unwrap();
+            let rows: Vec<_> = body
+                .proxies
+                .into_iter()
+                .map(|proxy| (proxy.namespace, proxy.id))
+                .collect();
+            (namespace.to_string(), rows)
+        })
+        .collect();
+    let row = |namespace: &str, id: &str| (namespace.to_string(), id.to_string());
+    assert_eq!(
+        restores,
+        [
+            ("alpha".to_string(), vec![row("alpha", "a-new")]),
+            (
+                "beta".to_string(),
+                vec![row("beta", "b-known"), row("beta", "b-new")]
+            ),
+        ],
+        "{shown}"
+    );
     let saved = saved_cli_state(repo.path());
     assert_eq!(
         saved.resources.keys().cloned().collect::<BTreeSet<_>>(),

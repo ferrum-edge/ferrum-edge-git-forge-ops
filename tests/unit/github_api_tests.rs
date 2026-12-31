@@ -50,6 +50,8 @@ fn test_client() -> reqwest::Client {
     reqwest::Client::builder()
         .user_agent("gitforgeops/0.1")
         .timeout(Duration::from_secs(5))
+        // The stubs are on loopback; a proxy in the environment is not.
+        .no_proxy()
         .build()
         .expect("test client")
 }
@@ -1848,6 +1850,14 @@ async fn rotate_and_deliver_discovers_the_recipient_against_the_api_base() {
 /// stays the one its owner still holds, on GitHub and in the staged shards.
 #[tokio::test]
 async fn rotation_for_a_recipient_without_a_usable_key_writes_nothing() {
+    // Rotation reads the gateway mode from the process environment, which
+    // `env_tests` changes while this binary runs.
+    if !super::http_client_tests::in_isolated_child(
+        "unit::github_api_tests::rotation_for_a_recipient_without_a_usable_key_writes_nothing",
+        &[("FERRUM_GATEWAY_MODE", "api")],
+    ) {
+        return;
+    }
     let slot = slot_path("ferrum", "app", "keyauth/key");
     for (status, keys, reason) in [
         (200, "[]", "no compatible SSH public key"),

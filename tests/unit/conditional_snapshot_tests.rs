@@ -989,6 +989,48 @@ async fn ambiguous_consumer_create_and_batch_preserve_complete_rows_and_refuse_b
     }
 }
 
+/// API specs and trust bundles must name the namespace that was read. A missing
+/// or null one is not read as `ferrum`, not even in `ferrum` itself.
+#[test]
+fn conditional_backup_requires_an_explicit_namespace_on_opaque_rows() {
+    for namespace in [NS, "ferrum"] {
+        for section in ["api_specs", "gateway_trust_bundles"] {
+            let read = |row: Value| {
+                let mut body =
+                    envelope(&GatewayConfig::default(), &BackupExtras::default(), NS_TAG);
+                if section == "api_specs" {
+                    body[section]["items"] = json!([row]);
+                } else {
+                    body[section] = json!([row]);
+                }
+                body["counts"][section] = json!(1);
+                conditional_backup(
+                    &body.to_string(),
+                    namespace,
+                    Some(NS_TAG),
+                    None,
+                    Some("no-store"),
+                )
+            };
+            assert!(
+                read(json!({"id": "row", "namespace": namespace})).is_ok(),
+                "{namespace} {section}"
+            );
+            for row in [
+                json!({"id": "row"}),
+                json!({"id": "row", "namespace": null}),
+                json!({"id": "row", "namespace": ""}),
+                json!({"id": "row", "namespace": "foreign"}),
+            ] {
+                assert!(
+                    read(row.clone()).is_err(),
+                    "{namespace} {section} accepted {row}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn conditional_backup_validates_optional_namespace_registry_section() {
     let mut body = envelope(&GatewayConfig::default(), &BackupExtras::default(), NS_TAG);
