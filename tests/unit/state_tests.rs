@@ -3,6 +3,7 @@ use std::sync::Mutex;
 use std::collections::BTreeMap;
 
 use gitforgeops::config::schema::GatewayConfig;
+use gitforgeops::config::OwnershipMode;
 use gitforgeops::diff::resource_diff::{state_key, state_key_namespace, DiffAction, ResourceDiff};
 use gitforgeops::state::{AllocationBinding, PendingCreateScope, StateFile};
 use tempfile::TempDir;
@@ -653,7 +654,11 @@ fn authoritative_absence_removes_stale_managed_denominator_entries() {
     let actual = BTreeMap::from([("ferrum".to_string(), GatewayConfig::default())]);
 
     assert_eq!(
-        state.reconcile_absent_managed_resources(&GatewayConfig::default(), &actual),
+        state.reconcile_absent_managed_resources(
+            &GatewayConfig::default(),
+            &actual,
+            &OwnershipMode::Shared
+        ),
         1
     );
     assert!(!state.resources.contains_key(&stale_key));
@@ -664,8 +669,9 @@ fn authoritative_absence_removes_stale_managed_denominator_entries() {
 }
 
 /// `rotate` in exclusive mode records a binding for a live Consumer the ledger
-/// does not name yet. It stays while the Consumer is declared and live, and
-/// goes as soon as either ends; an unread namespace proves neither.
+/// does not name yet. It stays while the Consumer is declared and live and
+/// ownership is exclusive, and goes as soon as one of these ends; an unread
+/// namespace proves nothing.
 #[test]
 fn an_unrecorded_consumers_binding_lives_as_long_as_the_consumer() {
     let consumer: gitforgeops::config::schema::Consumer = serde_json::from_value(
@@ -677,12 +683,32 @@ fn an_unrecorded_consumers_binding_lives_as_long_as_the_consumer() {
         ..GatewayConfig::default()
     };
     let absent = GatewayConfig::default();
-    for (case, desired, actual, kept) in [
-        ("declared and live", &present, Some(&present), true),
-        ("gone from the gateway", &present, Some(&absent), false),
-        ("no longer declared", &absent, Some(&present), false),
-        ("gone from both", &absent, Some(&absent), false),
-        ("namespace not read", &absent, None, true),
+    use OwnershipMode::{Exclusive, Shared};
+    for (case, ownership, desired, actual, kept) in [
+        (
+            "declared and live",
+            Exclusive,
+            &present,
+            Some(&present),
+            true,
+        ),
+        ("now shared", Shared, &present, Some(&present), false),
+        (
+            "gone from the gateway",
+            Exclusive,
+            &present,
+            Some(&absent),
+            false,
+        ),
+        (
+            "no longer declared",
+            Exclusive,
+            &absent,
+            Some(&present),
+            false,
+        ),
+        ("gone from both", Exclusive, &absent, Some(&absent), false),
+        ("namespace not read", Exclusive, &absent, None, true),
     ] {
         let mut state = StateFile::default();
         state.update_consumer_basicauth_binding_at_index(
@@ -697,7 +723,7 @@ fn an_unrecorded_consumers_binding_lives_as_long_as_the_consumer() {
             .into_iter()
             .collect();
         assert_eq!(
-            state.reconcile_absent_managed_resources(desired, &actual),
+            state.reconcile_absent_managed_resources(desired, &actual, &ownership),
             0
         );
         assert_eq!(

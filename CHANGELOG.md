@@ -11,11 +11,12 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- In `exclusive` ownership mode, the first `apply` after `rotate` changed a basic
-  auth password of a Consumer that the ledger did not name yet dropped the proof
-  of that password. The next comparison reported the password as changed, and the
-  next `apply` wrote it again. The proof now stays while the Consumer is both
-  declared and live.
+- In `exclusive` ownership mode, the first incremental `apply` after `rotate`
+  changed a basic auth password of a Consumer that the ledger did not name yet
+  dropped the proof of that password. The next comparison reported the password as
+  changed, and the next `apply` wrote it again. An incremental `apply` in this mode
+  now keeps the proof while the Consumer is both declared and live. `full_replace`
+  still clears it, and `shared` mode is unchanged.
 - The trusted pull request review prepares and accepts an input manifest of up to
   4 MiB. Its verification refused one over 1 MiB, which a pull request within the
   5,000 file limit could reach. Input that needs a larger manifest is now refused

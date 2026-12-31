@@ -577,7 +577,8 @@ hash, or reading `FERRUM_BASIC_AUTH_HMAC_SECRET`. If post-write verification
 fails or shows an intervening revision, or after `full_replace` (`POST /restore`
 returns counts only without a per-row revision receipt), bindings are cleared
 fail-closed so the next admin comparison surfaces drift. `apply` also drops the
-binding of a Consumer that is neither in the ledger nor both declared and live.
+binding of a Consumer that is not in the ledger, unless ownership is `exclusive`
+and the Consumer is both declared and live.
 On subsequent admin `GET /backup` comparisons (`diff`, `plan`, `review`,
 `apply`), an entry converges only when that binding verifies; reseeding the
 bundle, recovering from a failed rotation push, or editing the Consumer

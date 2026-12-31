@@ -3637,8 +3637,11 @@ async fn cmd_apply(
             for warning in &reconciled_pending.warnings {
                 eoutln!("Warning: {}", safe_block(warning));
             }
-            let reconciled_absent =
-                state.reconcile_absent_managed_resources(&desired, &actual_by_namespace);
+            let reconciled_absent = state.reconcile_absent_managed_resources(
+                &desired,
+                &actual_by_namespace,
+                &resolved.ownership.mode,
+            );
             if reconciled_pending.changed() || reconciled_absent > 0 {
                 state.save()?;
             }

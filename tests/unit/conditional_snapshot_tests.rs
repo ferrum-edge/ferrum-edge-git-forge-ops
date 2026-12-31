@@ -213,7 +213,7 @@ fn coherent_snapshot_requires_all_maps_exact_coverage_seals_and_header_agreement
     assert!(!debug.contains(NS_TAG));
 }
 
-type Reply = (u16, String, Vec<(String, String)>);
+pub(super) type Reply = (u16, String, Vec<(String, String)>);
 
 /// What the stub gateway received, and a guard over its reply closure.
 ///
@@ -222,13 +222,13 @@ type Reply = (u16, String, Vec<(String, String)>);
 /// error passed while the "must not" guard fired. The stub catches the panic,
 /// records it and answers 500, and dropping this handle fails the test
 /// (#697). Keep it bound (`_requests`, not `_`) for the whole test.
-struct Requests {
+pub(super) struct Requests {
     seen: Arc<Mutex<Vec<String>>>,
     panics: Arc<Mutex<Vec<String>>>,
 }
 
 impl Requests {
-    fn lock(&self) -> std::sync::LockResult<std::sync::MutexGuard<'_, Vec<String>>> {
+    pub(super) fn lock(&self) -> std::sync::LockResult<std::sync::MutexGuard<'_, Vec<String>>> {
         self.seen.lock()
     }
 }
@@ -258,7 +258,7 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_else(|| "non-string panic payload".to_string())
 }
 
-fn gateway_env(
+pub(super) fn gateway_env(
     reply: impl Fn(&str, usize) -> Reply + Send + Sync + 'static,
 ) -> (EnvConfig, Requests) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -337,7 +337,7 @@ fn gateway(
     (AdminClient::new_scoped(&env, [NS]).unwrap(), requests)
 }
 
-fn healthy() -> Reply {
+pub(super) fn healthy() -> Reply {
     (
         200,
         json!({"status": "ok", "mode": "database", "admin_writes_enabled": true}).to_string(),
@@ -345,7 +345,7 @@ fn healthy() -> Reply {
     )
 }
 
-fn verified(row: &Value, tag: &str) -> Reply {
+pub(super) fn verified(row: &Value, tag: &str) -> Reply {
     (
         200,
         row.to_string(),
