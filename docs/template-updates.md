@@ -17,6 +17,11 @@ old audit policy refuses the new `Cargo.lock`. Read
 first. From `v1.5.0` or older, your old checker refuses the update too, and the first
 pull request takes both files.
 
+**From `v1.5.0` or older to `v1.6.0`, update in two pull requests too.** Only your old
+checker refuses that update. Read
+[When the supply-chain check refuses the update](#when-the-supply-chain-check-refuses-the-update)
+first.
+
 ## The model
 
 The tool keeps one recorded baseline and does a three-way comparison:
@@ -426,8 +431,10 @@ the release you adopt in place of `<tag>`:
      `.github/scripts/check_supply_chain.py` before the commit. The next section
      says why, and what differs from `v1.2.0` or older.
    - **If you added exceptions of your own,** do not check out the policy. Remove
-     only its `RUSTSEC-2026-0620` entry. In step 2 the updater then reports the file
-     as a conflict; keep yours with `--keep .github/cargo-audit-policy.json`.
+     only its `RUSTSEC-2026-0620` entry, and run
+     `git add .github/cargo-audit-policy.json` before the commit. In step 2 the
+     updater then reports the file as a conflict; keep yours with
+     `--keep .github/cargo-audit-policy.json`.
 2. Merge it. Then create your update branch from the new `main`, or update an
    existing one from it, and run `apply --to <tag>` as above. The updater sees that
    the policy is already adopted. The rest now passes.

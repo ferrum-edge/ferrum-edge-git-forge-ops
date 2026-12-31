@@ -110,13 +110,14 @@ migration runs. No repository setting changes.
 
 ## Changes and known limitations
 
-- **Rotated passwords in `exclusive` mode:** the first incremental `apply` after
-  `rotate` changed the basic auth password of a Consumer that the ledger did not name
-  yet dropped the proof of that password. The password then showed as changed, and the
-  next `apply` wrote it again. The proof now stays. `shared` mode is unchanged.
-- **Large pull requests:** the trusted review refused a pull request within the limit
-  of 5,000 files when the list of its files was over 1 MiB. The limit of the list is
-  now 4 MiB.
+- **Rotated passwords in `exclusive` mode** (affects `v1.0.0` to `v1.6.0`): the first
+  incremental `apply` after `rotate` changed the basic auth password of a Consumer that
+  the ledger did not name yet dropped the proof of that password. The password then
+  showed as changed, and the next `apply` wrote it again. The proof now stays. `shared`
+  mode is unchanged.
+- **Large pull requests** (affects `v1.0.0` to `v1.6.0`): the trusted review refused a
+  pull request within the limit of 5,000 files when the list of its files was over
+  1 MiB. The limit of the list is now 4 MiB.
 - **`curve25519-dalek` 4.1.4** fixes RUSTSEC-2026-0620. GitForgeOps was not affected:
   the flaw needs a build with a nightly toolchain. The audit policy has no exception
   left.
