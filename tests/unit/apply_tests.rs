@@ -499,6 +499,109 @@ fn every_api_strategy_rejects_repository_authored_spec_ownership_tags() {
 }
 
 #[test]
+fn spec_ownership_tags_are_refused_on_every_kind_that_can_carry_one() {
+    let mut tagged_upstream = upstream("forged-upstream", "team-alpha");
+    tagged_upstream.api_spec_id = Some("spec-a".to_string());
+    for (desired, row) in [
+        (
+            GatewayConfig {
+                upstreams: vec![tagged_upstream],
+                ..Default::default()
+            },
+            "Upstream `forged-upstream`",
+        ),
+        (
+            GatewayConfig {
+                plugin_configs: vec![plugin_config(
+                    "forged-plugin",
+                    "team-alpha",
+                    "p1",
+                    Some("spec-a"),
+                )],
+                ..Default::default()
+            },
+            "PluginConfig `forged-plugin`",
+        ),
+    ] {
+        let error = validate_no_desired_spec_tags(&desired)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(row), "{error}");
+        assert!(error.contains("admin-generated"), "{error}");
+    }
+}
+
+/// `/restore` deletes the namespace, so a backup whose `api_specs` section does
+/// not prove the whole ownership graph must refuse before the request.
+#[test]
+fn full_replace_refuses_malformed_api_spec_evidence() {
+    let (desired, actual) = spec_owned_graph();
+    let valid = serde_json::json!({
+        "id": "spec-a", "namespace": "team-alpha", "proxy_id": "spec-proxy",
+    });
+    let with = |field: &str, value: serde_json::Value| {
+        let mut item = valid.clone();
+        item[field] = value;
+        serde_json::json!({"section_version": "2", "items": [item]})
+    };
+    for (section, reason) in [
+        (serde_json::json!([valid]), "`items` array"),
+        (with("id", serde_json::Value::Null), "string `id`"),
+        (with("id", "".into()), "string `id`"),
+        (with("proxy_id", serde_json::Value::Null), "`proxy_id`"),
+        (with("proxy_id", "".into()), "`proxy_id`"),
+        (
+            with("namespace", "team-beta".into()),
+            "declares namespace `team-beta`",
+        ),
+        (
+            with("namespace", serde_json::Value::Null),
+            "API spec `spec-a`",
+        ),
+        (
+            serde_json::json!({"section_version": "2", "items": [valid, valid]}),
+            "duplicate id `spec-a`",
+        ),
+    ] {
+        let extras = gitforgeops::http_client::BackupExtras {
+            api_specs: Some(section.clone()),
+            ..Default::default()
+        };
+        let error = preserve_spec_owned_graph(&desired, &actual, &extras, "team-alpha")
+            .expect_err(&section.to_string())
+            .to_string();
+        assert!(error.contains("refusing full_replace"), "{error}");
+        assert!(error.contains(reason), "{section}: {error}");
+    }
+}
+
+#[test]
+fn full_replace_refuses_plugin_collisions_and_rows_tagged_with_an_absent_spec() {
+    let (mut desired, actual) = spec_owned_graph();
+    // A tag whose document is missing would be stripped by the restore.
+    let mut orphaned = actual.clone();
+    let mut orphan = upstream("orphan", "team-alpha");
+    orphan.api_spec_id = Some("spec-gone".to_string());
+    orphaned.upstreams.push(orphan);
+    let error =
+        preserve_spec_owned_graph(&desired, &orphaned, &spec_extras(&["spec-a"]), "team-alpha")
+            .unwrap_err()
+            .to_string();
+    assert!(error.contains("`orphan`"), "{error}");
+    assert!(error.contains("`spec-gone`"), "{error}");
+
+    desired.plugin_configs = vec![plugin_config("spec-plugin", "team-alpha", "p1", None)];
+    let error =
+        preserve_spec_owned_graph(&desired, &actual, &spec_extras(&["spec-a"]), "team-alpha")
+            .unwrap_err()
+            .to_string();
+    assert!(
+        error.contains("PluginConfig `spec-plugin` conflicts"),
+        "{error}"
+    );
+}
+
+#[test]
 fn interactive_preview_includes_pending_create_ownership_assertions() {
     let desired_upstream = upstream("pending-upstream", "team-alpha");
     let desired = GatewayConfig {
@@ -1291,6 +1394,102 @@ async fn ambiguous_create_is_sent_once_and_recovered_from_authoritative_backup()
         1,
         "exact readback still needs an idempotent ownership assertion"
     );
+}
+
+/// An ambiguous create that cannot be proven either way stops the run: the
+/// write may have committed, so nothing is replayed, recorded, or attempted in
+/// a later namespace.
+#[tokio::test]
+async fn an_unverifiable_ambiguous_create_stops_the_run_and_records_nothing() {
+    let desired = GatewayConfig {
+        upstreams: vec![upstream("u1", "ferrum"), upstream("u2", "team-b")],
+        ..Default::default()
+    };
+    let committed = GatewayConfig {
+        upstreams: vec![desired.upstreams[0].clone()],
+        ..Default::default()
+    };
+    let backup = |status, body: String, headers: Vec<(String, String)>| {
+        vec![("GET /backup".to_string(), status, body, headers)]
+    };
+    let exact = || backup(200, serde_json::to_string(&committed).unwrap(), vec![]);
+    let cached = vec![("X-Data-Source".to_string(), "cached".to_string())];
+    let gone = r#"{"error":"not found"}"#;
+
+    let mut absent_tag = exact();
+    absent_tag.push(("GET /upstreams/u1".into(), 404, gone.into(), vec![]));
+    let mut refused_assertion = exact();
+    refused_assertion.extend(tagged_rows(&committed));
+    refused_assertion.push(("PUT /upstreams/u1".into(), 500, "{}".into(), vec![]));
+
+    for (case, routes, reason, assertions) in [
+        (
+            "unreadable backup",
+            backup(500, "{}".into(), vec![]),
+            "verification",
+            0,
+        ),
+        (
+            "cached backup",
+            backup(200, serde_json::to_string(&committed).unwrap(), cached),
+            "cached",
+            0,
+        ),
+        (
+            "row missing from the conditional read",
+            absent_tag,
+            "did not show that row",
+            0,
+        ),
+        (
+            "ownership assertion refused",
+            refused_assertion,
+            "ownership assertion failed",
+            1,
+        ),
+    ] {
+        let mut routes = routes;
+        routes.extend([
+            ("GET /health".into(), 200, HEALTHY.into(), vec![]),
+            ("POST /batch".into(), 501, "{}".into(), vec![]),
+            (
+                "POST /upstreams".into(),
+                502,
+                r#"{"error":"response lost"}"#.into(),
+                vec![],
+            ),
+        ]);
+        let (url, requests) = spawn_recording_gateway(routes);
+        let planned_actuals = empty_actuals(&["ferrum", "team-b"]);
+        let result = apply_api(
+            &desired,
+            &stub_client(url),
+            &["ferrum".to_string(), "team-b".to_string()],
+            OwnershipScope::Exclusive,
+            Some(&planned_actuals),
+            Some(&no_extras(&planned_actuals)),
+            &ApplyOptions::default(),
+        )
+        .await
+        .expect("a fatal stop is reported on the result");
+
+        let fatal = result.fatal_error.clone().unwrap_or_default();
+        assert!(fatal.contains("Upstream `u1`"), "{case}: {fatal}");
+        assert!(fatal.contains(reason), "{case}: {fatal}");
+        assert_eq!(result.created, 0, "{case}");
+        assert!(result.applied_incremental.is_empty(), "{case}");
+        assert!(result.adopted.is_empty(), "{case}");
+        let requests = requests.lock().unwrap();
+        let sent = |needle: &str| requests.iter().filter(|r| r.starts_with(needle)).count();
+        assert_eq!(sent("POST /upstreams"), 1, "{case}: never replayed");
+        assert_eq!(sent("PUT /upstreams/u1"), assertions, "{case}");
+        assert!(
+            requests
+                .iter()
+                .all(|r| r.starts_with("GET ") || !r.contains("x-ferrum-namespace: team-b")),
+            "{case}: no later namespace is written"
+        );
+    }
 }
 
 /// Ferrum Edge's admin write gate while its config database is unavailable.
@@ -4372,6 +4571,8 @@ fn spawn_prune_gateway(
                             .push((method.into(), namespace.into(), path.into()));
                         if method == "GET" && path == "/health" {
                             (200, HEALTHY.to_string(), None)
+                        } else if method == "GET" && path == "/cluster" {
+                            (404, r#"{"error":"not found"}"#.into(), None)
                         } else if method == "GET" && path == "/backup" {
                             let config = gitforgeops::config::filter_config_by_namespace(
                                 &state.live,
@@ -4598,6 +4799,258 @@ fn failed_rename_cli_preserves_incumbent_and_journal_on_unchanged_retries() {
             assert_eq!(gateway.live.proxies[0].id, "api-v1");
         }
     }
+}
+
+/// A repository checkout for a CLI apply against a loopback gateway: the
+/// environment `prod`, `desired` under `resources/`, and `state` as its ledger.
+#[cfg(unix)]
+fn cli_apply_repo(environment: &str, desired: &[Proxy], state: &StateFile) -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    for directory in [".gitforgeops", ".state"] {
+        std::fs::create_dir_all(root.join(directory)).unwrap();
+    }
+    std::fs::write(
+        root.join(".gitforgeops/config.yaml"),
+        format!("version: 1\ndefault_environment: prod\nenvironments:\n  prod:\n{environment}"),
+    )
+    .unwrap();
+    for proxy in desired {
+        let directory = root.join(format!("resources/{}/proxies", proxy.namespace));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(
+            directory.join(format!("{}.yaml", proxy.id)),
+            gitforgeops::yaml::to_string(&serde_json::json!({"kind": "Proxy", "spec": proxy}))
+                .unwrap(),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        root.join(".state/prod.json"),
+        serde_json::to_vec(state).unwrap(),
+    )
+    .unwrap();
+    let validator = root.join("validator");
+    std::fs::write(&validator, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&validator, std::fs::Permissions::from_mode(0o755)).unwrap();
+    repo
+}
+
+/// Run `gitforgeops apply --auto-approve <flags>` in `root` against `url`.
+#[cfg(unix)]
+fn run_cli_apply(root: &std::path::Path, url: &str, flags: &[&str]) -> (bool, String) {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_gitforgeops"));
+    command.current_dir(root).env_clear();
+    for name in ["PATH", "HOME", "TMPDIR"] {
+        if let Ok(value) = std::env::var(name) {
+            command.env(name, value);
+        }
+    }
+    // As in `diff_exit_tests`: the coverage collector's destination survives
+    // env_clear() and the checkout, which is deleted after the test.
+    let profile_dir = tempfile::tempdir().unwrap();
+    let profile_path = std::env::var_os("LLVM_PROFILE_FILE")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| profile_dir.path().join("default_%m_%p.profraw"));
+    let output = command
+        .env(
+            "LLVM_PROFILE_FILE",
+            std::env::current_dir().unwrap().join(profile_path),
+        )
+        .args(["apply", "--auto-approve"])
+        .args(flags)
+        .env("FERRUM_GATEWAY_MODE", "api")
+        .env("FERRUM_GATEWAY_URL", url)
+        .env("FERRUM_ALLOW_INSECURE_HTTP", "true")
+        .env(
+            "FERRUM_ADMIN_JWT_SECRET",
+            "test-secret-must-be-32-chars-long",
+        )
+        .env("FERRUM_GATEWAY_MAX_RETRIES", "0")
+        .env("FERRUM_EDGE_BINARY_PATH", root.join("validator"))
+        .output()
+        .unwrap();
+    let shown = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (output.status.success(), shown)
+}
+
+#[cfg(unix)]
+fn saved_cli_state(root: &std::path::Path) -> StateFile {
+    serde_json::from_slice(&std::fs::read(root.join(".state/prod.json")).unwrap()).unwrap()
+}
+
+/// The large-prune guard refuses before any write, and measures shared mode
+/// against the managed rows only: 1 of 2 managed rows is 50%, although it is
+/// 10% of the ten live rows and would pass a 25% threshold.
+#[cfg(unix)]
+#[test]
+fn large_prune_cli_refuses_before_any_write_until_it_is_allowed() {
+    let managed = GatewayConfig {
+        proxies: vec![
+            routed_proxy("kept", "ferrum", "/kept"),
+            routed_proxy("removed", "ferrum", "/removed"),
+        ],
+        ..Default::default()
+    };
+    let mut with_unmanaged = managed.clone();
+    for index in 0..8 {
+        with_unmanaged.proxies.push(routed_proxy(
+            &format!("admin-{index}"),
+            "ferrum",
+            &format!("/admin-{index}"),
+        ));
+    }
+    for (mode, live, scope) in [
+        ("shared", &with_unmanaged, "managed resources"),
+        ("exclusive", &managed, "live resources"),
+    ] {
+        let (url, gateway) = spawn_prune_gateway(live.clone(), None);
+        let mut ledger = proxy_ledger(&managed);
+        ledger.environment = "prod".into();
+        let repo = cli_apply_repo(
+            &format!(
+                "    apply_strategy: incremental\n    ownership:\n      mode: {mode}\n      namespaces: [ferrum]\n      large_prune_threshold_percent: 25\n"
+            ),
+            &managed.proxies[..1],
+            &ledger,
+        );
+
+        let (ok, shown) = run_cli_apply(repo.path(), &url, &[]);
+        assert!(!ok, "{mode}: {shown}");
+        assert!(
+            shown.contains(&format!(
+                "would delete 50.00% of {scope} in scope (1/2, threshold 25%)"
+            )),
+            "{mode}: {shown}"
+        );
+        assert!(shown.contains("--allow-large-prune"), "{mode}: {shown}");
+        {
+            let gateway = gateway.lock().unwrap();
+            assert!(
+                gateway
+                    .requests
+                    .iter()
+                    .all(|(method, _, _)| method == "GET"),
+                "{mode}: {:?}",
+                gateway.requests
+            );
+            assert_eq!(gateway.live.proxies.len(), live.proxies.len());
+        }
+        assert_eq!(
+            saved_cli_state(repo.path()).resources,
+            ledger.resources,
+            "{mode}: a refused prune leaves the ledger alone"
+        );
+
+        let (ok, shown) = run_cli_apply(repo.path(), &url, &["--allow-large-prune"]);
+        assert!(ok, "{mode}: {shown}");
+        let gateway = gateway.lock().unwrap();
+        let deleted: Vec<_> = gateway
+            .requests
+            .iter()
+            .filter(|(method, _, _)| method == "DELETE")
+            .map(|(_, _, path)| path.as_str())
+            .collect();
+        assert_eq!(deleted, ["/proxies/removed"], "{mode}");
+        assert_eq!(gateway.live.proxies.len(), live.proxies.len() - 1);
+        assert_eq!(
+            saved_cli_state(repo.path())
+                .resources
+                .into_keys()
+                .collect::<Vec<_>>(),
+            [state_key("ferrum", "Proxy", "kept")],
+            "{mode}"
+        );
+    }
+}
+
+/// A full replace that lands in one namespace and is refused in the next must
+/// record exactly the namespace whose `/restore` committed, and must not stamp
+/// the run as the last clean apply.
+#[cfg(unix)]
+#[test]
+fn partial_full_replace_cli_records_only_the_restored_namespace() {
+    let desired = [
+        routed_proxy("a-new", "alpha", "/a"),
+        routed_proxy("b-known", "beta", "/b"),
+        routed_proxy("b-new", "beta", "/b-new"),
+    ];
+    let mut ledger = proxy_ledger(&GatewayConfig {
+        proxies: vec![desired[1].clone()],
+        ..Default::default()
+    });
+    ledger.environment = "prod".into();
+    ledger.last_applied_commit = Some("previous-clean-commit".into());
+    let repo = cli_apply_repo(
+        "    apply_strategy: full_replace\n    ownership:\n      mode: exclusive\n      namespaces: [alpha, beta]\n",
+        &desired,
+        &ledger,
+    );
+    let (url, requests) = spawn_recording_gateway(vec![
+        ("GET /health".into(), 200, HEALTHY.into(), vec![]),
+        ("GET /backup".into(), 200, "{}".into(), vec![]),
+        (
+            "x-ferrum-namespace: beta".into(),
+            400,
+            r#"{"error":"restore refused"}"#.into(),
+            vec![],
+        ),
+        ("POST /restore".into(), 200, "{}".into(), vec![]),
+    ]);
+
+    let (ok, shown) = run_cli_apply(repo.path(), &url, &[]);
+    assert!(!ok, "{shown}");
+    assert!(shown.contains("[beta] API request failed (400)"), "{shown}");
+    // Each restore carries its own namespace's rows and nothing else; the stub
+    // seals whatever it is sent, so the ledger alone would not show that.
+    let restores: Vec<_> = requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| request.starts_with("POST /restore"))
+        .map(|request| {
+            let (head, body) = request.split_once("\r\n\r\n").unwrap();
+            let namespace = head
+                .lines()
+                .find_map(|line| line.strip_prefix("x-ferrum-namespace: "))
+                .unwrap_or_default();
+            let body: GatewayConfig = serde_json::from_str(body).unwrap();
+            let rows: Vec<_> = body
+                .proxies
+                .into_iter()
+                .map(|proxy| (proxy.namespace, proxy.id))
+                .collect();
+            (namespace.to_string(), rows)
+        })
+        .collect();
+    let row = |namespace: &str, id: &str| (namespace.to_string(), id.to_string());
+    assert_eq!(
+        restores,
+        [
+            ("alpha".to_string(), vec![row("alpha", "a-new")]),
+            (
+                "beta".to_string(),
+                vec![row("beta", "b-known"), row("beta", "b-new")]
+            ),
+        ],
+        "{shown}"
+    );
+    let saved = saved_cli_state(repo.path());
+    assert_eq!(
+        saved.resources.keys().cloned().collect::<BTreeSet<_>>(),
+        BTreeSet::from([
+            state_key("alpha", "Proxy", "a-new"),
+            state_key("beta", "Proxy", "b-known"),
+        ])
+    );
+    assert_eq!(saved.last_applied_commit, ledger.last_applied_commit);
 }
 
 #[tokio::test]

@@ -645,6 +645,53 @@ fn overlay_matches_fragment_by_file_stem() {
     );
 }
 
+/// An overlay fragment's explicit `id` wins over its file name, so a file named
+/// after one base fragment can target another.
+#[test]
+fn overlay_fragment_id_wins_over_its_file_stem() {
+    let mesh = overlaid_mesh(
+        &[
+            ("ferrum/mesh/core.yaml", CORE_FRAGMENT),
+            ("ferrum/mesh/extra.yaml", EXTRA_FRAGMENT),
+        ],
+        &[(
+            "ferrum/mesh/core.yaml",
+            "kind: MeshConfig\nid: extra\nspec:\n  peer_authentications: []\n  service_entries: []\n",
+        )],
+    );
+    assert!(mesh.service_entries.is_empty(), "extra.yaml was targeted");
+    assert_eq!(
+        mesh.peer_authentications.len(),
+        1,
+        "core.yaml, which only shares the file name, was not"
+    );
+}
+
+/// Ids match exactly, so a spaced overlay id is refused as such instead of
+/// selecting the unspaced base or reading as an orphan.
+#[test]
+fn overlay_fragment_id_with_surrounding_whitespace_is_refused() {
+    let resources_root = tempfile::tempdir().unwrap();
+    let overlay_root = tempfile::tempdir().unwrap();
+    write_tree(
+        resources_root.path(),
+        &[("ferrum/mesh/core.yaml", CORE_FRAGMENT)],
+    );
+    write_tree(
+        overlay_root.path(),
+        &[(
+            "ferrum/mesh/core.yaml",
+            "kind: MeshConfig\nid: \"core \"\nspec:\n  peer_authentications: []\n",
+        )],
+    );
+    let mut resources = load_resources(resources_root.path()).unwrap();
+    let error = apply_overlay(&mut resources, overlay_root.path())
+        .expect_err("a spaced id is not the base id")
+        .to_string();
+    assert!(error.contains("surrounding whitespace"), "{error}");
+    assert!(error.contains("core.yaml"), "{error}");
+}
+
 #[test]
 fn overlay_targeting_a_missing_mesh_fragment_is_rejected() {
     let resources_root = tempfile::tempdir().unwrap();

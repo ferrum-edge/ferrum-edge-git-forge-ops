@@ -210,6 +210,110 @@ fn admin_client_mtls_handles_cert_without_trailing_newline() {
     }
 }
 
+/// Run `test`, the caller's own path, alone in a child process that inherits no
+/// proxy variable or setting and sees `env` instead: both are process-global.
+/// True in the child, which runs the body; false in the parent once it passed.
+pub(super) fn in_isolated_child(test: &str, env: &[(&str, &str)]) -> bool {
+    const CHILD: &str = "GITFORGEOPS_ISOLATED_TEST";
+    if std::env::var_os(CHILD).is_some() {
+        return true;
+    }
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", test]).env_clear();
+    for name in ["PATH", "HOME", "TMPDIR", "LLVM_PROFILE_FILE"] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    let output = command
+        .env(CHILD, "1")
+        .envs(env.iter().copied())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}
+
+/// `FERRUM_GATEWAY_CA_CERT` makes a private gateway certificate acceptable, and
+/// only that one: another private certificate stays refused, and a value that
+/// is not a certificate is an error or trusts nothing. (That the public roots
+/// are dropped too cannot be shown here: it takes a publicly trusted key.)
+#[tokio::test]
+async fn the_configured_gateway_ca_admits_only_its_own_private_certificate() {
+    use super::promotion_tests::{replica, serve_replicas};
+    use gitforgeops::error::Error;
+
+    if !in_isolated_child(
+        "unit::http_client_tests::the_configured_gateway_ca_admits_only_its_own_private_certificate",
+        &[],
+    ) {
+        return;
+    }
+    let tickets = rustls::crypto::ring::Ticketer::new().unwrap();
+    let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let (pinned, trusted) = replica(&tickets);
+    let (_, untrusted) = replica(&tickets);
+    let pem = |der: &[u8]| {
+        let body = encode(der);
+        encode(
+            format!("-----BEGIN CERTIFICATE-----\n{body}\n-----END CERTIFICATE-----\n").as_bytes(),
+        )
+    };
+    let ca = pem(&pinned);
+    let no_certificate = encode(b"valid base64, but no certificate");
+    let env = |url: String, ca: Option<&str>| EnvConfig {
+        gateway_url: Some(url),
+        gateway_max_retries: 0,
+        ca_cert: ca.map(str::to_string),
+        ..base_env()
+    };
+    let health = |config, ca| {
+        let env = env(serve_replicas(vec![(config, 401)]), ca);
+        async move {
+            AdminClient::new_scoped(&env, TEST_NAMESPACES)
+                .expect("client builds")
+                .get_health()
+                .await
+                .expect_err("the stub never answers ready")
+        }
+    };
+
+    // Only a completed handshake can deliver the stub's 401.
+    let answered = health(Arc::clone(&trusted), Some(ca.as_str())).await;
+    assert!(
+        matches!(answered, Error::ApiError { status: 401, .. }),
+        "{answered}"
+    );
+    for (case, config, ca) in [
+        ("another certificate", untrusted, Some(ca.as_str())),
+        ("no pinned CA", Arc::clone(&trusted), None),
+        ("no certificate in the CA", trusted, Some(&no_certificate)),
+    ] {
+        let refused = health(config, ca).await;
+        assert!(matches!(refused, Error::HttpClient(_)), "{case}: {refused}");
+    }
+
+    for (ca, reason) in [
+        ("not base64!".to_string(), "CA cert decode"),
+        (
+            pem(b"not a certificate"),
+            "building the gateway HTTP client",
+        ),
+    ] {
+        let malformed = env("https://gateway.example:9000".into(), Some(&ca));
+        let error = AdminClient::new_scoped(&malformed, TEST_NAMESPACES)
+            .err()
+            .expect("a malformed CA is refused")
+            .to_string();
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
 #[tokio::test]
 async fn admin_client_honors_the_configured_request_timeout() {
     // A gateway that accepts the request and never answers: only the

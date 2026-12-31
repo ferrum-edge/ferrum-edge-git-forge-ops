@@ -207,6 +207,40 @@ fn timeout_band_upper_bound_triggers_error() {
     assert!(findings[0].is_blocking());
 }
 
+/// Both bounds are inclusive, and a value under the minimum is a finding too:
+/// it breaks healthy but slow backends.
+#[test]
+fn timeout_band_lower_bound_is_inclusive_and_blocks_below_it() {
+    let policies = PolicyConfig {
+        version: 1,
+        policies: PolicyRules {
+            proxy_timeout_bands: TimeoutBandsRuleConfig {
+                enabled: true,
+                severity: Severity::Error,
+                read_timeout_ms: TimeoutBand {
+                    min: Some(1000),
+                    max: Some(60_000),
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let cfg = GatewayConfig {
+        proxies: [999, 1000, 60_000]
+            .map(|ms| proxy(&format!("read-{ms}"), BackendScheme::Https, ms, true))
+            .into(),
+        ..Default::default()
+    };
+    let findings = evaluate_policies(&cfg, &policies);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].id, "read-999");
+    assert_eq!(findings[0].rule_id, "proxy_timeout_bands.read_timeout_ms");
+    assert!(findings[0].message.contains("below the minimum"));
+    assert!(findings[0].is_blocking());
+}
+
 #[test]
 fn backend_scheme_policy_flags_http() {
     let cfg = GatewayConfig {

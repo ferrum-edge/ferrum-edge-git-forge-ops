@@ -2263,7 +2263,7 @@ fn der(tag: u8, content: &[u8]) -> Vec<u8> {
 /// A server certificate for 127.0.0.1, signed by its own new Ed25519 key, so it
 /// is trusted only where it is the CA. Returns the certificate and a TLS server
 /// configuration that presents it and seals its session tickets with `tickets`.
-fn replica(
+pub(super) fn replica(
     tickets: &Arc<dyn rustls::server::ProducesTickets>,
 ) -> (Vec<u8>, Arc<rustls::ServerConfig>) {
     use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair as _};
@@ -2317,7 +2317,7 @@ fn replica(
 
 /// Serve one TLS connection per replica in `sequence` order (the last one
 /// repeats) with its status, and return the base URL.
-fn serve_replicas(sequence: Vec<(Arc<rustls::ServerConfig>, u16)>) -> String {
+pub(super) fn serve_replicas(sequence: Vec<(Arc<rustls::ServerConfig>, u16)>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind data plane");
     let base_url = format!("https://{}", listener.local_addr().expect("addr"));
     std::thread::spawn(move || {

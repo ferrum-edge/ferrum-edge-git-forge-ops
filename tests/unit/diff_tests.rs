@@ -978,6 +978,25 @@ fn breaking_detects_listen_port_change() {
 }
 
 #[test]
+fn breaking_detects_a_hosts_change_and_a_consumer_deletion() {
+    let reasons = breaking_reasons_for_proxy_change(|p| p.hosts = vec!["api.example".into()]);
+    assert_eq!(reasons, ["hosts changed"]);
+
+    let actual = GatewayConfig {
+        consumers: vec![make_consumer("app", "app")],
+        ..Default::default()
+    };
+    let desired = GatewayConfig::default();
+    let diffs = compute_diff(&desired, &actual).unwrap();
+    let breaking = detect_breaking_changes(&diffs, &desired, &actual);
+    assert_eq!(breaking.len(), 1);
+    assert_eq!(
+        (breaking[0].id.as_str(), breaking[0].reason.as_str()),
+        ("app", "Consumer deleted")
+    );
+}
+
+#[test]
 fn breaking_detects_frontend_tls_flip() {
     let reasons = breaking_reasons_for_proxy_change(|p| p.frontend_tls = true);
     assert!(
@@ -2808,4 +2827,131 @@ fn breaking_findings_stay_ordered_and_namespace_qualified_for_shared_ids() {
         .collect();
     assert_eq!(expected.len(), 3);
     assert_eq!(reasons, expected);
+}
+
+// --- basicauth certification -------------------------------------------------
+
+fn basicauth_consumer(basicauth: serde_json::Value) -> Consumer {
+    let mut consumer = make_consumer("app", "app");
+    consumer.credentials.insert("basicauth".into(), basicauth);
+    consumer
+}
+
+fn basicauth_hash(digit: char) -> String {
+    format!("hmac_sha256:{}", digit.to_string().repeat(64))
+}
+
+/// Rotation reads the hash of the entry it rotated. The wrong index, a
+/// malformed hash or a missing entry must read as "no evidence".
+#[test]
+fn a_live_basicauth_hash_is_read_only_at_its_own_index() {
+    use gitforgeops::diff::extract_basicauth_password_hash_at;
+
+    let (first, second) = (basicauth_hash('a'), basicauth_hash('b'));
+    let list = basicauth_consumer(serde_json::json!([
+        {"password_hash": first}, {"password_hash": second}, {"password_hash": "hmac_sha256:short"},
+    ]));
+    assert_eq!(
+        extract_basicauth_password_hash_at(&list, 0),
+        Some((3, first.as_str()))
+    );
+    assert_eq!(
+        extract_basicauth_password_hash_at(&list, 1),
+        Some((3, second.as_str()))
+    );
+    assert_eq!(extract_basicauth_password_hash_at(&list, 2), None);
+    assert_eq!(extract_basicauth_password_hash_at(&list, 3), None);
+
+    // The single-object form is entry 0 of one.
+    let object = basicauth_consumer(serde_json::json!({"password_hash": first}));
+    assert_eq!(
+        extract_basicauth_password_hash_at(&object, 0),
+        Some((1, first.as_str()))
+    );
+    assert_eq!(extract_basicauth_password_hash_at(&object, 1), None);
+    assert_eq!(
+        extract_basicauth_password_hash_at(&make_consumer("app", "app"), 0),
+        None
+    );
+}
+
+/// A binding certifies a password against the row that was just written, so any
+/// concurrent edit outside `basicauth` and the server timestamps refuses it.
+#[test]
+fn basicauth_certification_refuses_any_other_concurrent_edit() {
+    use gitforgeops::diff::consumer_matches_desired_except_basicauth;
+
+    let mut desired = basicauth_consumer(serde_json::json!([{"password": "plaintext-value"}]));
+    desired
+        .credentials
+        .insert("keyauth".into(), serde_json::json!([{"key": "k"}]));
+    let mut live = desired.clone();
+    live.credentials.insert(
+        "basicauth".into(),
+        serde_json::json!([{"password_hash": basicauth_hash('a')}]),
+    );
+    live.created_at = None;
+    live.updated_at = None;
+    assert!(consumer_matches_desired_except_basicauth(&desired, &live));
+
+    let edits: [fn(&mut Consumer); 4] = [
+        |c| c.username = "renamed".into(),
+        |c| c.custom_id = Some("other".into()),
+        |c| c.acl_groups.push("admins".into()),
+        |c| {
+            c.credentials
+                .insert("keyauth".into(), serde_json::json!([{"key": "other"}]));
+        },
+    ];
+    for (index, edit) in edits.iter().enumerate() {
+        let mut edited = live.clone();
+        edit(&mut edited);
+        assert!(
+            !consumer_matches_desired_except_basicauth(&desired, &edited),
+            "edit {index}"
+        );
+    }
+}
+
+/// The single-object `basicauth` form is certified and aligned like a list of
+/// one, and only for the exact password and live hash it was recorded for.
+#[test]
+fn an_object_form_basicauth_binding_aligns_only_its_own_pair() {
+    use gitforgeops::diff::{
+        align_verified_basicauth_bindings, compute_consumer_basicauth_bindings,
+    };
+
+    let config = |basicauth| GatewayConfig {
+        consumers: vec![basicauth_consumer(basicauth)],
+        ..Default::default()
+    };
+    let desired = config(serde_json::json!({"password": "applied-password"}));
+    let live = config(serde_json::json!({"password_hash": basicauth_hash('a')}));
+    let recorded = compute_consumer_basicauth_bindings(&desired.consumers[0], &live.consumers[0])
+        .expect("object pair is certified");
+    assert_eq!(recorded.len(), 1);
+    let bindings =
+        std::collections::BTreeMap::from([(state_key("ferrum", "Consumer", "app"), recorded)]);
+
+    let reseeded = config(serde_json::json!({"password": "reseeded-password"}));
+    let edited = config(serde_json::json!({"password_hash": basicauth_hash('b')}));
+    let as_list = config(serde_json::json!([{"password_hash": basicauth_hash('a')}]));
+    for (case, desired, live, drift) in [
+        ("recorded pair", &desired, &live, 0),
+        ("reseeded password", &reseeded, &live, 1),
+        ("edited live hash", &desired, &edited, 1),
+        ("different shape", &desired, &as_list, 1),
+    ] {
+        let mut aligned = live.clone();
+        align_verified_basicauth_bindings(desired, &mut aligned, &bindings);
+        assert_eq!(
+            compute_diff(desired, &aligned).unwrap().len(),
+            drift,
+            "{case}"
+        );
+    }
+    assert_eq!(
+        compute_consumer_basicauth_bindings(&desired.consumers[0], &as_list.consumers[0]),
+        None
+    );
 }

@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import io
 import json
@@ -111,6 +112,52 @@ class PrInputTests(unittest.TestCase):
                 make_archive(archive, extra)
                 with self.assertRaisesRegex(pr_input.InputError, expected):
                     pr_input.prepare(archive, temp / "output", HEAD_SHA)
+
+    def test_prepare_rejects_special_ambiguous_and_oversized_members(self):
+        yaml = "repo-root/resources/team/proxies/extra.yaml"
+
+        def special(kind):
+            def extra(bundle):
+                member = tarfile.TarInfo(yaml)
+                member.type = kind
+                member.linkname = "repo-root/build.rs"
+                bundle.addfile(member)
+
+            return extra
+
+        def regular(name, data="kind: Proxy\nspec: {}\n"):
+            return lambda bundle: add_file(bundle, name, data)
+
+        for label, extra, expected in [
+            ("hard link", special(tarfile.LNKTYPE), "links are forbidden"),
+            ("fifo", special(tarfile.FIFOTYPE), "special files are forbidden"),
+            (
+                # Extraction order would decide which bytes were reviewed.
+                "duplicate",
+                regular("repo-root/resources/team/proxies/api.yaml"),
+                "duplicate declarative path",
+            ),
+            (
+                "second root",
+                regular("other-root/resources/team/proxies/extra.yaml"),
+                "more than one top-level root",
+            ),
+            (
+                "oversized",
+                regular(yaml, "#" * (pr_input.MAX_FILE_BYTES + 1)),
+                "declarative file exceeds",
+            ),
+        ]:
+            with self.subTest(label), tempfile.TemporaryDirectory() as temp:
+                temp = Path(temp)
+                archive = temp / "pr.tar.gz"
+                output = temp / "output"
+                make_archive(archive, extra)
+                with self.assertRaisesRegex(pr_input.InputError, expected):
+                    pr_input.prepare(archive, output, HEAD_SHA)
+                self.assertEqual(
+                    list(output.iterdir()), [], "a refused archive writes nothing"
+                )
 
     def test_prepare_rejects_unsupported_declarative_file_extensions(self):
         for name in [
@@ -230,6 +277,64 @@ class PrInputTests(unittest.TestCase):
                 else:
                     target = output / "resources/team/proxies/api.yaml"
                     target.write_text("tampered")
+                with self.assertRaisesRegex(pr_input.InputError, expected):
+                    pr_input.verify(output, HEAD_SHA)
+
+    def test_verify_rejects_a_manifest_that_vouches_for_forbidden_input(self):
+        """The manifest travels with the artifact, so it cannot widen the input."""
+        api = "resources/team/proxies/api.yaml"
+
+        def declare(output, relative):
+            path = output / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("version: 1\n")
+            return {
+                "path": relative,
+                "size": path.stat().st_size,
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            }
+
+        def policy(output, manifest):
+            manifest["files"].append(declare(output, ".gitforgeops/policies.yaml"))
+
+        def script(output, manifest):
+            manifest["files"].append(declare(output, "resources/team/run.sh"))
+
+        def duplicate(_output, manifest):
+            manifest["files"].append(dict(manifest["files"][0]))
+
+        def missing(output, _manifest):
+            (output / api).unlink()
+
+        def executable(output, _manifest):
+            (output / api).chmod(0o755)
+
+        def symlink(output, _manifest):
+            # Same bytes, so only the file type can refuse it.
+            real = output.parent / "real.yaml"
+            (output / api).rename(real)
+            (output / api).symlink_to(real)
+
+        def schema(_output, manifest):
+            manifest["schema_version"] = 2
+
+        for change, expected in [
+            (policy, "unexpected path"),
+            (script, "unexpected path"),
+            (duplicate, "duplicate path"),
+            (missing, "path set differs"),
+            (executable, "executable file"),
+            (symlink, "non-regular file"),
+            (schema, "unsupported review artifact manifest schema"),
+        ]:
+            with self.subTest(change.__name__), tempfile.TemporaryDirectory() as temp:
+                temp = Path(temp)
+                archive = temp / "pr.tar.gz"
+                output = temp / "output"
+                make_archive(archive)
+                manifest = pr_input.prepare(archive, output, HEAD_SHA)
+                change(output, manifest)
+                (output / pr_input.MANIFEST_NAME).write_text(json.dumps(manifest))
                 with self.assertRaisesRegex(pr_input.InputError, expected):
                     pr_input.verify(output, HEAD_SHA)
 
