@@ -737,6 +737,33 @@ fn an_unrecorded_consumers_binding_lives_as_long_as_the_consumer() {
     }
 }
 
+/// A binding outlives its Consumer only where this run did not read the
+/// gateway: elsewhere a recreated Consumer would inherit stale evidence.
+#[test]
+fn absent_consumer_loses_its_binding_only_in_a_namespace_that_was_read() {
+    let gone = state_key("team", "Consumer", "stale");
+    let kept = state_key("other", "Consumer", "stale");
+    let mut state = StateFile::default();
+    for key in [&gone, &kept] {
+        state.resources.insert(key.clone(), "prior".to_string());
+        state
+            .basicauth_bindings
+            .insert(key.clone(), vec!["binding".to_string()]);
+    }
+    let read = BTreeMap::from([("team".to_string(), GatewayConfig::default())]);
+
+    assert_eq!(
+        state.reconcile_absent_managed_resources(
+            &GatewayConfig::default(),
+            &read,
+            &OwnershipMode::Exclusive
+        ),
+        1
+    );
+    assert_eq!(state.resources.keys().collect::<Vec<_>>(), [&kept]);
+    assert_eq!(state.basicauth_bindings.keys().collect::<Vec<_>>(), [&kept]);
+}
+
 #[test]
 fn state_load_uses_requested_environment_name() {
     // The selected environment path is authoritative. Loading a file through
