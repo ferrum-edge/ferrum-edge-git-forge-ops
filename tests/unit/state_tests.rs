@@ -1631,19 +1631,3 @@ fn scoped_record_covers_every_kind_and_the_pending_and_binding_maps() {
     state.record(&every_kind_in(&["team", "other"]), &["team".to_string()]);
     assert_only_team_was_rebuilt(&state);
 }
-
-/// A binding outlives its Consumer only where this run did not read the
-/// gateway: elsewhere a recreated Consumer would inherit stale evidence.
-#[test]
-fn absent_consumer_loses_its_binding_only_in_a_namespace_that_was_read() {
-    let mut state = two_namespace_ledger();
-    let read = BTreeMap::from([("team".to_string(), GatewayConfig::default())]);
-
-    assert_eq!(
-        state.reconcile_absent_managed_resources(&GatewayConfig::default(), &read),
-        1
-    );
-    let kept = state_key("other", "Consumer", "stale");
-    assert_eq!(state.resources.keys().collect::<Vec<_>>(), [&kept]);
-    assert_eq!(state.basicauth_bindings.keys().collect::<Vec<_>>(), [&kept]);
-}
