@@ -2299,7 +2299,8 @@ pub enum RetryDecision {
 ///   ([`is_busy_namespace_refusal`]) ⇒ Edge could not lock the namespace, so
 ///   nothing was deleted or written: safe to retry.
 /// - 500 with `failure_class: data_integrity` on a read ⇒ a stored row cannot
-///   be decoded ([`is_undecodable_row_refusal`]); a retry reads it again.
+///   be decoded ([`is_undecodable_row_refusal`]). A retry would read the same
+///   row, so it is never retried.
 /// - `/restore` 500 with `failure_class: data_integrity` ⇒ nothing was
 ///   deleted, but the same stored data fails every retry: never retried.
 pub fn classify_retry(status: u16, body: &ApiErrorBody, kind: RequestKind) -> RetryDecision {
