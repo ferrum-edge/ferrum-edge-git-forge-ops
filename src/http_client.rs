@@ -1172,7 +1172,7 @@ impl AdminClient {
             return Ok(None);
         }
         if resp.status != 200 {
-            return Err(conditional::invalid());
+            return Err(refused_evidence(resp, "verification_error_details"));
         }
         ConsumerEvidence::from_response(
             &resp.body,
@@ -1198,8 +1198,11 @@ impl AdminClient {
                     .header("X-Ferrum-Namespace", namespace)
             })
             .await?;
-        if resp.status != 200 || !resp.evidence_headers_valid {
+        if !resp.evidence_headers_valid {
             return Err(conditional::invalid());
+        }
+        if resp.status != 200 {
+            return Err(refused_evidence(&resp, "backup_error_details"));
         }
         conditional::conditional_backup(
             &resp.body,
@@ -2295,6 +2298,8 @@ pub enum RetryDecision {
 /// - `/restore` 503 with only Edge's busy-namespace `error`
 ///   ([`is_busy_namespace_refusal`]) ⇒ Edge could not lock the namespace, so
 ///   nothing was deleted or written: safe to retry.
+/// - 500 with `failure_class: data_integrity` on a read ⇒ a stored row cannot
+///   be decoded ([`is_undecodable_row_refusal`]); a retry reads it again.
 /// - `/restore` 500 with `failure_class: data_integrity` ⇒ nothing was
 ///   deleted, but the same stored data fails every retry: never retried.
 pub fn classify_retry(status: u16, body: &ApiErrorBody, kind: RequestKind) -> RetryDecision {
@@ -2302,6 +2307,9 @@ pub fn classify_retry(status: u16, body: &ApiErrorBody, kind: RequestKind) -> Re
         return RetryDecision::NoRetry;
     }
     if body.applied == Some(false) {
+        return RetryDecision::NoRetry;
+    }
+    if kind == RequestKind::Read && is_undecodable_row_refusal(status, body) {
         return RetryDecision::NoRetry;
     }
     // The answers that prove a create, a batch create or a restore was never
@@ -2325,6 +2333,14 @@ pub fn classify_retry(status: u16, body: &ApiErrorBody, kind: RequestKind) -> Re
         s if (500..=599).contains(&s) => RetryDecision::Retry,
         _ => RetryDecision::NoRetry,
     }
+}
+
+/// Ferrum Edge's answer when a stored row it has to read cannot be decoded:
+/// `500` with `failure_class: data_integrity`. It stays the same until the row
+/// is repaired. The conditional backup and the consumer verification send it in
+/// releases after 1.7.0; up to 1.7.0 they answer `503`.
+fn is_undecodable_row_refusal(status: u16, body: &ApiErrorBody) -> bool {
+    status == 500 && body.failure_class.as_deref() == Some("data_integrity")
 }
 
 /// Ferrum Edge's refusal of a mutation it never started: `503` whose body
@@ -2614,6 +2630,31 @@ fn peer_text_shown_unchanged(text: &str) -> bool {
 /// the response, so `post_restore` keeps it whole while withholding the rest.
 /// A type or id the display registry would alter is withheld as well.
 fn restore_data_integrity_remedy(row: RestoreIntegrityRow<'_>) -> String {
+    let row = undecodable_row_text(row);
+    format!("{RESTORE_DATA_INTEGRITY_INTACT} {row} {RESTORE_DATA_INTEGRITY_REPAIR}")
+}
+
+/// The error for a refused evidence read: [`conditional::invalid`], or the row
+/// to repair when Edge says that it cannot decode one. `details_field` holds its
+/// identity in the same form, and under the same checks, as a restore's
+/// `restore_error_details`. Nothing else of the response is shown.
+fn refused_evidence(resp: &RawResponse, details_field: &str) -> crate::error::Error {
+    if !resp.body_utf8 || !is_undecodable_row_refusal(resp.status, &ApiErrorBody::parse(&resp.body))
+    {
+        return conditional::invalid();
+    }
+    let Ok(body) = conditional::parse_sensitive(&resp.body) else {
+        return conditional::invalid();
+    };
+    let row = undecodable_row_text(restore_abort_row(body.get(details_field), None));
+    crate::error::Error::ConditionalWriteUnavailable(format!(
+        "the gateway could not give authoritative conditional evidence; no write was authorized. \
+         {row} {RESTORE_DATA_INTEGRITY_REPAIR} Other response details withheld."
+    ))
+}
+
+/// Which stored row the gateway could not decode, in GitForgeOps' own words.
+fn undecodable_row_text(row: RestoreIntegrityRow<'_>) -> String {
     let row = match row {
         RestoreIntegrityRow::Row { kind, .. }
         | RestoreIntegrityRow::TypeOnly(kind)
@@ -2627,7 +2668,7 @@ fn restore_data_integrity_remedy(row: RestoreIntegrityRow<'_>) -> String {
         }
         other => other,
     };
-    let row = match row {
+    match row {
         RestoreIntegrityRow::Row { kind, id } => {
             format!("The gateway could not decode the stored {kind} \"{id}\" in this namespace.")
         }
@@ -2642,8 +2683,7 @@ fn restore_data_integrity_remedy(row: RestoreIntegrityRow<'_>) -> String {
         RestoreIntegrityRow::Unidentified => "A stored row in the namespace could not be \
              decoded, and the gateway's answer did not identify it in a form safe to show."
             .to_string(),
-    };
-    format!("{RESTORE_DATA_INTEGRITY_INTACT} {row} {RESTORE_DATA_INTEGRITY_REPAIR}")
+    }
 }
 
 /// A `400`. Edge answers it only from the checks it runs before it deletes

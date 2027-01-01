@@ -772,6 +772,28 @@ fn retry_classification_table() {
 }
 
 #[test]
+fn a_read_that_finds_an_undecodable_row_is_not_retried() {
+    let undecodable = body(r#"{"error":"aborted","failure_class":"data_integrity"}"#);
+    let outage = body(r#"{"error":"unavailable","failure_class":"connectivity"}"#);
+    for (status, answer, expected) in [
+        (500, &undecodable, RetryDecision::NoRetry),
+        (503, &undecodable, RetryDecision::Retry),
+        (500, &outage, RetryDecision::Retry),
+    ] {
+        assert_eq!(
+            classify_retry(status, answer, RequestKind::Read),
+            expected,
+            "{status} {answer:?}"
+        );
+    }
+    // Writes keep their own rules.
+    assert_eq!(
+        classify_retry(500, &undecodable, RequestKind::Mutation),
+        RetryDecision::Retry
+    );
+}
+
+#[test]
 fn applied_false_is_never_retried() {
     // Durable but not live: the write is committed, so a retry re-applies it
     // (and a create answers 409 the second time round).

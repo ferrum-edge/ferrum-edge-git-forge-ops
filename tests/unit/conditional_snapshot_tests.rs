@@ -765,6 +765,109 @@ async fn sensitive_http_reads_refuse_duplicate_headers_and_cached_evidence_stays
     assert!(client.served_from_cache());
 }
 
+/// Both evidence reads, as the error each one gives.
+async fn evidence_read_error(client: &AdminClient, backup: bool) -> gitforgeops::error::Error {
+    if backup {
+        client.get_conditional_backup(NS).await.unwrap_err()
+    } else {
+        client
+            .get_consumer_verification("c1", NS)
+            .await
+            .unwrap_err()
+    }
+}
+
+#[tokio::test]
+async fn evidence_reads_name_the_row_edge_cannot_decode() {
+    // Edge after 1.7.0 answers both reads with `500` and the row. Re-reading
+    // cannot help, so the read is not repeated. The row passes the same checks
+    // as a restore's, and nothing else of the answer is shown.
+    for (backup, field) in [
+        (true, "backup_error_details"),
+        (false, "verification_error_details"),
+    ] {
+        for (details, shown) in [
+            (
+                json!([{"resource_type": "consumer", "resource_id": "c1"}]),
+                "could not decode the stored consumer \"c1\"",
+            ),
+            (
+                json!([{"resource_type": "api_spec"}]),
+                "could not decode a stored api_spec in this namespace and did not report its id",
+            ),
+            (
+                json!([{"resource_type": "proxy", "resource_id": format!("{SECRET} x")}]),
+                "a stored proxy in this namespace; its id is withheld",
+            ),
+            (json!([]), "did not identify it in a form safe to show"),
+            (Value::Null, "did not identify it in a form safe to show"),
+            (
+                json!([{"resource_type": SECRET}]),
+                "did not identify it in a form safe to show",
+            ),
+        ] {
+            let body = json!({"error": SECRET, "failure_class": "data_integrity", field: details})
+                .to_string();
+            let (client, requests) = gateway(move |_, _| (500, body.clone(), vec![]));
+            let error = evidence_read_error(&client, backup).await;
+            assert_eq!(requests.lock().unwrap().len(), 1, "{field}: {details}");
+            assert!(
+                matches!(
+                    error,
+                    gitforgeops::error::Error::ConditionalWriteUnavailable(_)
+                ),
+                "{error:?}"
+            );
+            let rendered = format!("{error:?} {error}");
+            assert!(error.to_string().contains(shown), "{field}: {rendered}");
+            assert!(rendered.contains("no write was authorized"), "{rendered}");
+            assert!(!rendered.contains(SECRET), "{rendered}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn evidence_reads_name_no_row_unless_edge_reports_a_data_integrity_error() {
+    // Edge up to 1.7.0 answers `503`. Any other refusal, or an ambiguous body,
+    // names nothing and is retried like every failed read.
+    let named = json!([{"resource_type": "consumer", "resource_id": "c1"}]);
+    for (backup, field) in [
+        (true, "backup_error_details"),
+        (false, "verification_error_details"),
+    ] {
+        for (status, body) in [
+            (503, json!({"error": "unavailable"}).to_string()),
+            (
+                503,
+                json!({"failure_class": "data_integrity", field: named}).to_string(),
+            ),
+            (500, json!({"error": SECRET, field: named}).to_string()),
+            (
+                500,
+                json!({"failure_class": "connectivity", field: named}).to_string(),
+            ),
+            (
+                500,
+                format!(
+                    r#"{{"failure_class":"data_integrity","failure_class":"data_integrity","{field}":{named}}}"#
+                ),
+            ),
+        ] {
+            let sent = body.clone();
+            let (client, requests) = gateway(move |_, _| (status, sent.clone(), vec![]));
+            let error = evidence_read_error(&client, backup).await;
+            assert_eq!(requests.lock().unwrap().len(), 2, "{status} {body}");
+            let rendered = format!("{error:?} {error}");
+            assert!(
+                rendered.contains("conditional evidence unavailable or invalid"),
+                "{status} {body}: {rendered}"
+            );
+            assert!(!rendered.contains("could not decode"), "{rendered}");
+            assert!(!rendered.contains(SECRET), "{rendered}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn verification_404_requires_the_exact_consumer_not_found_body() {
     for (body, is_gone) in [
