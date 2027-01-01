@@ -5,6 +5,15 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- `apply` names the stored row to repair when the gateway cannot decode it while it
+  answers the conditional backup or the verification of a Consumer. Ferrum Edge
+  releases after 1.7.0 send `500` with `failure_class: data_integrity` and the row
+  there; the error said only that conditional evidence is unavailable. Such a read is
+  no longer retried. Edge up to 1.7.0 answers `503` and names no row, and nothing
+  changes with it.
+
 ## [1.7.0] - 2026-12-31
 
 - **Template copies from 1.6.0 or older update in two pull requests.** The old audit

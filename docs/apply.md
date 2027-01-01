@@ -65,7 +65,9 @@ the status code.
 Retried:
 
 - connection-establishment errors (no response was received);
-- HTTP 408, 429 and 5xx (except 501) on reads and idempotent `PUT`/`DELETE`;
+- HTTP 408, 429 and 5xx (except 501) on reads and idempotent `PUT`/`DELETE`. A
+  read answered 500 with `failure_class: data_integrity` is not retried: a stored
+  row cannot be decoded, and that stays so until it is repaired;
 - HTTP 503 with Ferrum Edge's precommit `failure_class: connectivity` and no
   other field besides `error` (no `applied`, `reason`, `rollback`,
   `restore_errors`, `restore_error_details`, `api_specs_at_risk`,
@@ -152,7 +154,12 @@ Never retried:
   `restore_error_details`, more than one entry in it, or one that differs from a
   documented text beside it. Edge up to 1.7.0 gives this `500` only to a restore
   without `If-Match`. GitForgeOps always sends `If-Match`, and Edge then answers
-  `503` and names no row. A `400` means the gateway's own checks refused the
+  `503` and names no row. Edge releases after 1.7.0 give the `500` to both. They
+  also give it to the two reads before the writes: the conditional backup that
+  `full_replace` starts with (`backup_error_details`) and the verification of a
+  Consumer (`verification_error_details`). There the run stops as
+  `ConditionalWriteUnavailable` before any write, and the error names the row
+  under the same rules. A `400` means the gateway's own checks refused the
   payload before it deleted anything, so the namespace is unchanged. The
   repository's resources passed `ferrum-edge validate` before the request, so
   look for the cause in what that check does not see: a gateway of another

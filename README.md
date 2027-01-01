@@ -747,7 +747,10 @@ Do **not** simply re-run after these three errors:
   `failure_class: data_integrity`. Nothing was deleted, but a stored row in
   the namespace cannot be decoded; repair it on the gateway first, or the
   re-run fails the same way. The error names the row's type and id when
-  Ferrum Edge reports them in a form safe to show.
+  Ferrum Edge reports them in a form safe to show. With Ferrum Edge releases
+  after 1.7.0, `full_replace` usually stops earlier for such a row, at the
+  backup it reads first. That error is `ConditionalWriteUnavailable` and names
+  the row in the same way.
 
 A resource that is permanently invalid needs a follow-up PR.
 
